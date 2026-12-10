@@ -119,7 +119,7 @@ test("#1999: garbage is omitted, never guessed", () => {
 test("#1999: comfy_reboot consults the helper before any Manager POST", () => {
   const reboot = rebootExecutorSource();
   const helperAt = reboot.indexOf("decideDesktopRestartRestore(");
-  const fetchAt = reboot.indexOf("api.fetchApi(route, { method })");
+  const fetchAt = reboot.indexOf("api.fetchApi(route, { method, ...managerRequestInit(method) })");
   assert.ok(helperAt > 0, "comfy_reboot must call decideDesktopRestartRestore");
   assert.ok(fetchAt > helperAt, "the Desktop decision must precede the Manager reboot POST");
   assert.match(reboot, /kind === ["']refuse["']/);
@@ -129,7 +129,7 @@ test("#1999: comfy_reboot consults the helper before any Manager POST", () => {
 test("#1999: a Desktop restore never falls through to Manager reboot", () => {
   const reboot = rebootExecutorSource();
   const restoreAt = reboot.indexOf('kind === "desktop_restore"');
-  const fetchAt = reboot.indexOf("api.fetchApi(route, { method })");
+  const fetchAt = reboot.indexOf("api.fetchApi(route, { method, ...managerRequestInit(method) })");
   assert.ok(restoreAt > 0);
   const restoreReturn = reboot.lastIndexOf("return {", fetchAt);
   assert.ok(restoreReturn > restoreAt, "desktop_restore must return before the Manager POST");
@@ -142,7 +142,7 @@ test("#1999: a Desktop restore never falls through to Manager reboot", () => {
 test("#1999: a Desktop refuse names the server and does not POST Manager", () => {
   const reboot = rebootExecutorSource();
   const refuseAt = reboot.indexOf('kind === "refuse"');
-  const fetchAt = reboot.indexOf("api.fetchApi(route, { method })");
+  const fetchAt = reboot.indexOf("api.fetchApi(route, { method, ...managerRequestInit(method) })");
   assert.ok(refuseAt > 0 && refuseAt < fetchAt);
   const branch = reboot.slice(reboot.lastIndexOf("return {", refuseAt + 80), fetchAt);
   assert.match(branch, /refused: true/);

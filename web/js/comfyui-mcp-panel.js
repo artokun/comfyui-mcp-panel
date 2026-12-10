@@ -531,6 +531,7 @@ import {
 } from "./lib/rail-slot.js";
 import { VENDORED_VOCABULARY_HASH } from "./lib/vocabulary-hash.js";
 import { managerFetchFailureMessage } from "./lib/manager-fetch-failure.js";
+import { managerRequestInit } from "./lib/manager-request-init.js";
 import { withoutFrontendVirtualTypes } from "./lib/frontend-virtual-nodes.js";
 import { collectFrontendVirtualTypes } from "./lib/virtual-registry.js";
 import {
@@ -8574,7 +8575,10 @@ async function managerV2(route, { method = "GET", body, signal } = {}) {
       // the caller's overall search budget. Otherwise a legacy fallback can
       // outlive the bridge reply window while the panel handler is awaiting it.
       signal: anyAbortSignal([AbortSignal.timeout(MANAGER_FETCH_TIMEOUT_MS), signal]),
-      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      // Every POST declares JSON, body or not: Manager >=3.45 / >=4.6 answers a
+      // header-less POST with HTTP 400 before its handler runs, which is what left
+      // queued installs pending behind a queue/start that could not succeed.
+      ...managerRequestInit(method, body),
     });
   } catch (err) {
     // comfyui-mcp#1472 — a THROW here reached the caller as bare "Failed to fetch",
@@ -8656,7 +8660,10 @@ async function managerCall(route, { method = "GET", body, signal } = {}) {
       // the dialect-routed request; a missing signal here can leave nodes_search
       // waiting after the panel bridge has given up.
       signal: anyAbortSignal([AbortSignal.timeout(MANAGER_FETCH_TIMEOUT_MS), signal]),
-      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      // Every POST declares JSON, body or not: Manager >=3.45 / >=4.6 answers a
+      // header-less POST with HTTP 400 before its handler runs, which is what left
+      // queued installs pending behind a queue/start that could not succeed.
+      ...managerRequestInit(method, body),
     });
   } catch (err) {
     // #423, second blind spot (found in review). The docstring above claims "same error
@@ -28518,7 +28525,9 @@ const GRAPH_TOOL_EXECUTORS = {
     const errors = [];
     for (const { route, method } of candidates) {
       try {
-        const res = await api.fetchApi(route, { method });
+        // The reboot POST is body-less and gated like every other Manager POST: without
+        // the JSON Content-Type a current Manager answers 400 and never reboots.
+        const res = await api.fetchApi(route, { method, ...managerRequestInit(method) });
         if (res && res.ok) return { rebooting: true, endpoint: route, method, ...rebootTargetFields() };
         if (res && res.status === 403) {
           return {

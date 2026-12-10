@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- Installing, updating and restarting through ComfyUI-Manager works again on current Manager releases (3.44+ and 4.4.3+). Those refuse any state-changing POST that does not declare `Content-Type: application/json`, body or not, and the panel sent the header only alongside a JSON body, so body-less requests went out with none: `nodes_install` failed with `Manager manager/queue/start: HTTP 400` and every task already queued stayed pending, and the Manager reboot request was refused the same way. Every Manager POST now declares JSON.
 - Reconnect reconciliation: the "outcome could not be confirmed" and "cancelled while disconnected" notices now send the run's `prompt_id` as a field, so comfyui-mcp correlates them to the run they are about instead of reporting "the panel reported NO prompt id for this run" and leaving the run's ticket open (comfyui-mcp#2989).
 
 ### Fixed

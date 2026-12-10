@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { classifyManager404 } from "../../web/js/lib/manager-404.js";
+import { managerRequestInit } from "../../web/js/lib/manager-request-init.js";
 
 import * as ManagerInstall from "../../web/js/lib/manager-install.js";
 const {
@@ -94,6 +95,8 @@ function buildTransportsOverRejectingFetch(thrown) {
     "managerFetchFailureMessage",
     "MANAGER_FETCH_TIMEOUT_MS",
     "AbortSignal",
+    // The transports build their headers/body through the real Content-Type rule.
+    "managerRequestInit",
     `${pick(src, /function anyAbortSignal\(signals\) \{[\s\S]*?\n\}/, "anyAbortSignal")}
 ${pick(src, /async function managerV2\(route, \{ method = "GET", body, signal \} = \{\}\) \{[\s\S]*?\n\}/, "managerV2")}
 ${pick(src, /async function managerCall\(route, \{ method = "GET", body, signal \} = \{\}\) \{[\s\S]*?\n\}/, "managerCall")}
@@ -110,6 +113,7 @@ return { managerV2, managerCall };`,
     (route, err) => `Manager ${route} could not be delivered: ${err?.message}`,
     15000,
     AbortSignal,
+    managerRequestInit,
   );
 }
 
@@ -165,6 +169,8 @@ test("managerV2/managerCall tag a 404 as managerRouteMissing, never the no-respo
     "managerFetchFailureMessage",
     "MANAGER_FETCH_TIMEOUT_MS",
     "AbortSignal",
+    // The transports build their headers/body through the real Content-Type rule.
+    "managerRequestInit",
     `${pick(src, /function anyAbortSignal\(signals\) \{[\s\S]*?\n\}/, "anyAbortSignal")}
 ${pick(src, /async function managerV2\(route, \{ method = "GET", body, signal \} = \{\}\) \{[\s\S]*?\n\}/, "managerV2")}
 ${pick(src, /async function managerCall\(route, \{ method = "GET", body, signal \} = \{\}\) \{[\s\S]*?\n\}/, "managerCall")}
@@ -181,6 +187,7 @@ return { managerV2, managerCall };`,
       (route, err) => `Manager ${route} could not be delivered: ${err?.message}`,
       15000,
       AbortSignal,
+      managerRequestInit,
     );
     for (const call of [mv2, mcall]) {
       const err = await call("manager/queue/status").then(
@@ -222,6 +229,7 @@ return { managerV2, managerCall };`,
       (route, err) => `Manager ${route} could not be delivered: ${err?.message}`,
       15000,
       AbortSignal,
+      managerRequestInit,
     );
     for (const call of [mv2, mcall]) {
       const err = await call("manager/queue/install").then(
@@ -252,6 +260,7 @@ return { managerV2, managerCall };`,
       (route, err) => `Manager ${route} could not be delivered: ${err?.message}`,
       15000,
       AbortSignal,
+      managerRequestInit,
     );
     const err = await mv2("manager/queue/status").then(
       () => null,
