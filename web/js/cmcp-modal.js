@@ -63,7 +63,9 @@ export function openSubModal(title, onClose, tracker) {
 }
 
 export function toast(msg, { ms = 3500 } = {}) {
-  const t = el("div", null, msg);
+  // The class carries no rules of its own: it puts the toast, which mounts on
+  // <body>, inside the theme bridge's scope (lib/theme-bridge.js).
+  const t = el("div", "cmcp-toast", msg);
   // ALWAYS mount on <body> above every overlay — sub-modals (10001), the
   // lightbox (10002) and the workflow picker sit above the base modal, and a
   // toast rendered inside `modal` (z-index 80) was hidden behind them, so a
@@ -72,7 +74,7 @@ export function toast(msg, { ms = 3500 } = {}) {
   // whole explorer just closed after a successful load).
   t.style.cssText = "position:fixed;bottom:1.25rem;left:50%;transform:translateX(-50%);" +
     "max-width:min(38rem,90vw);text-align:center;background:var(--p-surface-800,#27272a);" +
-    "color:#fafafa;padding:.55rem .9rem;border-radius:8px;z-index:10060;font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.0092);" +
+    "color:var(--p-text-color,#fafafa);padding:.55rem .9rem;border-radius:8px;z-index:10060;font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.0092);" +
     "box-shadow:0 4px 16px rgba(0,0,0,.5)";
   document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);

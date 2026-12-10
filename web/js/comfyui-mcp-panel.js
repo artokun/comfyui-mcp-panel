@@ -532,6 +532,8 @@ import {
 import { VENDORED_VOCABULARY_HASH } from "./lib/vocabulary-hash.js";
 import { managerFetchFailureMessage } from "./lib/manager-fetch-failure.js";
 import { managerRequestInit } from "./lib/manager-request-init.js";
+import { composerOwnsKey } from "./lib/composer-keys.js";
+import { THEME_BRIDGE_CSS } from "./lib/theme-bridge.js";
 import { withoutFrontendVirtualTypes } from "./lib/frontend-virtual-nodes.js";
 import { collectFrontendVirtualTypes } from "./lib/virtual-registry.js";
 import {
@@ -32604,7 +32606,10 @@ function ensureStyles() {
   if (styleInjected) return;
   const tag = document.createElement("style");
   tag.id = "comfyui-mcp-panel-styles";
-  tag.textContent = PANEL_CSS;
+  // The bridge goes FIRST so the tokens are declared before any rule reads them
+  // (order does not change the cascade here; it keeps the sheet readable).
+  tag.textContent = THEME_BRIDGE_CSS;
+  tag.textContent += PANEL_CSS;
   tag.textContent += A2UI_CSS;
   document.head.appendChild(tag);
   styleInjected = true;
@@ -46589,6 +46594,10 @@ function buildPanel() {
     // Enter below submits early and the trailing syllable leaks as a stray
     // one-char message, and the slash/mention menu picks the wrong item (#385).
     if (isImeComposing(ev)) return;
+    // Enter belongs to the composer under every modifier. Left to bubble, Ctrl+Enter
+    // and Ctrl+Shift+Enter reach ComfyUI's window-level keybinding handler and queue
+    // the workflow — a render nobody asked for on every message sent that way (#2325).
+    if (composerOwnsKey(ev)) ev.stopPropagation();
     if (!menuPop.hidden && menuItems.length) {
       if (ev.key === "ArrowDown") {
         ev.preventDefault();
