@@ -535,6 +535,10 @@ import { managerRequestInit } from "./lib/manager-request-init.js";
 import { composerOwnsKey } from "./lib/composer-keys.js";
 import { awaitAdvertisedRoute } from "./lib/route-settle.js";
 import { THEME_BRIDGE_CSS } from "./lib/theme-bridge.js";
+import {
+  createServerDownloadQueue,
+  installMissingModelDownloads,
+} from "./lib/missing-model-download.js";
 import { withoutFrontendVirtualTypes } from "./lib/frontend-virtual-nodes.js";
 import { collectFrontendVirtualTypes } from "./lib/virtual-registry.js";
 import {
@@ -1790,6 +1794,141 @@ const OBJECT_INFO_SEED_WAIT_MS = 8000;
 // the standalone limit exactly as it was.
 const awaitObjectInfoHistorySeed = (waitMs = OBJECT_INFO_SEED_WAIT_MS) =>
   awaitHistoryBaseline(objectInfoHistory, objectInfoHistorySeed, waitMs);
+
+/**
+ * Missing Models → "Download" / "Download all" fetch onto the ComfyUI HOST.
+ *
+ * Those buttons are the frontend's, and on a browser build they hand the model's
+ * URL to the browser — the file lands in the downloads folder of whoever is looking
+ * at the page, which for a remote ComfyUI is a different computer from the one that
+ * needs it. lib/missing-model-download.js routes them to the pack's own download
+ * route when the pack offers it to this caller; otherwise the click is untouched.
+ */
+const MODEL_DOWNLOAD_CAPABILITY_TTL_MS = 60_000;
+let modelDownloadCapability = null;
+let modelDownloadCapabilityAt = 0;
+let modelDownloadCapabilityProbe = null;
+
+function refreshModelDownloadCapability() {
+  if (modelDownloadCapabilityProbe) return modelDownloadCapabilityProbe;
+  modelDownloadCapabilityProbe = (async () => {
+    try {
+      if (typeof api?.fetchApi !== "function") return;
+      const res = await api.fetchApi("/comfyui_mcp_panel/version", { cache: "no-store" });
+      const body = res && res.ok ? await res.json().catch(() => null) : null;
+      // A pack without the route reports no `model_download` at all: leave the
+      // browser's download alone.
+      modelDownloadCapability =
+        body && typeof body.model_download === "object" ? body.model_download : null;
+      modelDownloadCapabilityAt = Date.now();
+    } catch {
+      modelDownloadCapability = null;
+    } finally {
+      modelDownloadCapabilityProbe = null;
+    }
+  })();
+  return modelDownloadCapabilityProbe;
+}
+
+function installServerSideMissingModelDownloads(appRef) {
+  if (typeof HTMLAnchorElement === "undefined") return;
+  const toast = (severity, summary, detail, life = 6000) => {
+    try {
+      appRef?.extensionManager?.toast?.add?.({ severity, summary, detail, life });
+    } catch {
+      // A toast is a courtesy; the transfer does not depend on it.
+    }
+  };
+  const callRoute = async (path, init) => {
+    const res = await api.fetchApi(path, init);
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  let refreshTimer = null;
+  const refreshMissingModels = () => {
+    clearTimeout(refreshTimer);
+    // Re-reads the model lists, which is also what clears the issue from the list.
+    refreshTimer = setTimeout(() => {
+      try {
+        const done = appRef?.extensionManager?.command?.execute?.("Comfy.RefreshNodeDefinitions");
+        done?.catch?.(() => {});
+      } catch {
+        // The file is on disk either way; a manual refresh shows it.
+      }
+    }, 500);
+  };
+  const where = (body) =>
+    `models/${body.folder}${body.subfolder ? `/${body.subfolder}` : ""}`;
+  const queue = createServerDownloadQueue({
+    start: (body) =>
+      callRoute("/comfyui_mcp_panel/models/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    poll: (id) =>
+      callRoute(`/comfyui_mcp_panel/models/download/${encodeURIComponent(id)}`, {
+        cache: "no-store",
+      }),
+    onEvent: (event) => {
+      const name = event.model?.name || event.body?.filename || "";
+      if (event.type === "started") {
+        toast(
+          "info",
+          tr("panel.server_download_started", "Downloading on the ComfyUI server"),
+          tr("panel.server_download_started_detail", "{name} → {where}", {
+            name,
+            where: where(event.body),
+          }),
+        );
+      } else if (event.type === "done") {
+        toast(
+          "success",
+          tr("panel.server_download_done", "Model downloaded"),
+          tr("panel.server_download_done_detail", "{name} is on the ComfyUI server in {where}.", {
+            name,
+            where: where(event.body),
+          }),
+        );
+        refreshMissingModels();
+      } else if (event.type === "exists") {
+        toast(
+          "info",
+          tr("panel.server_download_exists", "Already on the ComfyUI server"),
+          tr("panel.server_download_exists_detail", "{name} is already in {where}.", {
+            name,
+            where: where(event.body),
+          }),
+        );
+        refreshMissingModels();
+      } else if (event.type === "failed") {
+        toast(
+          "error",
+          tr("panel.server_download_failed", "Server download failed"),
+          tr("panel.server_download_failed_detail", "{name}: {reason}", {
+            name,
+            reason: event.message || "",
+          }),
+          12000,
+        );
+      }
+    },
+  });
+  installMissingModelDownloads({
+    anchorProto: HTMLAnchorElement.prototype,
+    getSerializedWorkflow: () => appRef?.graph?.serialize?.(),
+    getCapability: () => {
+      // The answer in hand decides this click; a stale one is renewed for the next.
+      if (Date.now() - modelDownloadCapabilityAt > MODEL_DOWNLOAD_CAPABILITY_TTL_MS) {
+        void refreshModelDownloadCapability();
+      }
+      return modelDownloadCapability;
+    },
+    enqueue: (model, body) => queue.enqueue(model, body),
+    baseHref: () => (typeof location !== "undefined" ? location.href : undefined),
+    log: (err) => console.warn("[comfyui-mcp] missing-model download: using the browser's", err),
+  });
+  void refreshModelDownloadCapability();
+}
 
 /**
  * #2027 — compare the running PANEL_VERSION to the installed pack marker.
@@ -47671,6 +47810,9 @@ function registerExtensionWhenReady(tries = 0) {
       // does not, the installer says so loudly and saves proceed unguarded — disclosed,
       // never silent.
       installSavePathGuard(app);
+      // Missing Models "Download" / "Download all" fetch onto the ComfyUI host when
+      // the pack offers its download route to this caller; untouched otherwise.
+      installServerSideMissingModelDownloads(app);
       // FIRST: resolve the language and pull the catalog, before anything paints. Every
       // failure path inside resolves to an English panel rather than throwing, so this
       // cannot block startup — but it must be AWAITED, because a catalog that arrives

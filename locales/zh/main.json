@@ -853,7 +853,15 @@
       "workflow_snapshot": "工作流快照",
       "working": "处理中…",
       "your_agent_inline": "你的智能体",
-      "your_agent_is_at_your_canvas": "智能体已就位，随时可操作画布"
+      "your_agent_is_at_your_canvas": "智能体已就位，随时可操作画布",
+      "server_download_done": "模型已下载",
+      "server_download_done_detail": "{name} 已在 ComfyUI 服务器的 {where} 中。",
+      "server_download_exists": "已在 ComfyUI 服务器上",
+      "server_download_exists_detail": "{name} 已存在于 {where}。",
+      "server_download_failed": "服务器下载失败",
+      "server_download_failed_detail": "{name}：{reason}",
+      "server_download_started": "正在 ComfyUI 服务器上下载",
+      "server_download_started_detail": "{name} → {where}"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未应用“运行到节点”的范围限制，因此没有任何任务入队"

@@ -853,7 +853,15 @@
       "workflow_snapshot": "工作流程快照",
       "working": "處理中…",
       "your_agent_inline": "你的代理",
-      "your_agent_is_at_your_canvas": "你的代理已經在你的畫布旁待命"
+      "your_agent_is_at_your_canvas": "你的代理已經在你的畫布旁待命",
+      "server_download_done": "模型已下載",
+      "server_download_done_detail": "{name} 已在 ComfyUI 伺服器的 {where} 中。",
+      "server_download_exists": "已在 ComfyUI 伺服器上",
+      "server_download_exists_detail": "{name} 已存在於 {where}。",
+      "server_download_failed": "伺服器下載失敗",
+      "server_download_failed_detail": "{name}：{reason}",
+      "server_download_started": "正在 ComfyUI 伺服器上下載",
+      "server_download_started_detail": "{name} → {where}"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未套用「執行到指定節點」的範圍，因此沒有任何工作加入佇列"

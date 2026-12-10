@@ -853,7 +853,15 @@
       "workflow_snapshot": "ワークフローのスナップショット",
       "working": "処理中…",
       "your_agent_inline": "エージェント",
-      "your_agent_is_at_your_canvas": "エージェントがキャンバスで待機しています"
+      "your_agent_is_at_your_canvas": "エージェントがキャンバスで待機しています",
+      "server_download_done": "モデルをダウンロードしました",
+      "server_download_done_detail": "{name} は ComfyUI サーバーの {where} にあります。",
+      "server_download_exists": "ComfyUI サーバーに既にあります",
+      "server_download_exists_detail": "{name} は既に {where} にあります。",
+      "server_download_failed": "サーバーでのダウンロードに失敗しました",
+      "server_download_failed_detail": "{name}: {reason}",
+      "server_download_started": "ComfyUI サーバーでダウンロード中",
+      "server_download_started_detail": "{name} → {where}"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "「ノードまで実行」の範囲が適用されず、キューには何も追加されませんでした"
