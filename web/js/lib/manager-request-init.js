@@ -9,8 +9,8 @@
 // The gate reads the HEADER only, runs before the handler, and applies with or
 // without a body — a cross-origin page can make a browser send a body-less POST
 // with no preflight, which is the request it exists to stop. So the body-less
-// control routes are gated too: queue/start, queue/reset, queue/update_all,
-// queue/update_comfyui, snapshot/save, reboot.
+// control routes are gated too: starting and resetting the queue, the two
+// queue-update routes, saving a snapshot, and reboot.
 //
 // The panel attached the header only alongside a JSON body, so those went out
 // with none. The reported result, against a remote Manager 4.6: `nodes_install`
