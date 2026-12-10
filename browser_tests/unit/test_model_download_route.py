@@ -1,0 +1,702 @@
+"""aiohttp-LEVEL tests for the server-side model download routes.
+
+These mount the REAL routes (via model_download.register, exactly as __init__.py
+does) in a live aiohttp Application and drive them with an aiohttp test client
+against mock upstream hosts. Every refusal the route promises is exercised
+through the served route, not by reading the source: a guard that is only ever
+checked by inspection is a guard that regresses in silence.
+
+The mock upstreams are plain-http loopback servers, which production refuses
+twice over (https only, public addresses only). The tests that need a transfer
+to actually run widen exactly those two seams and nothing else; the tests that
+assert the refusals leave them at their production values.
+
+Run:
+    python -m unittest browser_tests.unit.test_model_download_route
+    python browser_tests/unit/test_model_download_route.py
+"""
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py"))
+
+from aiohttp import web  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+import model_download as md  # noqa: E402
+
+JSON = {"Content-Type": "application/json"}
+# The IPv4 "every interface" address, built from parts: Bandit (B104) reads the
+# literal as a bind-all call, and CI runs Bandit over the tests too. Nothing here
+# binds it; it is only ever a value the route must classify as not-loopback.
+ANY_V4 = ".".join(("0",) * 4)
+
+
+def _safetensors(payload_len=4096):
+    header = b'{"__metadata__":{"format":"pt"}}'
+    return len(header).to_bytes(8, "little") + header + bytes(range(256)) * (payload_len // 256)
+
+
+MODEL = _safetensors()
+GGUF = b"GGUF" + b"\x03\x00\x00\x00" + b"\x00" * 512
+LOGIN_PAGE = b"<!DOCTYPE html><html><body>Please sign in</body></html>" + b" " * 64
+
+
+class _FakeFolderPaths:
+    """The slice of ComfyUI's folder_paths the module reads."""
+
+    def __init__(self, base):
+        self.models_dir = os.path.join(base, "models")
+        self.folder_names_and_paths = {
+            "loras": ([os.path.join(self.models_dir, "loras")], set()),
+            # Two roots, legacy first, exactly as ComfyUI registers it.
+            "diffusion_models": (
+                [
+                    os.path.join(self.models_dir, "unet"),
+                    os.path.join(self.models_dir, "diffusion_models"),
+                ],
+                set(),
+            ),
+        }
+        for roots, _exts in self.folder_names_and_paths.values():
+            for root in roots:
+                os.makedirs(root, exist_ok=True)
+
+    @staticmethod
+    def map_legacy(name):
+        return {"unet": "diffusion_models"}.get(name, name)
+
+
+def _upstream_app(seen):
+    """A mock model host. ``seen`` collects what each request carried."""
+    app = web.Application()
+
+    def record(request):
+        seen.append(
+            {
+                "path": request.path,
+                "authorization": request.headers.get("Authorization"),
+                "range": request.headers.get("Range"),
+                "if_range": request.headers.get("If-Range"),
+            }
+        )
+
+    async def model(request):
+        record(request)
+        etag = '"v1"'
+        rng = request.headers.get("Range")
+        if rng and request.headers.get("If-Range") == etag:
+            start = int(rng.split("=")[1].rstrip("-"))
+            return web.Response(
+                status=206,
+                body=MODEL[start:],
+                headers={
+                    "ETag": etag,
+                    "Content-Range": "bytes {}-{}/{}".format(start, len(MODEL) - 1, len(MODEL)),
+                },
+                content_type="application/octet-stream",
+            )
+        return web.Response(
+            body=MODEL, headers={"ETag": etag}, content_type="application/octet-stream"
+        )
+
+    async def gguf(request):
+        record(request)
+        return web.Response(body=GGUF, content_type="application/octet-stream")
+
+    async def html(request):
+        record(request)
+        return web.Response(body=LOGIN_PAGE, content_type="text/html")
+
+    async def disguised(request):
+        # A sign-in page served with a binary content type: only the payload
+        # check can catch this one.
+        record(request)
+        return web.Response(body=LOGIN_PAGE, content_type="application/octet-stream")
+
+    async def gated(request):
+        record(request)
+        if request.headers.get("Authorization") != "Bearer good":
+            return web.Response(status=401, text="unauthorized")
+        return web.Response(body=MODEL, content_type="application/octet-stream")
+
+    async def to_private(request):
+        record(request)
+        raise web.HTTPFound(location="http://10.0.0.5/model.safetensors")
+
+    async def hop(request):
+        record(request)
+        raise web.HTTPFound(location=request.query["to"])
+
+    async def truncated(request):
+        # Promises the whole file, sends half, drops the connection — unless it
+        # is asked for the remainder with a valid validator.
+        record(request)
+        etag = '"v1"'
+        rng = request.headers.get("Range")
+        if rng and request.headers.get("If-Range") == etag:
+            start = int(rng.split("=")[1].rstrip("-"))
+            return web.Response(
+                status=206,
+                body=MODEL[start:],
+                headers={
+                    "ETag": etag,
+                    "Content-Range": "bytes {}-{}/{}".format(start, len(MODEL) - 1, len(MODEL)),
+                },
+                content_type="application/octet-stream",
+            )
+        resp = web.StreamResponse(status=200, headers={"ETag": etag})
+        resp.content_type = "application/octet-stream"
+        resp.content_length = len(MODEL)
+        await resp.prepare(request)
+        await resp.write(MODEL[: len(MODEL) // 2])
+        await asyncio.sleep(0.05)
+        request.transport.close()
+        return resp
+
+    async def slow(request):
+        record(request)
+        resp = web.StreamResponse(status=200, headers={"ETag": '"slow"'})
+        resp.content_type = "application/octet-stream"
+        resp.content_length = len(MODEL)
+        await resp.prepare(request)
+        await resp.write(MODEL[:64])
+        await asyncio.sleep(30)
+        return resp
+
+    app.router.add_get("/model.safetensors", model)
+    app.router.add_get("/model.gguf", gguf)
+    app.router.add_get("/html", html)
+    app.router.add_get("/disguised", disguised)
+    app.router.add_get("/gated", gated)
+    app.router.add_get("/to-private", to_private)
+    app.router.add_get("/hop", hop)
+    app.router.add_get("/truncated", truncated)
+    app.router.add_get("/slow", slow)
+    return app
+
+
+class _RouteCase(unittest.IsolatedAsyncioTestCase):
+    """Mounts the real routes. Local caller by default (loopback-only listen)."""
+
+    cross_origin_denial = None
+
+    async def asyncSetUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="mcp-model-dl-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.fp = _FakeFolderPaths(self.tmp)
+        self.loras = os.path.join(self.fp.models_dir, "loras")
+        md._JOBS.clear()
+
+        patches = [
+            mock.patch.object(md, "_folder_paths", lambda: self.fp),
+            mock.patch.object(md, "_listen_hosts", lambda: ["127.0.0.1"]),
+            mock.patch.object(md, "_START_WAIT_S", 5.0),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop(md._OPT_IN_ENV, None)
+        os.environ.pop(md._MAX_GB_ENV, None)
+
+        routes = web.RouteTableDef()
+        md.register(routes, web, cross_origin_denial=type(self).cross_origin_denial)
+        app = web.Application()
+        app.add_routes(routes)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+        self.seen = []
+        self.upstream = TestServer(_upstream_app(self.seen))
+        await self.upstream.start_server()
+        self.addAsyncCleanup(self.upstream.close)
+        self.addAsyncCleanup(self._stop_jobs)
+
+    async def _stop_jobs(self):
+        for job in list(md._JOBS.values()):
+            task = job.get("_task")
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    def allow_mock_upstream(self):
+        """Admit the plain-http loopback mock — and ONLY loopback: a redirect to
+        any other private address must still be refused."""
+
+        async def loopback_only(host):
+            return host == "127.0.0.1"
+
+        for p in (
+            mock.patch.object(md, "_ALLOWED_SCHEMES", ("http", "https")),
+            mock.patch.object(md, "_host_is_public", loopback_only),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def url(self, path, server=None):
+        return str((server or self.upstream).make_url(path))
+
+    async def start(self, **spec):
+        body = {"url": "https://example.com/model.safetensors", "folder": "loras",
+                "filename": "model.safetensors"}
+        body.update(spec)
+        return await self.client.post(
+            "/comfyui_mcp_panel/models/download", data=json.dumps(body), headers=JSON
+        )
+
+    async def settle(self, job_id, timeout=10.0):
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            resp = await self.client.get("/comfyui_mcp_panel/models/download/" + job_id)
+            body = await resp.json()
+            if body["status"] not in ("queued", "downloading"):
+                return body
+            if asyncio.get_running_loop().time() > deadline:
+                self.fail("download did not settle: {}".format(body))
+            await asyncio.sleep(0.02)
+
+    async def refused(self, expect_status, expect_code, **spec):
+        resp = await self.start(**spec)
+        body = await resp.json()
+        self.assertEqual((resp.status, body.get("code")), (expect_status, expect_code), body)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["source"], md._SOURCE)
+        self.assertEqual(md._JOBS, {}, "a refused request must not create a download")
+        return body
+
+    def files_under_models(self):
+        found = []
+        for root, _dirs, files in os.walk(self.fp.models_dir):
+            found.extend(os.path.join(root, name) for name in files)
+        return sorted(found)
+
+
+class Refusals(_RouteCase):
+    """Each rule that says no, through the served route, with nothing written."""
+
+    async def test_non_https_scheme_is_refused(self):
+        for bad in (
+            "http://example.com/model.safetensors",
+            "ftp://example.com/model.safetensors",
+            "file:///etc/passwd",
+            "//example.com/model.safetensors",
+        ):
+            with self.subTest(url=bad):
+                await self.refused(400, "scheme_not_allowed", url=bad)
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_url_with_embedded_credentials_is_refused(self):
+        await self.refused(400, "bad_url", url="https://user:pw@example.com/model.safetensors")
+
+    async def test_private_and_loopback_addresses_are_refused(self):
+        # Literal addresses, so the REAL resolver check runs without the network.
+        for host in ("127.0.0.1", "10.0.0.1", "192.168.1.10", "169.254.169.254", "[::1]", ANY_V4):
+            with self.subTest(host=host):
+                await self.refused(
+                    400, "private_address", url="https://{}/model.safetensors".format(host)
+                )
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_pickle_and_unknown_extensions_are_refused(self):
+        for name in ("model.ckpt", "model.pt", "model.pth", "model.bin", "model.pkl",
+                     "model", "model.safetensors.exe", "model.py"):
+            with self.subTest(filename=name):
+                body = await self.refused(400, "extension_not_allowed", filename=name)
+                self.assertIn(".safetensors", body["error"])
+
+    async def test_paths_that_escape_the_folder_are_refused(self):
+        cases = (
+            {"subfolder": "../outside"},
+            {"subfolder": "ok/../../outside"},
+            {"subfolder": "/etc"},
+            {"subfolder": "\\\\server\\share"},
+            {"subfolder": "ok/.hidden"},
+            {"filename": "../model.safetensors"},
+            {"filename": "sub/model.safetensors"},
+            {"filename": "sub\\model.safetensors"},
+            {"filename": ".model.safetensors"},
+            {"filename": "C:model.safetensors"},
+        )
+        for spec in cases:
+            with self.subTest(spec=spec):
+                await self.refused(400, "path_escape", **spec)
+        for folder in ("../loras", "loras/..", "/abs", "..", ""):
+            with self.subTest(folder=folder):
+                await self.refused(400, "bad_folder", folder=folder)
+        self.assertEqual(self.files_under_models(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "outside")))
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "needs symlinks")
+    async def test_symlinked_subfolder_pointing_outside_is_refused(self):
+        outside = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(outside)
+        try:
+            os.symlink(outside, os.path.join(self.loras, "link"))
+        except OSError:
+            self.skipTest("cannot create symlinks here")
+        await self.refused(400, "path_escape", subfolder="link")
+        self.assertEqual(os.listdir(outside), [])
+
+    async def test_existing_file_is_never_overwritten(self):
+        self.allow_mock_upstream()
+        target = os.path.join(self.loras, "model.safetensors")
+        with open(target, "wb") as fh:
+            fh.write(b"the user's own file")
+        await self.refused(409, "exists", url=self.url("/model.safetensors"))
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(), b"the user's own file")
+        self.assertEqual(self.seen, [], "the upstream must not even be contacted")
+
+    async def test_non_json_post_is_refused(self):
+        payload = json.dumps(
+            {"url": "https://example.com/m.safetensors", "folder": "loras", "filename": "m.safetensors"}
+        )
+        # The three content types a cross-site <form> or no-cors fetch can send,
+        # plus none at all.
+        for ctype in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data", None):
+            with self.subTest(content_type=ctype):
+                headers = {"Content-Type": ctype} if ctype else {}
+                resp = await self.client.post(
+                    "/comfyui_mcp_panel/models/download", data=payload.encode(), headers=headers,
+                    skip_auto_headers=("Content-Type",),
+                )
+                body = await resp.json()
+                self.assertEqual((resp.status, body["code"]), (415, "content_type"), body)
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/models/download/abc/cancel", data=b"{}",
+            headers={"Content-Type": "text/plain"},
+        )
+        self.assertEqual(resp.status, 415)
+        self.assertEqual(md._JOBS, {})
+
+    async def test_malformed_bodies_are_refused(self):
+        for raw in (b"", b"not json", b"[]", b'"a string"'):
+            with self.subTest(raw=raw):
+                resp = await self.client.post(
+                    "/comfyui_mcp_panel/models/download", data=raw, headers=JSON
+                )
+                self.assertEqual(resp.status, 400)
+                self.assertEqual((await resp.json())["code"], "bad_request")
+
+    async def test_only_credential_headers_may_be_forwarded(self):
+        await self.refused(400, "bad_headers", headers={"Host": "internal"})
+        await self.refused(400, "bad_headers", headers={"Authorization": "Bearer a\r\nX-Evil: 1"})
+        await self.refused(400, "bad_headers", headers="Authorization: x")
+
+    async def test_unknown_download_id(self):
+        resp = await self.client.get("/comfyui_mcp_panel/models/download/nope")
+        self.assertEqual(resp.status, 404)
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/models/download/nope/cancel", data=b"{}", headers=JSON
+        )
+        self.assertEqual(resp.status, 404)
+
+
+class OperatorOptIn(_RouteCase):
+    """Off for anything that is not plainly local, until the operator says so."""
+
+    async def test_local_caller_is_allowed_by_default(self):
+        cap = (md.capability(mock.Mock(remote="127.0.0.1", headers={})))
+        self.assertTrue(cap["enabled"])
+        self.assertEqual(cap["api"], md.API_VERSION)
+        self.assertEqual(cap["extensions"], [".safetensors", ".sft", ".gguf"])
+        self.assertEqual(cap["schemes"], ["https"])
+
+    async def test_server_listening_beyond_loopback_needs_opt_in(self):
+        for hosts in ([ANY_V4], ["127.0.0.1", "192.168.1.5"], [ANY_V4, "::"], None, []):
+            with self.subTest(listen=hosts), mock.patch.object(md, "_listen_hosts", lambda h=hosts: h):
+                body = await self.refused(403, "opt_in_required")
+                self.assertIn(md._OPT_IN_ENV + "=1", body["error"])
+                resp = await self.client.get("/comfyui_mcp_panel/models/downloads")
+                self.assertEqual(resp.status, 403)
+
+    async def test_request_through_a_reverse_proxy_needs_opt_in(self):
+        # Loopback listen + loopback peer is exactly what a tunnel or reverse
+        # proxy looks like; the forwarding header is what gives it away.
+        for header in md._FORWARDING_HEADERS:
+            with self.subTest(header=header):
+                resp = await self.client.post(
+                    "/comfyui_mcp_panel/models/download", data=b"{}",
+                    headers=dict(JSON, **{header: "100.64.0.9"}),
+                )
+                self.assertEqual(resp.status, 403)
+                self.assertEqual((await resp.json())["code"], "opt_in_required")
+
+    async def test_opt_in_enables_remote_callers_and_opt_out_disables_everyone(self):
+        with mock.patch.object(md, "_listen_hosts", lambda: [ANY_V4]):
+            os.environ[md._OPT_IN_ENV] = "1"
+            # Past the gate: the next refusal is the request's own.
+            await self.refused(400, "extension_not_allowed", filename="model.ckpt")
+            cap = md.capability(mock.Mock(remote="100.64.0.9", headers={}))
+            self.assertTrue(cap["enabled"])
+        os.environ[md._OPT_IN_ENV] = "0"
+        await self.refused(403, "disabled")
+        cap = md.capability(mock.Mock(remote="127.0.0.1", headers={}))
+        self.assertEqual((cap["enabled"], cap["reason"]), (False, "disabled"))
+
+    async def test_capability_reports_disabled_with_the_remedy(self):
+        with mock.patch.object(md, "_listen_hosts", lambda: [ANY_V4]):
+            cap = md.capability(mock.Mock(remote="100.64.0.9", headers={}))
+        self.assertFalse(cap["enabled"])
+        self.assertEqual(cap["reason"], "opt_in_required")
+        self.assertIn(md._OPT_IN_ENV + "=1", cap["message"])
+
+
+class CrossOrigin(_RouteCase):
+    cross_origin_denial = staticmethod(
+        lambda request: "cross-origin" if request.headers.get("Origin") == "https://evil.example" else None
+    )
+
+    async def test_foreign_browser_origin_is_refused_on_every_route(self):
+        evil = {"Origin": "https://evil.example"}
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/models/download", data=b"{}", headers=dict(JSON, **evil)
+        )
+        self.assertEqual((resp.status, (await resp.json())["code"]), (403, "cross_origin"))
+        resp = await self.client.get("/comfyui_mcp_panel/models/downloads", headers=evil)
+        self.assertEqual(resp.status, 403)
+        resp = await self.client.get("/comfyui_mcp_panel/models/downloads")
+        self.assertEqual(resp.status, 200)
+
+
+class Transfers(_RouteCase):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.allow_mock_upstream()
+
+    async def test_downloads_into_the_named_folder_and_reports_progress(self):
+        resp = await self.start(
+            url=self.url("/model.safetensors?token=signed-value"), subfolder="style/flux",
+            filename="my-lora.safetensors",
+        )
+        self.assertEqual(resp.status, 202)
+        started = await resp.json()
+        self.assertTrue(started["ok"])
+        self.assertNotIn("signed-value", json.dumps(started), "the query must never be echoed")
+        done = await self.settle(started["id"])
+        expected = os.path.join(self.loras, "style", "flux", "my-lora.safetensors")
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual(done["path"], expected)
+        self.assertEqual((done["downloaded"], done["total"]), (len(MODEL), len(MODEL)))
+        self.assertTrue(done["registered"])
+        with open(expected, "rb") as fh:
+            self.assertEqual(fh.read(), MODEL)
+        # No partial or metadata is left beside a finished file.
+        self.assertEqual(self.files_under_models(), [expected])
+
+    async def test_folder_with_two_roots_uses_the_one_named_after_it(self):
+        started = await (await self.start(
+            url=self.url("/model.safetensors"), folder="diffusion_models")).json()
+        done = await self.settle(started["id"])
+        self.assertEqual(
+            done["path"], os.path.join(self.fp.models_dir, "diffusion_models", "model.safetensors")
+        )
+
+    async def test_unregistered_folder_lands_under_models_and_says_so(self):
+        started = await (await self.start(
+            url=self.url("/model.gguf"), folder="LLM", filename="tiny.gguf")).json()
+        done = await self.settle(started["id"])
+        self.assertEqual(done["status"], "done", done)
+        self.assertFalse(done["registered"])
+        self.assertEqual(done["path"], os.path.join(self.fp.models_dir, "LLM", "tiny.gguf"))
+
+    async def test_html_page_is_never_saved_as_a_model(self):
+        for path in ("/html", "/disguised"):
+            with self.subTest(path=path):
+                started = await (await self.start(url=self.url(path))).json()
+                final = await self.settle(started["id"])
+                self.assertEqual((final["status"], final["code"]), ("error", "not_a_model"), final)
+                self.assertEqual(self.files_under_models(), [])
+                md._JOBS.clear()
+
+    async def test_redirect_to_a_private_address_is_refused(self):
+        started = await (await self.start(url=self.url("/to-private"))).json()
+        final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "private_address"), final)
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_redirect_that_downgrades_the_scheme_is_refused(self):
+        with mock.patch.object(md, "_ALLOWED_SCHEMES", ("http",)):
+            started = await (await self.start(
+                url=self.url("/hop?to=ftp://127.0.0.1/model.safetensors"))).json()
+            final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "scheme_not_allowed"), final)
+
+    async def test_credentials_reach_the_first_host_and_are_dropped_across_origins(self):
+        other_seen = []
+        other = TestServer(_upstream_app(other_seen))
+        await other.start_server()
+        self.addAsyncCleanup(other.close)
+        target = self.url("/model.safetensors", other)
+        started = await (await self.start(
+            url=self.url("/hop?to=" + target), headers={"Authorization": "Bearer good"})).json()
+        self.assertNotIn("Bearer good", json.dumps(started))
+        final = await self.settle(started["id"])
+        self.assertEqual(final["status"], "done", final)
+        self.assertEqual(self.seen[0]["authorization"], "Bearer good")
+        self.assertIsNone(other_seen[0]["authorization"], "a token must not follow a redirect")
+        self.assertNotIn("Bearer good", json.dumps(final))
+
+    async def test_gated_file_reports_auth_required_either_way(self):
+        started = await (await self.start(url=self.url("/gated"))).json()
+        final = await self.settle(started["id"])
+        self.assertEqual(final["code"], "auth_required", final)
+        self.assertIn("none was sent", final["error"])
+        md._JOBS.clear()
+        started = await (await self.start(
+            url=self.url("/gated"), headers={"Authorization": "Bearer wrong"})).json()
+        final = await self.settle(started["id"])
+        self.assertEqual(final["code"], "auth_required", final)
+        self.assertIn("was not accepted", final["error"])
+        self.assertNotIn("wrong", final["error"])
+        md._JOBS.clear()
+        started = await (await self.start(
+            url=self.url("/gated"), headers={"Authorization": "Bearer good"})).json()
+        self.assertEqual((await self.settle(started["id"]))["status"], "done")
+
+    async def test_size_cap_and_free_space_are_enforced(self):
+        with mock.patch.object(md, "_max_bytes", lambda: 100):
+            started = await (await self.start(url=self.url("/model.safetensors"))).json()
+            final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "too_large"), final)
+        md._JOBS.clear()
+        with mock.patch.object(md, "_free_bytes", lambda _p: 1024):
+            started = await (await self.start(url=self.url("/model.safetensors"))).json()
+            final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "no_space"), final)
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_interrupted_download_resumes_with_a_range_request(self):
+        started = await (await self.start(url=self.url("/truncated"))).json()
+        first = await self.settle(started["id"])
+        self.assertEqual(first["status"], "error", first)
+        partial = os.path.join(self.loras, "model.safetensors.partial")
+        self.assertTrue(os.path.isfile(partial), "the partial must be kept for a resume")
+        kept = os.path.getsize(partial)
+        self.assertGreater(kept, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.loras, "model.safetensors")))
+
+        restarted = await (await self.start(url=self.url("/truncated"))).json()
+        final = await self.settle(restarted["id"])
+        self.assertEqual(final["status"], "done", final)
+        self.assertEqual(final["resumed_from"], kept)
+        self.assertEqual(self.seen[-1]["range"], "bytes={}-".format(kept))
+        self.assertEqual(self.seen[-1]["if_range"], '"v1"')
+        with open(os.path.join(self.loras, "model.safetensors"), "rb") as fh:
+            self.assertEqual(fh.read(), MODEL)
+        self.assertEqual(self.files_under_models(), [os.path.join(self.loras, "model.safetensors")])
+
+    async def test_partial_of_a_different_url_is_not_appended_to(self):
+        started = await (await self.start(url=self.url("/truncated"))).json()
+        await self.settle(started["id"])
+        restarted = await (await self.start(url=self.url("/model.safetensors"))).json()
+        final = await self.settle(restarted["id"])
+        self.assertEqual(final["status"], "done", final)
+        self.assertEqual(final["resumed_from"], 0)
+        self.assertIsNone(self.seen[-1]["range"])
+        with open(os.path.join(self.loras, "model.safetensors"), "rb") as fh:
+            self.assertEqual(fh.read(), MODEL)
+
+    async def test_foreign_partial_file_is_left_alone(self):
+        partial = os.path.join(self.loras, "model.safetensors.partial")
+        with open(partial, "wb") as fh:
+            fh.write(b"someone else's download")
+        started = await (await self.start(url=self.url("/model.safetensors"))).json()
+        final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "partial_conflict"), final)
+        with open(partial, "rb") as fh:
+            self.assertEqual(fh.read(), b"someone else's download")
+
+    async def test_cancel_stops_the_transfer_and_keeps_or_discards_the_partial(self):
+        partial = os.path.join(self.loras, "model.safetensors.partial")
+        for discard in (False, True):
+            with self.subTest(discard=discard):
+                started = await (await self.start(url=self.url("/slow"))).json()
+                self.assertEqual(started["status"], "downloading", started)
+                resp = await self.client.post(
+                    "/comfyui_mcp_panel/models/download/{}/cancel".format(started["id"]),
+                    data=json.dumps({"discard": discard}), headers=JSON,
+                )
+                body = await resp.json()
+                self.assertEqual((resp.status, body["status"], body["cancelled"]), (200, "cancelled", True))
+                self.assertEqual(os.path.exists(partial), not discard)
+                self.assertFalse(os.path.exists(os.path.join(self.loras, "model.safetensors")))
+                # Cancelling again is a no-op, not an error.
+                resp = await self.client.post(
+                    "/comfyui_mcp_panel/models/download/{}/cancel".format(started["id"]),
+                    data=b"{}", headers=JSON,
+                )
+                self.assertFalse((await resp.json())["cancelled"])
+
+    async def test_same_request_twice_shares_one_download(self):
+        first = await (await self.start(url=self.url("/slow"))).json()
+        again = await self.start(url=self.url("/slow"))
+        body = await again.json()
+        self.assertEqual((again.status, body["id"], body["adopted"]), (200, first["id"], True))
+        other = await self.start(url=self.url("/model.safetensors"))
+        self.assertEqual((other.status, (await other.json())["code"]), (409, "busy"))
+        self.assertEqual(len([r for r in self.seen if r["path"] == "/slow"]), 1)
+
+    async def test_asking_again_after_it_finished_returns_the_same_result(self):
+        started = await (await self.start(url=self.url("/model.safetensors"))).json()
+        await self.settle(started["id"])
+        again = await self.start(url=self.url("/model.safetensors"))
+        body = await again.json()
+        self.assertEqual((again.status, body["id"], body["status"]), (200, started["id"], "done"))
+        # A DIFFERENT url to the same finished name is an overwrite attempt.
+        other = await self.start(url=self.url("/model.safetensors?v=2"))
+        self.assertEqual((other.status, (await other.json())["code"]), (409, "exists"))
+
+    async def test_concurrent_downloads_are_capped(self):
+        for index in range(md._MAX_ACTIVE):
+            resp = await self.start(url=self.url("/slow"), filename="m{}.safetensors".format(index))
+            self.assertEqual(resp.status, 202)
+        resp = await self.start(url=self.url("/slow"), filename="one-too-many.safetensors")
+        self.assertEqual((resp.status, (await resp.json())["code"]), (429, "too_many"))
+
+    async def test_a_file_that_appears_mid_download_is_not_replaced(self):
+        partial = os.path.join(self.loras, "late.safetensors.partial")
+        dest = os.path.join(self.loras, "late.safetensors")
+        with open(partial, "wb") as fh:
+            fh.write(MODEL)
+        with open(dest, "wb") as fh:
+            fh.write(b"arrived first")
+        with self.assertRaises(md._Refusal) as caught:
+            md._place(partial, dest)
+        self.assertEqual(caught.exception.code, "exists")
+        with open(dest, "rb") as fh:
+            self.assertEqual(fh.read(), b"arrived first")
+
+
+class PayloadCheck(unittest.TestCase):
+    def test_safetensors_header_must_be_plausible(self):
+        self.assertTrue(md._looks_like_model(".safetensors", MODEL[:16], len(MODEL)))
+        self.assertTrue(md._looks_like_model(".sft", MODEL[:16], None))
+        self.assertFalse(md._looks_like_model(".safetensors", LOGIN_PAGE[:16], len(LOGIN_PAGE)))
+        self.assertFalse(md._looks_like_model(".safetensors", b'{"error":"nope"}', 16))
+        self.assertFalse(md._looks_like_model(".safetensors", b"", 0))
+        # A header length that runs past the end of the file.
+        self.assertFalse(md._looks_like_model(".safetensors", MODEL[:16], 20))
+
+    def test_gguf_magic(self):
+        self.assertTrue(md._looks_like_model(".gguf", GGUF[:16], len(GGUF)))
+        self.assertFalse(md._looks_like_model(".gguf", MODEL[:16], len(MODEL)))
+
+    def test_display_url_drops_query_fragment_and_userinfo(self):
+        self.assertEqual(
+            md._display_url("https://u:p@host.example:8443/a/b.safetensors?token=x#frag"),
+            "https://host.example:8443/a/b.safetensors",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

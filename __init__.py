@@ -1252,6 +1252,30 @@ def _register_routes():
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("apps routes not registered: {}".format(_e))
 
+    # Server-side model downloads: the one way to put a model file that
+    # ComfyUI-Manager's model list does not contain onto THIS host. Off for any
+    # caller that is not plainly local unless the operator opts in (see the
+    # module docstring for the full set of refusals).
+    model_download = None
+    try:
+        from .py import model_download
+
+        model_download.register(routes, web, cross_origin_denial=_cross_origin_denial)
+    except Exception as _e:  # pragma: no cover - never block panel load
+        model_download = None
+        _log("model download routes not registered: {}".format(_e))
+
+    def _model_download_capability(request):
+        # Absent (not False) when the routes did not register, so a client reads
+        # "this pack cannot do it" from the missing key exactly as it does for a
+        # pack that predates the feature.
+        if model_download is None:
+            return None
+        try:
+            return model_download.capability(request)
+        except Exception:
+            return None
+
     @routes.get("/comfyui_mcp_panel/version")
     async def _pack_version(_request):
         # #584/#611 — the INSTALLED pack version, read from pyproject.toml at
@@ -1267,14 +1291,25 @@ def _register_routes():
             version = installed_pack_version()
         except Exception:
             version = None
+        body = {"version": version}
+        # Capabilities ride on the version probe: it is the cheap, uncached route
+        # a client already asks "what is installed here?", and the answer is
+        # per-caller (a remote caller sees enabled:false until the operator opts in).
+        capability = _model_download_capability(_request)
+        if capability is not None:
+            body["model_download"] = capability
         return web.json_response(
-            {"version": version},
+            body,
             headers={"Cache-Control": "no-store"},
         )
 
     @routes.get("/comfyui_mcp_panel/status")
     async def _status(_request):
-        return web.json_response(_status_body())
+        body = _status_body()
+        capability = _model_download_capability(_request)
+        if capability is not None:
+            body["model_download"] = capability
+        return web.json_response(body)
 
     _register_launcher_routes(routes, web)
 
