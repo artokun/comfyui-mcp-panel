@@ -153,7 +153,7 @@ test("#1913: localhost is not silently equated with 127.0.0.1", () => {
 test("#1913: comfy_reboot consults the helper before any Manager POST", () => {
   const reboot = rebootExecutorSource();
   const helperAt = reboot.indexOf("decideBoundRestart(");
-  const fetchAt = reboot.indexOf("api.fetchApi(route, { method })");
+  const fetchAt = reboot.indexOf("api.fetchApi(route, { method, ...managerRequestInit(method) })");
   assert.ok(helperAt > 0, "comfy_reboot must call decideBoundRestart");
   assert.ok(fetchAt > helperAt, "the decision must precede the reboot POST");
   assert.match(reboot, /kind !== ["']reboot_bound["']/);
@@ -161,7 +161,7 @@ test("#1913: comfy_reboot consults the helper before any Manager POST", () => {
 
 test("#1913: the reboot POST is relative to the bound page, never the boot URL", () => {
   const reboot = rebootExecutorSource();
-  assert.ok(reboot.includes("api.fetchApi(route, { method })"), "Manager reboot stays on the page origin");
+  assert.ok(reboot.includes("api.fetchApi(route, { method, ...managerRequestInit(method) })"), "Manager reboot stays on the page origin");
   assert.equal(reboot.includes("remoteUrlSetting()"), true, "boot/override is an input to the decision");
   assert.doesNotMatch(reboot, /fetchApi\(\s*(bootTarget|remoteUrlSetting)/);
 });
