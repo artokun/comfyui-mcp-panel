@@ -951,6 +951,11 @@ test("#1095 codex P1: BOTH outbound send paths consult the advertised route firs
     sendUserMessage: rangeOfMember("sendUserMessage"),
     sendFrame: rangeOfMember("sendFrame"),
     workflowIdentityDriftRehello: [driftStart, driftEnd],
+    // The composer's view of the same check. It is not a send path and writes nothing: it
+    // lets the composer WAIT for the re-advertise after a grounding save re-keys the route,
+    // instead of dispatching into sendUserMessage's refusal (lib/route-settle.js). It reads
+    // the one definition, so it cannot disagree with the guard it is waiting on.
+    routeIsStale: rangeOfMember("routeIsStale"),
   };
   const readers = staleReads.map((pos) => {
     const hit = Object.entries(readerRanges).find(([, [a, b]]) => pos >= a && pos <= b);
@@ -958,8 +963,8 @@ test("#1095 codex P1: BOTH outbound send paths consult the advertised route firs
   });
   assert.deepEqual(
     readers.slice().sort(),
-    ["sendFrame", "sendUserMessage", "workflowIdentityDriftRehello"],
-    "both send paths must consult the route, and only the drift re-advertise may also read it",
+    ["routeIsStale", "sendFrame", "sendUserMessage", "workflowIdentityDriftRehello"],
+    "both send paths must consult the route; the only other readers are the drift re-advertise and the composer's wait",
   );
   assert.equal(
     (src.match(/^\s*function advertisedRouteIsStale\(\) \{/gm) || []).length,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  handOffOwnedGraph,
   isDefaultWorkflowName,
   saveActiveWorkflow,
   describeSaveOutcome,
@@ -1858,6 +1859,9 @@ function makeStore147Service({ files = [], active, graph = SAMPLE_GRAPH } = {}) 
     }
     // NOTE: deliberately NO saveWorkflowAs — that is the whole point of 1.47.
   }
+  // Test seam for doubles layered on this one (the 1.61 ownership store swaps the
+  // plain copy for a class instance). Not part of the modelled store surface.
+  Object.defineProperty(svc, '__replace', { value: (path, wf) => store.set(path, wf) })
   // Authoritative filesystem oracle (what the panel backs with /userdata HEAD).
   const existsOnDisk = async (p) => disk.has(p)
   return { svc, existsOnDisk, graph }
@@ -3362,6 +3366,174 @@ test('#566: an auto-named grounding first save also consumes the temp predecesso
     [svc.activeWorkflow],
     'only the grounded successor remains open'
   )
+})
+
+// ---------------------------------------------------------------------------
+// Graph ownership (frontend 1.6x). Every ComfyWorkflow owns the LGraph it shows,
+// and the store's closeWorkflow RELEASES it — `releaseGraph()` is `graph.clear()`.
+// Read from the 1.61 workflowStore chunk:
+//   adoptGraph(e){if(this[X]===e)return;let t=this[X];this[X]=e,clearReleasedGraph(t)}
+//   releaseGraph(){let e=this[X];this[X]=null,clearReleasedGraph(e)}
+//   closeWorkflow: e.isTemporary ? (…, delete lookup[e.path], e.releaseGraph()) : e.unload()
+// The copy trio copies the RECORD, not the canvas, so the #566 consumption of the
+// temp predecessor cleared the canvas its own saved copy was showing.
+const OWNED = Symbol('ownedGraph')
+class OwningWorkflow {
+  [OWNED] = null
+  constructor(fields) {
+    Object.assign(this, fields)
+  }
+  get graph() {
+    return this[OWNED]
+  }
+  adoptGraph(graph) {
+    if (this[OWNED] === graph) return
+    const released = this[OWNED]
+    this[OWNED] = graph
+    released?.clear()
+  }
+  releaseGraph() {
+    const released = this[OWNED]
+    this[OWNED] = null
+    released?.clear()
+  }
+}
+const makeCanvasGraph = () => ({
+  nodes: [{ id: 1, type: 'KSampler' }, { id: 2, type: 'SaveImage' }],
+  clear() {
+    this.nodes.length = 0
+  }
+})
+
+/** makeStore147Service with the 1.61 ownership surface: `saveAs` builds the copy
+ *  through the source's constructor (as the real store does), and `closeWorkflow`
+ *  releases the closed workflow's graph. */
+function makeOwningStore({ active }) {
+  const made = makeStore147Service({ active })
+  const { svc } = made
+  const baseSaveAs = svc.saveAs
+  svc.saveAs = (wf, path) => {
+    const plain = baseSaveAs(wf, path)
+    const copy = new OwningWorkflow(plain)
+    // the base double registered `plain`; the store must hold the real record
+    svc.__replace(path, copy)
+    return copy
+  }
+  const baseClose = svc.closeWorkflow
+  svc.closeWorkflow = async (wf) => {
+    await baseClose(wf)
+    wf.releaseGraph()
+  }
+  return made
+}
+
+const makeOwningTemp = (graph) => {
+  const wf = new OwningWorkflow({
+    path: 'workflows/Unsaved Workflow.json',
+    filename: 'Unsaved Workflow.json',
+    directory: 'workflows',
+    isPersisted: false,
+    isTemporary: true,
+    isModified: true
+  })
+  wf.adoptGraph(graph)
+  return wf
+}
+
+test('1.61 ownership: the grounding first save of an unsaved tab KEEPS the canvas', async () => {
+  // Live repro on a 1.61 frontend: type a first message in an unsaved tab — the
+  // grounding save wrote the right file, and the canvas went to 0 nodes.
+  const canvas = makeCanvasGraph()
+  const active = makeOwningTemp(canvas)
+  const { svc, existsOnDisk } = makeOwningStore({ active })
+
+  const details = {}
+  await saveActiveWorkflow(svc, undefined, {
+    autoWorkflowName: () => 'Untitled 2026-12-09',
+    existsOnDisk,
+    details
+  })
+
+  const successor = svc.activeWorkflow
+  assert.equal(successor?.path, 'workflows/Untitled 2026-12-09.json', 'the saved copy is the active tab')
+  assert.equal(canvas.nodes.length, 2, 'the canvas still holds the user\'s nodes')
+  assert.equal(successor.graph, canvas, 'the saved copy owns the canvas it is showing')
+  // #566 still holds: the predecessor is consumed, not left as a ghost tab.
+  assert.equal(svc.getWorkflowByPath('workflows/Unsaved Workflow.json'), null, 'temp lookup purged')
+  assert.deepEqual(svc.openWorkflows, [successor], 'only the saved successor remains open')
+  assert.equal(details.savedRecord, successor, 'the identity carry is still threaded')
+  // Ownership is real, not merely suppressed: closing the saved tab releases it.
+  await svc.closeWorkflow(successor)
+  assert.equal(canvas.nodes.length, 0, 'closing the saved tab is what releases the graph')
+})
+
+test('1.61 ownership: a predecessor whose release cannot be disarmed is NOT consumed', async () => {
+  // Fail safe: a leftover "Unsaved Workflow" tab is cosmetic, an emptied canvas is not.
+  const canvas = makeCanvasGraph()
+  const active = makeOwningTemp(canvas)
+  const { svc, existsOnDisk } = makeOwningStore({ active })
+  Object.preventExtensions(active)
+
+  const details = {}
+  await saveActiveWorkflow(svc, 'Kept', { existsOnDisk, details })
+
+  assert.ok(svc.disk.has('workflows/Kept.json'), 'the save itself still succeeded')
+  assert.equal(canvas.nodes.length, 2, 'the canvas is untouched')
+  assert.equal(svc.getWorkflowByPath('workflows/Unsaved Workflow.json'), active, 'the predecessor is left in place')
+  assert.equal(details.savedRecord, undefined, 'no identity is threaded when nothing was consumed')
+})
+
+test('handOffOwnedGraph: a frontend without graph ownership has nothing to hand off', () => {
+  const source = { path: 'workflows/Unsaved Workflow.json' }
+  assert.equal(handOffOwnedGraph(source, { path: 'workflows/A.json' }), 'none')
+  assert.equal(Object.hasOwn(source, 'releaseGraph'), false, 'the record is not touched')
+  assert.equal(handOffOwnedGraph(null, {}), 'none')
+  assert.equal(handOffOwnedGraph({}, null), 'none')
+})
+
+test('handOffOwnedGraph: a predecessor that owns no graph is left alone', () => {
+  const source = new OwningWorkflow({})
+  assert.equal(handOffOwnedGraph(source, new OwningWorkflow({})), 'none')
+  assert.equal(Object.hasOwn(source, 'releaseGraph'), false)
+})
+
+test('handOffOwnedGraph: a successor showing its OWN graph does not take the predecessor\'s', () => {
+  // The predecessor's graph really is unused then, so its release must still clear it.
+  const stale = makeCanvasGraph()
+  const live = makeCanvasGraph()
+  const source = new OwningWorkflow({})
+  source.adoptGraph(stale)
+  const successor = new OwningWorkflow({})
+  successor.adoptGraph(live)
+
+  assert.equal(handOffOwnedGraph(source, successor), 'none')
+  source.releaseGraph()
+  assert.equal(stale.nodes.length, 0, 'the unused graph is released as before')
+  assert.equal(live.nodes.length, 2, 'the successor\'s canvas is untouched')
+  assert.equal(successor.graph, live)
+})
+
+test('handOffOwnedGraph: a successor that cannot adopt still keeps the canvas', () => {
+  const canvas = makeCanvasGraph()
+  const source = new OwningWorkflow({})
+  source.adoptGraph(canvas)
+  const successor = { path: 'workflows/A.json' } // no adoptGraph
+
+  assert.equal(handOffOwnedGraph(source, successor), 'handed')
+  source.releaseGraph()
+  assert.equal(canvas.nodes.length, 2, 'the predecessor\'s release no longer clears the canvas')
+})
+
+test('handOffOwnedGraph: handing off twice is harmless', () => {
+  const canvas = makeCanvasGraph()
+  const source = new OwningWorkflow({})
+  source.adoptGraph(canvas)
+  const successor = new OwningWorkflow({})
+
+  assert.equal(handOffOwnedGraph(source, successor), 'handed')
+  assert.equal(handOffOwnedGraph(source, successor), 'handed')
+  assert.equal(successor.graph, canvas)
+  assert.equal(canvas.nodes.length, 2)
 })
 
 test("#566: a PERSISTED workflow's Save-As COPY keeps the source tab open (only a first save consumes)", async () => {

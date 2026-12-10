@@ -1239,12 +1239,20 @@ export async function saveActiveWorkflow(
           // through the store's reactive proxies (the token reflects through a Vue
           // proxy) — the same mechanism the copy's own cleanup relies on.
           stampCopyToken(wf);
-          removeInMemoryWorkflow(svc, wf);
-          // r10 thread for the #557 save-swap identity carry: the PROVEN produced
-          // record is the ONLY succession proof the carry accepts. With the
-          // predecessor gone, the temp tab's identity can now continue onto its
-          // saved successor instead of dying with the ghost.
-          if (details) details.savedRecord = produced;
+          // The canvas the user is looking at is still the PREDECESSOR's graph: the
+          // trio copied the workflow record, never the canvas. On a frontend where a
+          // workflow owns its graph, closing the predecessor would clear that canvas
+          // out from under the saved copy — so the graph changes hands first. If it
+          // cannot, consume NOTHING and thread NOTHING: the ghost tab is cosmetic,
+          // an emptied canvas is not.
+          if (handOffOwnedGraph(wf, produced) !== "blocked") {
+            removeInMemoryWorkflow(svc, wf);
+            // r10 thread for the #557 save-swap identity carry: the PROVEN produced
+            // record is the ONLY succession proof the carry accepts. With the
+            // predecessor gone, the temp tab's identity can now continue onto its
+            // saved successor instead of dying with the ghost.
+            if (details) details.savedRecord = produced;
+          }
         }
       }
       return activeName;
@@ -2554,6 +2562,67 @@ async function probeTargetCollision(svc, wf, finalTargetPath, existsOnDisk) {
     return "unknown";
   }
   return "no-oracle";
+}
+
+/** Hand a consumed predecessor's LIVE graph to its saved successor, so closing the
+ *  predecessor's record cannot empty the canvas the successor is showing.
+ *
+ *  Frontends from the 1.6x line give every ComfyWorkflow the LGraph it owns
+ *  (`get graph()`, `adoptGraph(graph)`, `releaseGraph()`), and the store's
+ *  `closeWorkflow` RELEASES it — `releaseGraph()` is `graph.clear()`. The copy trio
+ *  (`saveAs` → `openWorkflow` → `saveWorkflow`) copies the workflow RECORD only: the
+ *  canvas stays the predecessor's graph, and the copy owns none. Consuming the
+ *  predecessor (#566) therefore cleared the canvas the user was looking at on every
+ *  first save of an unsaved tab — which the grounding save before a first chat
+ *  message is. The file on disk was right; the tab showed an empty graph until a
+ *  reload.
+ *
+ *  Returns:
+ *   - "none"    — this frontend has no graph ownership (≤ 1.4x), or the predecessor
+ *                 owns no graph: closing it clears nothing.
+ *   - "handed"  — the successor now owns the graph and the predecessor's release is
+ *                 disarmed. Also returned when the successor already owned it.
+ *   - "blocked" — the predecessor's release could not be disarmed. The caller must
+ *                 NOT close it.
+ *
+ *  A successor that owns a DIFFERENT graph is showing its own canvas, so the
+ *  predecessor's graph really is unused and its release is left alone ("none").
+ *
+ *  The release is disarmed by shadowing `releaseGraph` on the predecessor instance
+ *  rather than by reaching for the private ownership slot: it survives a rename of
+ *  that slot, and the predecessor is about to be dropped from the store anyway. */
+export function handOffOwnedGraph(source, successor) {
+  if (!source || !successor || source === successor) return "none";
+  let graph = null;
+  let successorGraph = null;
+  try {
+    if (typeof source.releaseGraph !== "function") return "none";
+    graph = source.graph ?? null;
+    successorGraph = successor.graph ?? null;
+  } catch {
+    return "none";
+  }
+  if (!graph) return "none";
+  if (successorGraph && successorGraph !== graph) return "none";
+  try {
+    Object.defineProperty(source, "releaseGraph", {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value() {},
+    });
+  } catch {
+    return "blocked";
+  }
+  if (successorGraph !== graph && typeof successor.adoptGraph === "function") {
+    try {
+      successor.adoptGraph(graph);
+    } catch {
+      // The canvas is already safe from the close; ownership stays unrecorded and
+      // the frontend re-establishes it the next time the successor is loaded.
+    }
+  }
+  return "handed";
 }
 
 /** IDENTITY-SAFE removal of a workflow copy from the store — used to undo an
