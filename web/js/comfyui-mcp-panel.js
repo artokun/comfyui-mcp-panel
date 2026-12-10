@@ -533,6 +533,7 @@ import { VENDORED_VOCABULARY_HASH } from "./lib/vocabulary-hash.js";
 import { managerFetchFailureMessage } from "./lib/manager-fetch-failure.js";
 import { managerRequestInit } from "./lib/manager-request-init.js";
 import { composerOwnsKey } from "./lib/composer-keys.js";
+import { awaitAdvertisedRoute } from "./lib/route-settle.js";
 import { THEME_BRIDGE_CSS } from "./lib/theme-bridge.js";
 import { withoutFrontendVirtualTypes } from "./lib/frontend-virtual-nodes.js";
 import { collectFrontendVirtualTypes } from "./lib/virtual-registry.js";
@@ -31178,6 +31179,12 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     armContext(ctx) {
       pendingContext = typeof ctx === "string" && ctx.trim() ? ctx : null;
     },
+    /** Is this socket still advertised under a route the canvas has left? While it
+     *  is, `sendUserMessage` refuses (#1095). Exposed so the composer can wait for
+     *  the re-advertise instead of dispatching into that refusal. */
+    routeIsStale() {
+      return advertisedRouteIsStale();
+    },
     sendUserMessage(text, context, images, mid) {
       if (!sock || sock.readyState !== WebSocket.OPEN) return false;
       // #1095 — REFUSED HERE, BEFORE ANYTHING ONE-SHOT IS CONSUMED.
@@ -38995,8 +39002,12 @@ function buildPanel() {
       materialize: materialize || null,
     });
     const ok = client.sendUserMessage(payload.text, payload.context, payload.images, mid);
-    if (!ok) setMsgStatus(mid, "failed"); // socket wasn't open — instant fail
-    else {
+    if (!ok) {
+      setMsgStatus(mid, "failed"); // socket wasn't open, or the route is stale — instant fail
+      // The composer showed the thinking indicator when the user pressed Enter. Nothing
+      // was sent, so no turn will ever end it: take it down unless a turn is running.
+      if (!materialize && !agentWorking) hideThinking();
+    } else {
       armDeliveryTimeout(mid);
       // A queued send joins the turn that already owns the pin; only an idle
       // send opens the next turn.
@@ -46546,6 +46557,15 @@ function buildPanel() {
         ...(viewing.scope === "subgraph" ? { subgraph: viewing.title } : {}),
       }),
     ].filter(Boolean).join("\n\n") || undefined;
+    // The grounding save above re-keys this tab's route (tmp: → wf:<path>), and the
+    // client refuses a user_message until that route has been advertised (#1095).
+    // Dispatching straight away lost every first message from an unsaved tab to that
+    // refusal, so wait for the re-advertise here — see lib/route-settle.js. Last await
+    // before dispatch, so everything decided below is decided against the settled route.
+    await awaitAdvertisedRoute({
+      isStale: () => client?.routeIsStale?.() === true,
+      kick: () => onWorkflowMaybeChanged(),
+    });
     // The target conversation is decided at DISPATCH, not at type time (gate
     // P0-5): if the shared selection moved while we awaited above, relocate the
     // optimistically recorded prompt into the conversation the backend will
