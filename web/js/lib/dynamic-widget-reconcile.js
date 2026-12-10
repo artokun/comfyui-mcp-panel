@@ -46,12 +46,59 @@ function readWidgetId(widget) {
   }
 }
 
+/**
+ * A stand-in row that exists only so the frontend's OWN dynamic-group removal
+ * deletes one widget-store key: the native setter removes every widget named
+ * `<root>.…`, reads its `widgetId`, and calls deleteWidget() on it.
+ *
+ * `widgetId` is a NON-ENUMERABLE accessor, and that is load-bearing (#2322).
+ * Current frontends no longer keep `node.widgets` as a plain array: every write
+ * normalises each entry into a widget class, by copying the entry's enumerable
+ * own properties onto a new instance — whose `widgetId` is getter-only. An
+ * enumerable `widgetId` here therefore threw
+ *
+ *   Cannot set property widgetId of #<BaseWidget> which has only a getter
+ *
+ * out of `node.widgets.push(alias)`. For SaveVideo that was every add: its
+ * orphan `codec` row is relocated through one of these aliases, the throw was
+ * recorded as a reconciliation failure, and the rollback then pushed a second
+ * alias OUTSIDE any try — so the command failed with the node still on the
+ * canvas and a synthetic `format.__cmcp_store_cleanup_rollback_0` row on it.
+ *
+ * The setter and `setNodeId` are there for the same normalisation step. It then
+ * re-points the original object at the widget class and merges property
+ * descriptors: a getter-only accessor loses to the class's own getter (which
+ * derives the id from the alias NAME, a key that was never registered), while an
+ * accessor that also has a setter is kept. And a normalised entry that exposes
+ * `setNodeId` is registered in the widget store under its own name; a no-op here
+ * keeps this row out of the store it exists to clean.
+ */
 function storeCleanupAlias(dynamicRoot, widgetId, index) {
-  return {
+  const alias = {
     name: `${dynamicRoot}.__cmcp_store_cleanup_${index}`,
-    widgetId,
     onRemove() {},
+    setNodeId() {},
   };
+  Object.defineProperty(alias, "widgetId", {
+    configurable: true,
+    enumerable: false,
+    get: () => widgetId,
+    set() {},
+  });
+  return alias;
+}
+
+/** Take cleanup aliases back out of a widget list, whatever state a failed
+ *  native rebuild left it in. Never throws: this runs on failure paths. */
+function detachCleanupAliases(node, aliases) {
+  for (const alias of aliases) {
+    try {
+      const index = node.widgets?.indexOf(alias) ?? -1;
+      if (index !== -1) node.widgets.splice(index, 1);
+    } catch {
+      // The list refused the write; the caller already reports cleaned:false.
+    }
+  }
 }
 
 /**
@@ -396,7 +443,15 @@ export function reconcileFreshDynamicWidgets(node, currentDef) {
       // renamed widget, then give native cleanup an alias carrying the original
       // key so both registrations are deleted by deleteWidget().
       if (oldWidgetId) {
-        node.widgets.push(storeCleanupAlias(dynamicRoot, oldWidgetId, relocationIndex++));
+        const alias = storeCleanupAlias(dynamicRoot, oldWidgetId, relocationIndex++);
+        try {
+          node.widgets.push(alias);
+        } catch (error) {
+          // A list that refuses the alias must not keep it: a stranded
+          // `__cmcp_store_cleanup_*` row is a visible widget on the user's node.
+          detachCleanupAliases(node, [alias]);
+          throw error;
+        }
       }
       if (typeof widget.setNodeId === "function" && node?.id != null) {
         widget.setNodeId(node.id);
@@ -475,21 +530,26 @@ export function reconcileFreshDynamicWidgets(node, currentDef) {
       const widgetId = readWidgetId(widget);
       if (widgetId) widgetIds.add(widgetId);
     }
+    // Everything below is inside the try, the pushes included: this is the
+    // ROLLBACK of a failed add, and its caller removes the node next. A throw
+    // escaping from here skipped that removal and left the half-added node on
+    // the canvas behind an error about widget internals (#2322).
     const aliases = [];
-    let aliasIndex = 0;
-    for (const widgetId of widgetIds) {
-      const alias = storeCleanupAlias(root.name, widgetId, `rollback_${aliasIndex++}`);
-      aliases.push(alias);
-      node.widgets.push(alias);
-    }
     try {
+      let aliasIndex = 0;
+      for (const widgetId of widgetIds) {
+        const alias = storeCleanupAlias(root.name, widgetId, `rollback_${aliasIndex++}`);
+        aliases.push(alias);
+        node.widgets.push(alias);
+      }
       const value = root.value;
       root.value = value;
       const remaining = aliases.filter((alias) => node.widgets.includes(alias));
-      return remaining.length
-        ? { cleaned: false, error: new Error("native dynamic cleanup left widget-store aliases attached") }
-        : { cleaned: true };
+      if (!remaining.length) return { cleaned: true };
+      detachCleanupAliases(node, remaining);
+      return { cleaned: false, error: new Error("native dynamic cleanup left widget-store aliases attached") };
     } catch (error) {
+      detachCleanupAliases(node, aliases);
       return { cleaned: false, error };
     }
   };

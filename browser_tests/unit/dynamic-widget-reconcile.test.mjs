@@ -867,3 +867,160 @@ test("#2033/#2140 the same-value short-circuit yields while cleanup rows are pen
   );
   assert.doesNotMatch(src, /if \(previous === next && preserved\.size\) return;/);
 });
+
+// ---------------------------------------------------------------------------
+// #2322 — panel_add_node(SaveVideo) failed on current frontends with
+//
+//   Cannot set property widgetId of #<BaseWidget> which has only a getter
+//
+// and left the node on the canvas with a `format.__cmcp_store_cleanup_rollback_0`
+// row. Current frontends no longer keep `node.widgets` as a plain array: a write
+// appends the entry and then NORMALISES it — builds a widget-class instance by
+// copying the entry's enumerable own properties onto it, re-points the original
+// object at that class by merging property descriptors, and registers it in the
+// widget store. The model below does those three steps the way the frontend
+// bundle does (read from frontend 1.61's litegraph chunk), so the reported
+// TypeError is the model's own, not an injected one.
+
+class ModelBaseWidget {
+  constructor(entry, node, store) {
+    this._node = node;
+    this._store = store;
+    this.name = entry.name;
+    const rest = { ...entry };
+    for (const key of ["node", "name", "options", "type", "value"]) delete rest[key];
+    Object.assign(this, rest); // an enumerable `widgetId` lands on the getter below
+  }
+  // Derived from the NAME — never the key a renamed widget was registered under.
+  get widgetId() {
+    return `${this._node.id}:${this.name}`;
+  }
+  setNodeId(nodeId) {
+    this._store.set(`${nodeId}:${this.name}`, { value: undefined });
+  }
+}
+
+function collectDescriptors(object) {
+  const found = new Map();
+  for (let at = object; at && at !== Object.prototype; at = Object.getPrototypeOf(at)) {
+    for (const key of Reflect.ownKeys(at)) {
+      if (key === "constructor" || found.has(key)) continue;
+      found.set(key, Object.getOwnPropertyDescriptor(at, key));
+    }
+  }
+  return found;
+}
+
+/** The frontend's rule for one key: the class's getter-only accessor yields to
+ *  an original accessor that has a setter (or to writable own data); otherwise
+ *  the class's descriptor stands. */
+function mergeDescriptor(fromClass, fromOriginal, ownOnOriginal) {
+  if (!fromClass) return fromOriginal;
+  const classIsGetterOnly = fromClass.get && !fromClass.set;
+  if (classIsGetterOnly && fromOriginal.set) return { ...fromOriginal, get: fromOriginal.get ?? fromClass.get };
+  if (classIsGetterOnly && ownOnOriginal?.writable) return fromOriginal;
+  return fromClass;
+}
+
+function adoptConcreteWidget(original, concrete) {
+  const merged = collectDescriptors(concrete);
+  for (const [key, descriptor] of collectDescriptors(original)) {
+    merged.set(key, mergeDescriptor(merged.get(key), descriptor, Object.getOwnPropertyDescriptor(original, key)));
+  }
+  Object.setPrototypeOf(original, Object.getPrototypeOf(concrete));
+  Object.defineProperties(original, Object.fromEntries(merged));
+  return original;
+}
+
+/** Replace the fixture's plain `node.widgets` with a current-frontend view. */
+function installNormalisingWidgetsView(node, store, { refuse = false } = {}) {
+  const target = node.widgets;
+  const normalise = (entry) => {
+    if (refuse) throw new TypeError("widgets view refused the entry");
+    if (entry instanceof ModelBaseWidget || typeof entry.type === "string") return entry; // already concrete
+    const adopted = adoptConcreteWidget(entry, new ModelBaseWidget(entry, node, store));
+    if (typeof adopted.setNodeId === "function") adopted.setNodeId(node.id);
+    return adopted;
+  };
+  node.widgets = new Proxy(target, {
+    get(list, key) {
+      if (key === "push") {
+        return (...entries) => {
+          for (const entry of entries) {
+            list.push(entry); // appended FIRST: a throw below strands it, as reported
+            list[list.indexOf(entry)] = normalise(entry);
+          }
+          return list.length;
+        };
+      }
+      const value = Reflect.get(list, key);
+      return typeof value === "function" ? value.bind(list) : value;
+    },
+  });
+}
+
+const CLEANUP_ROW = /__cmcp_(stale|store_cleanup)_/;
+
+test("#2322: the pre-fix alias shape throws the reported TypeError in a current widgets view", () => {
+  const { node, store } = makeNode({ def: nestedFormatDef() });
+  installNormalisingWidgetsView(node, store);
+  const preFixAlias = { name: "format.__cmcp_store_cleanup_0", widgetId: "15:codec", onRemove() {} };
+  assert.throws(
+    () => node.widgets.push(preFixAlias),
+    /Cannot set property widgetId of #<ModelBaseWidget> which has only a getter/,
+  );
+});
+
+test("#2322: SaveVideo's orphan codec is reconciled in a current widgets view", () => {
+  const def = nestedFormatDef();
+  const { node, store } = makeNode({ def, extraWidgets: [{ name: "codec", dynamic: true }] });
+  wrapGraphDynamicComboSetters({ _nodes: [node] });
+  installNormalisingWidgetsView(node, store);
+  assert.equal(store.has("15:codec"), true);
+
+  const result = reconcileFreshDynamicWidgets(node, def);
+
+  assert.deepEqual(result.failures, [], "no reconciliation failure, so panel_add_node does not roll back");
+  assert.equal(node.widgets.some((widget) => CLEANUP_ROW.test(widget.name)), false, "no synthetic row is left on the node");
+  assert.equal(node.widgets.some((widget) => widget.name === "codec"), false);
+  assert.ok(node.widgets.some((widget) => widget.name === "format.codec"));
+  // The alias kept ITS widgetId through normalisation, so the native removal
+  // deleted the orphan's original key — not a key derived from the alias name.
+  assert.equal(store.has("15:codec"), false);
+  // …and the alias was never registered under its own name.
+  assert.deepEqual([...store.keys()].filter((key) => key.includes("__cmcp_")), []);
+});
+
+test("#2322: rollback cleanup works in a current widgets view", () => {
+  const def = nestedFormatDef();
+  const { node, store } = makeNode({ def });
+  wrapGraphDynamicComboSetters({ _nodes: [node] });
+  installNormalisingWidgetsView(node, store);
+  const result = reconcileFreshDynamicWidgets(node, def);
+  const before = node.widgets.map((widget) => widget.name);
+
+  assert.deepEqual(result.cleanupStore(), { cleaned: true });
+  assert.equal(node.widgets.some((widget) => CLEANUP_ROW.test(widget.name)), false);
+  assert.deepEqual(node.widgets.map((widget) => widget.name).filter((name) => !name.startsWith("format.")),
+    before.filter((name) => !name.startsWith("format.")));
+  assert.deepEqual([...store.keys()].filter((key) => key.includes("__cmcp_")), []);
+});
+
+test("#2322: a widgets view that refuses the alias never strands it, and rollback still returns", () => {
+  const def = nestedFormatDef();
+  const { node, store } = makeNode({ def, extraWidgets: [{ name: "codec", dynamic: true }] });
+  wrapGraphDynamicComboSetters({ _nodes: [node] });
+  installNormalisingWidgetsView(node, store, { refuse: true });
+
+  const result = reconcileFreshDynamicWidgets(node, def);
+  assert.ok(result.failures.some((failure) => failure.phase === "relocate"), "the refusal is reported as a failure");
+  assert.equal(node.widgets.some((widget) => /__cmcp_store_cleanup_/.test(widget.name)), false);
+
+  // The caller removes the node right after this. Before the fix the push here
+  // threw past it, so the removal never ran and the node stayed on the canvas.
+  let outcome;
+  assert.doesNotThrow(() => { outcome = result.cleanupStore(); });
+  assert.equal(outcome.cleaned, false);
+  assert.match(String(outcome.error?.message), /refused the entry/);
+  assert.equal(node.widgets.some((widget) => /__cmcp_store_cleanup_/.test(widget.name)), false);
+});
