@@ -893,7 +893,15 @@
       "workflow_snapshot": "İş akışı anlık görüntüsü",
       "working": "Çalışıyor…",
       "your_agent_inline": "ajanınız",
-      "your_agent_is_at_your_canvas": "Ajanınız tuvalinizin başında"
+      "your_agent_is_at_your_canvas": "Ajanınız tuvalinizin başında",
+      "server_download_done": "Model indirildi",
+      "server_download_done_detail": "{name}, ComfyUI sunucusunda {where} içinde.",
+      "server_download_exists": "Zaten ComfyUI sunucusunda",
+      "server_download_exists_detail": "{name} zaten {where} içinde.",
+      "server_download_failed": "Sunucuda indirme başarısız oldu",
+      "server_download_failed_detail": "{name}: {reason}",
+      "server_download_started": "ComfyUI sunucusunda indiriliyor",
+      "server_download_started_detail": "{name} → {where}"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "düğüme kadar çalıştırma kapsamı uygulanmadı; kuyruğa hiçbir şey eklenmedi"

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+- Missing Models "Download" and "Download all" (Workflow Overview → Issues) now fetch onto the ComfyUI server instead of into the browser's downloads folder. Those buttons are the frontend's and hand the model's URL to the browser, so on a ComfyUI reached over a network the files arrived on the computer showing the page while the server went on reporting them missing. When the pack offers its download route to this caller, the panel now sends those clicks there: at most two transfers at a time with the rest queued, a toast per model, and the model lists refreshed as each one lands so the issue clears. Only a click for a model the open workflow itself lists is taken, and only for a file the route accepts (https; `.safetensors`, `.sft`, `.gguf`); every other link and download on the page, and every model when the route is off, behaves exactly as before. A queue lives in the page, so models still waiting are dropped if it is reloaded; the ones already transferring carry on.
+
+
 ## [0.15.185] - 2026-12-10
 
 ### Added
