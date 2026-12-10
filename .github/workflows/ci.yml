@@ -92,6 +92,18 @@ jobs:
       - name: Python compile check (__init__.py)
         run: python -m py_compile __init__.py
 
+      # py_compile only proves the module parses. The server-side model download
+      # route's whole value is what it REFUSES — a non-https URL, a private
+      # address, a pickle format, a path that leaves the model folder, an existing
+      # file, a non-JSON POST — and a refusal nothing runs regresses in silence.
+      # These mount the real routes in a live aiohttp app against mock hosts, so
+      # they need aiohttp (which ComfyUI itself provides at runtime) and nothing else.
+      - name: Model download route tests (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python -m py_compile py/model_download.py
+          python browser_tests/unit/test_model_download_route.py
+
       # comfy-cli parity: publishing already WARNS that "we will soon disable
       # exec and eval, and multiple statements in a single line" — when that
       # becomes a hard error it breaks `Publish to Comfy Registry`, i.e. we
