@@ -84,7 +84,7 @@ test("malformed graphs never throw — a diagnostic must not fail", () => {
     assert.doesNotThrow(() => locateNodeAcrossScopes(bad, 1));
     assert.equal(locateNodeAcrossScopes(bad, 1), null);
   }
-  assert.equal(locateNodeAcrossScopes(sub([node(1)]), "not-a-number").undetermined, "unparseable");
+  assert.equal(locateNodeAcrossScopes(sub([node(1)]), "not a number").undetermined, "unparseable");
 });
 
 // ── the message ───────────────────────────────────────────────────────────
@@ -323,13 +323,13 @@ test("#1501 a qualified id on the root while viewing a subgraph says EXIT, not '
 
 test("#1501 an unparseable id is inconclusive, not a miss", () => {
   const root = sub([node(1, { type: "KSampler" })]);
-  const hit = locateNodeAcrossScopes(root, "not-a-number");
+  const hit = locateNodeAcrossScopes(root, "not a number");
   assert.equal(hit.undetermined, "unparseable");
 
-  const msg = describeMissingNode("not-a-number", root, true, root);
-  assert.match(msg, /^No node with id not-a-number/);
+  const msg = describeMissingNode("not a number", root, true, root);
+  assert.match(msg, /^No node with id not a number/);
   assert.match(msg, /this is not a finding that the node is absent/);
-  assert.match(msg, /not a local integer or a subgraph-qualified id/);
+  assert.match(msg, /not a local integer, a subgraph-qualified id \(e\.g\. 120:104\), or a named id/);
   assert.ok(!/not in any other scope either/.test(msg), "nothing was searched");
   assert.ok(!/may be from a different workflow/.test(msg));
 });
@@ -370,4 +370,12 @@ test("WIRING: resolveNode builds its error through describeMissingNode", async (
     !/throw new Error\(`No node with id \$\{node_id\} in the current graph`\)/.test(src),
     "no production mutation may still throw the bare missing-id message",
   );
+});
+
+test("#2297 a named id is searched like any other id, not reported as unparseable", () => {
+  const root = sub([node("dir", { type: "MiniMaxH3MotionDirector" }), node(9, { subgraph: sub([node("sched")]) })]);
+  assert.deepEqual(locateNodeAcrossScopes(root, "dir"), { scope: "root", hostPath: [] });
+  assert.equal(locateNodeAcrossScopes(root, "sched").scope, "subgraph");
+  assert.equal(locateNodeAcrossScopes(root, "gone"), null, "a completed search, not undetermined");
+  assert.ok(!/is not a local integer/.test(describeMissingNode("gone", root, true, root)));
 });

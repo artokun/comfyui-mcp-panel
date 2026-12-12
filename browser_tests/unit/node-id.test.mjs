@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canonicalNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
+import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId, resolveLiveNode } from "../../web/js/lib/node-id.js";
 
 test("#1425 a qualified id is recognised at any depth", () => {
   for (const id of ["120:104", "263:78", "120:113:78", "1:2:3:4", "-20:3"]) {
@@ -56,6 +56,42 @@ test("#1425 a qualified id resolves against a LiteGraph-shaped lookup", () => {
 });
 
 test("#1425 genuinely bad input still lands on NaN for the caller to report", () => {
-  assert.ok(Number.isNaN(canonicalNodeId("abc")));
-  assert.ok(Number.isNaN(canonicalNodeId("1:-2")));
+  for (const id of ["1:-2", "1a", "42px", "a:b", "a b"]) {
+    assert.ok(Number.isNaN(canonicalNodeId(id)), JSON.stringify(id));
+  }
+});
+
+// #2297 — string-id graphs (`dir`, `sched`, `lora1`): every reader printed these
+// ids and every write turned them into NaN, so no node could be edited.
+test("#2297 a named id is recognised; numeric, qualified and malformed shapes are not", () => {
+  for (const id of ["dir", "sched", "lora1", "_x", "mac_studio_vlm", "a-b"]) {
+    assert.equal(isNamedNodeId(id), true, id);
+  }
+  for (const id of ["42", "1a", "42px", "120:104", "a:b", "", " dir", "-dir", 42, null]) {
+    assert.equal(isNamedNodeId(id), false, JSON.stringify(id));
+  }
+});
+
+test("#2297 a named id reaches LiteGraph VERBATIM, never parsed", () => {
+  assert.equal(canonicalNodeId("dir"), "dir");
+  assert.equal(canonicalNodeId("lora1"), "lora1");
+  // Numeric and qualified ids are unchanged by the widening.
+  assert.equal(canonicalNodeId("42"), 42);
+  assert.equal(canonicalNodeId("120:104"), "120:104");
+});
+
+test("#2297 resolveLiveNode finds named nodes by exact id and never cross-matches", () => {
+  const dir = { id: "dir" };
+  const sched = { id: "sched" };
+  const one = { id: 1 };
+  const qualified = { id: "120:104" };
+  const graph = { _nodes: [dir, sched, one, qualified] };
+  assert.equal(resolveLiveNode(graph, "dir"), dir);
+  assert.equal(resolveLiveNode(graph, "sched"), sched);
+  assert.equal(resolveLiveNode(graph, 1), one);
+  assert.equal(resolveLiveNode(graph, "1"), one);
+  assert.equal(resolveLiveNode(graph, "120:104"), qualified);
+  assert.equal(resolveLiveNode(graph, "1a"), null);
+  assert.equal(resolveLiveNode(graph, "Dir"), null, "case-sensitive: a different string is a different node");
+  assert.equal(resolveLiveNode(graph, "avae"), null);
 });
