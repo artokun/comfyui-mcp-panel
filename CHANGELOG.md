@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- When ComfyUI stops responding, the frontend's "Failed to fetch" dialog no longer names the panel's `run-scope-guard.js` as the likely cause. After a scoped run, the panel's guard stays in ComfyUI's fetch chain and passes unrelated requests straight through, and the frontend blamed the first extension file in the failed request's stack. Failures on requests the guard only passes through are now rethrown unchanged, minus the panel's own stack frames (#2268, #2339).
 - On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324).
 
 ## [0.15.186] - 2026-12-10
