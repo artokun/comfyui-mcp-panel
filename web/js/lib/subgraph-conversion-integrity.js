@@ -776,3 +776,197 @@ export function conversionThrowReport({ what, message, before, after }) {
     `${tail}`
   );
 }
+
+/* =========================================================================
+ * comfyui-mcp-panel#2008 (residual) — a conversion that RE-ADDRESSES named inputs.
+ *
+ * The checks above prove every link id still resolves. They cannot see a link that
+ * resolves but lands on the wrong slot. `convertToSubgraph` rewires boundary links by
+ * slot INDEX, and a dynamic node (MiniMax H3's Autogrow `ref_images.ref_image_N`, its
+ * prompt/width/height/length) rebuilds its inputs while it is cloned into the
+ * subgraph, so an index can name a different child afterwards. The reporter's host
+ * showed the prompt in `height`; every link id was valid.
+ *
+ * `panel_connect` (#2072/#2273) and `panel_unpack_subgraph` (#2311,
+ * unpack-link-verify.js) already verify by NAME. This does the same for the
+ * conversion: before it, record what feeds every named input of every selected node
+ * (origin node id + origin output NAME), and after it, follow the same named input
+ * inside the subgraph — through the input rail and the wrapper's outer link when the
+ * feed came from outside — and compare. Only a positive mismatch is reported: an
+ * input that gained a feed it did not have, lost one it had, or is fed by a different
+ * node/output. Anything unreadable or ambiguous (an unnamed or duplicated input name,
+ * an unresolvable link) is skipped, so an unfamiliar shape cannot invent a finding;
+ * a dangling link is already the dangling check's to report.
+ * ========================================================================= */
+
+/** litegraph's SubgraphInputNode id: interior links fed by the input rail start here. */
+const SUBGRAPH_INPUT_RAIL_NODE_ID = -10;
+
+const linkOriginSlot = (link) => link?.origin_slot ?? (Array.isArray(link) ? link[2] : undefined);
+
+function safeNode(graph, id) {
+  try {
+    return id != null && typeof graph?.getNodeById === "function" ? graph.getNodeById(id) ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Index of the input named `name`, only when exactly one input carries it. */
+function uniqueInputIndex(inputs, name) {
+  let found = -1;
+  for (let i = 0; i < inputs.length; i++) {
+    if (inputs[i]?.name !== name) continue;
+    if (found !== -1) return -1;
+    found = i;
+  }
+  return found;
+}
+
+/** `{node_id, output}` for a link's origin in `graph`, or null when it cannot be named. */
+function namedOrigin(graph, link) {
+  const originId = linkOriginId(link);
+  const origin = safeNode(graph, originId);
+  const output = origin?.outputs?.[linkOriginSlot(link)]?.name;
+  return origin && typeof output === "string" ? { node_id: origin.id, output } : null;
+}
+
+/**
+ * What feeds every uniquely named input of the selected `nodes`, read from `graph`
+ * BEFORE the conversion. `fed: null` records an input nothing feeds. Inputs whose feed
+ * cannot be named are left out rather than recorded as unfed.
+ */
+export function snapshotNamedInputFeeds(graph, nodes) {
+  const records = [];
+  if (!readLinkIds(graph)) return records;
+  const lookup = linkLookup(graph.links);
+  for (const node of Array.isArray(nodes) ? nodes : []) {
+    const inputs = Array.isArray(node?.inputs) ? node.inputs : null;
+    if (node?.id == null || !inputs) continue;
+    const type = typeof node.type === "string" ? node.type : null;
+    for (const input of inputs) {
+      const name = input?.name;
+      if (typeof name !== "string" || !name || uniqueInputIndex(inputs, name) === -1) continue;
+      if (input.link == null) {
+        records.push({ node_id: node.id, type, name, fed: null });
+        continue;
+      }
+      const fed = namedOrigin(graph, lookup(input.link));
+      if (fed) records.push({ node_id: node.id, type, name, fed });
+    }
+  }
+  return records;
+}
+
+/**
+ * The live feed of `input` inside `subgraph`: `null` when unfed, `undefined` when it
+ * cannot be determined, otherwise `{node_id, output}` of the real producer — for a
+ * rail-fed input, the outer node feeding the wrapper's matching input slot.
+ */
+function liveNamedFeed(input, { subgraph, subgraphNode, parentGraph, lookup, parentLookup }) {
+  if (input?.link == null) return null;
+  const link = lookup(input.link);
+  if (!link) return undefined;
+  if (String(linkOriginId(link)) === String(SUBGRAPH_INPUT_RAIL_NODE_ID)) {
+    const outer = subgraphNode?.inputs?.[linkOriginSlot(link)];
+    if (!outer || outer.link == null) return undefined; // an unfed rail is the boundary check's
+    const outerLink = parentLookup(outer.link);
+    return outerLink ? (namedOrigin(parentGraph, outerLink) ?? undefined) : undefined;
+  }
+  return namedOrigin(subgraph, link) ?? undefined;
+}
+
+/**
+ * Named inputs whose feed changed across the conversion.
+ *
+ * @returns {Array<{node_id, node_type, name, kind: "gained"|"lost"|"moved", before, after}>}
+ */
+export function namedInputFeedMismatches(snapshot, { subgraph, subgraphNode, parentGraph } = {}) {
+  if (!Array.isArray(snapshot) || !snapshot.length || !readLinkIds(subgraph)) return [];
+  const ctx = {
+    subgraph,
+    subgraphNode,
+    parentGraph,
+    lookup: linkLookup(subgraph.links),
+    parentLookup: linkLookup(parentGraph?.links),
+  };
+  const out = [];
+  for (const rec of snapshot) {
+    const node = safeNode(subgraph, rec.node_id);
+    const inputs = Array.isArray(node?.inputs) ? node.inputs : null;
+    if (!inputs) continue;
+    // The interior copy keeps its id; a different type under that id is not the same node.
+    if (rec.type && node.type !== rec.type) continue;
+    const idx = uniqueInputIndex(inputs, rec.name);
+    const base = {
+      node_id: rec.node_id,
+      node_type: typeof node.type === "string" ? node.type : null,
+      name: rec.name,
+      before: rec.fed,
+    };
+    if (idx === -1) {
+      // A slot that vanished only matters when it carried a feed.
+      if (rec.fed && !inputs.some((i) => i?.name === rec.name)) out.push({ ...base, kind: "lost", after: null });
+      continue;
+    }
+    const now = liveNamedFeed(inputs[idx], ctx);
+    if (now === undefined) continue;
+    if (!rec.fed && !now) continue;
+    if (!rec.fed) out.push({ ...base, kind: "gained", after: now });
+    else if (!now) out.push({ ...base, kind: "lost", after: null });
+    else if (String(now.node_id) !== String(rec.fed.node_id) || now.output !== rec.fed.output) {
+      out.push({ ...base, kind: "moved", after: now });
+    }
+  }
+  return out;
+}
+
+function describeFeed(feed) {
+  return feed ? `node ${feed.node_id} "${feed.output}"` : "nothing";
+}
+
+function describeReaddress(m) {
+  const who = m.node_type ? `${m.node_type} node ${m.node_id}` : `node ${m.node_id}`;
+  return `${who} input "${m.name}" was fed by ${describeFeed(m.before)}, now by ${describeFeed(m.after)}`;
+}
+
+/**
+ * The refusal for a conversion that put existing wires on different named inputs.
+ * Like {@link brokenConversionRefusal}, the subgraph EXISTS, so the message leads with
+ * that and never says nothing happened.
+ */
+export function namedInputReaddressRefusal({ what, subgraphNodeId, mismatches }) {
+  const bad = Array.isArray(mismatches) ? mismatches : [];
+  return (
+    `${what} created subgraph node ${subgraphNodeId}, and it is on the canvas — but the ` +
+    `conversion moved ${bad.length} existing connection(s) onto different named inputs, so ` +
+    `the subgraph would not run the graph you converted: ${listOf(bad, describeReaddress)}. ` +
+    `ComfyUI's convertToSubgraph rewires by slot INDEX, and a node that rebuilds its dynamic ` +
+    `inputs during the copy (e.g. MiniMax H3) shifts those indices (#2008). Nothing has been ` +
+    `undone. To recover: undo the conversion in ComfyUI (Ctrl+Z), or enter the subgraph ` +
+    `(panel_enter_subgraph) and reconnect the listed inputs by name with panel_connect.`
+  );
+}
+
+/** Pre-conversion feeds, keyed by the result object `convertToSubgraph` returned. */
+const feedsByConversion = new WeakMap();
+
+/** Remember `feeds` (from {@link snapshotNamedInputFeeds}) against a conversion result. */
+export function rememberConversionFeeds(res, feeds, parentGraph) {
+  if (res && typeof res === "object" && Array.isArray(feeds)) feedsByConversion.set(res, { feeds, parentGraph });
+}
+
+/**
+ * The refusal text when the conversion `res` re-addressed named inputs, else null.
+ * A result with no remembered snapshot (the #2267 recovery path) is not checked.
+ */
+export function conversionFeedReaddressRefusal(res, subgraphNode, what) {
+  const remembered = res && typeof res === "object" ? feedsByConversion.get(res) : null;
+  if (!remembered) return null;
+  const mismatches = namedInputFeedMismatches(remembered.feeds, {
+    subgraph: res.subgraph,
+    subgraphNode,
+    parentGraph: remembered.parentGraph,
+  });
+  return mismatches.length ? namedInputReaddressRefusal({ what, subgraphNodeId: subgraphNode?.id, mismatches }) : null;
+}

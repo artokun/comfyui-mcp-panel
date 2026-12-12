@@ -74,6 +74,9 @@ import {
   detachedConversionRefusal,
   conversionSnapshot,
   conversionThrowReport,
+  snapshotNamedInputFeeds,
+  rememberConversionFeeds,
+  conversionFeedReaddressRefusal,
 } from "../../web/js/lib/subgraph-conversion-integrity.js";
 
 const src = () =>
@@ -601,8 +604,10 @@ const runner = (() => {
     "detachedConversionRefusal",
     "conversionSnapshot",
     "conversionThrowReport",
+    "snapshotNamedInputFeeds",
+    "rememberConversionFeeds",
     `return ${match[0]};`,
-  )(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport);
+  )(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport, snapshotNamedInputFeeds, rememberConversionFeeds);
 })();
 
 /** A graph/canvas pair that records what the runner did to it.

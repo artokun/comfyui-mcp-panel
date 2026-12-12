@@ -560,6 +560,9 @@ import {
   detachedConversionRefusal,
   conversionSnapshot,
   conversionThrowReport,
+  snapshotNamedInputFeeds,
+  rememberConversionFeeds,
+  conversionFeedReaddressRefusal,
 } from "./lib/subgraph-conversion-integrity.js";
 import {
   normalizeCreateSubgraphNodeIds,
@@ -12565,9 +12568,13 @@ function convertSelectionToSubgraph({ graph, canvas, nodes, what }) {
   const detached = detachedConversionNodes(graph, nodes);
   if (detached.length) throw new Error(detachedConversionRefusal({ what, detached }));
   const before = conversionSnapshot(graph, nodes);
+  // #2008 — what feeds each named input, so the result can be checked by NAME.
+  const feeds = snapshotNamedInputFeeds(graph, nodes);
   graph.beforeChange?.();
   try {
-    return graph.convertToSubgraph(canvas.selectedItems);
+    const res = graph.convertToSubgraph(canvas.selectedItems);
+    rememberConversionFeeds(res, feeds, graph);
+    return res;
   } catch (err) {
     throw new Error(
       conversionThrowReport({
@@ -12636,6 +12643,9 @@ function assertSubgraphConversionSerializable(res, node, what) {
       brokenConversionRefusal({ what, subgraphNodeId: node?.id, dangling: certain, disconnected }),
     );
   }
+  // #2008 — every link id can resolve while a wire sits on the wrong NAMED input.
+  const readdressed = conversionFeedReaddressRefusal(res, node, what);
+  if (readdressed) throw new Error(readdressed);
   const warning = unproven.length
     ? brokenConversionWarning({ what, subgraphNodeId: node?.id, dangling: unproven, disconnected })
     : null;

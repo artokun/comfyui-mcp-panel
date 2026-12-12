@@ -21,6 +21,9 @@ import {
   detachedConversionRefusal,
   conversionSnapshot,
   conversionThrowReport,
+  snapshotNamedInputFeeds,
+  rememberConversionFeeds,
+  conversionFeedReaddressRefusal,
 } from "../../web/js/lib/subgraph-conversion-integrity.js";
 import {
   normalizeCreateSubgraphNodeIds,
@@ -140,8 +143,10 @@ function shippedCreate(getGraphCtx) {
     "detachedConversionRefusal",
     "conversionSnapshot",
     "conversionThrowReport",
+    "snapshotNamedInputFeeds",
+    "rememberConversionFeeds",
     `return ${runnerMatch[0]};`,
-  )(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport);
+  )(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport, snapshotNamedInputFeeds, rememberConversionFeeds);
   return new Function(
     "getGraphCtx",
     "clearStaleRedFlagsAfterSubgraphConversion",
@@ -165,8 +170,9 @@ function shippedCreate(getGraphCtx) {
       "disconnectedBoundaryInputs",
       "brokenConversionRefusal",
       "brokenConversionWarning",
+      "conversionFeedReaddressRefusal",
       `return ${serializableMatch[0]};`,
-    )(danglingInputLinks, disconnectedBoundaryInputs, brokenConversionRefusal, brokenConversionWarning),
+    )(danglingInputLinks, disconnectedBoundaryInputs, brokenConversionRefusal, brokenConversionWarning, conversionFeedReaddressRefusal),
     new Function(`return ${advisoriesMatch[0]};`)(),
     normalizeCreateSubgraphNodeIds,
     recoverConvertedSubgraph,

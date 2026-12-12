@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- `panel_create_subgraph` and `panel_subgraph_group` now check that every wire into the converted nodes still feeds the same named input. ComfyUI's conversion can move a wire onto a different input of a node that rebuilds its inputs, such as MiniMax H3 (the prompt ended up in `height`). The tools used to report success; they now refuse and list the moved inputs so you can undo or reconnect them (#2348).
 - `panel_set_node_mode` now checks the node's mode again shortly after the write and reports what the node actually holds. An rgthree Mute / Bypass Relay changes the mode of a Repeater and the nodes linked to it back every half second, so the tool used to say "bypass" while the next outline said "mute". It now returns `applied: false` with the mode the node ended up in and names the relay or repeater that controls it (#2344).
 - `panel_get_errors` no longer repeats a validation error for a node that `panel_remove_node` removed, or a "value not in list" error whose widget now holds a value the server listed as valid. Those errors move to `stale_node_errors` with the reason, as other contradicted errors already do (#2347).
 - A video's storyboard no longer waits out the full 15 s and then blames the codec when the video simply failed to load. The panel now notices a load error at once, retries one time, and if both attempts fail, the reason names the browser's own error (comfyui-mcp#2913, #2346).
