@@ -242,6 +242,7 @@ import {
   collectLinkedNeighborNodeIds,
   findNodeByScopedId,
   findVisibleNodeByScopedId,
+  noteNodeRemoved,
   resolveMissingModelDirectory,
 } from "./lib/asset-staleness.js";
 import { assertAddNodeResolvableRefreshing, isRegisteredNodeType } from "./lib/node-resolve.js";
@@ -17275,6 +17276,9 @@ const GRAPH_TOOL_EXECUTORS = {
         { nodeOutputs: app?.nodeOutputs, nodePreviewImages: app?.nodePreviewImages },
         node.id,
       );
+      // #2192 — the removal is positive evidence that a recorded validation error
+      // for this node no longer describes the graph (panel_get_errors prunes it).
+      noteNodeRemoved(graph, node);
     }
     graph.setDirtyCanvas(true, true);
 
