@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- The panel no longer loses its ComfyUI API handle for the rest of the session when the frontend exposes it a moment after the panel registers. The handle was looked up once and only from window globals, so on some frontend builds it stayed empty: `panel_run` came back `queued_unknown`, ComfyUI reads failed with `PANEL_API_BASE_UNAVAILABLE`, and the bridge still reported the backend as up. The panel now tries ComfyUI's own `app.api` first and looks the handle up again before every command until it has one (#2287, #2338).
 - On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324).
 
 ## [0.15.186] - 2026-12-10
