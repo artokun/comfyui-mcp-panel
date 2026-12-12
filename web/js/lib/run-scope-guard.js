@@ -38,6 +38,8 @@ import { installQueuePromptScopeAdapter } from "./queue-prompt-scope-adapter.js"
 // dispatch id onto extra_data and reconcile it against /queue + /history.
 import {
   mintDispatchId,
+  promptIdFromQueueRow,
+  queueNumberFromRow,
   recoverPromptIdAfterDispatch,
   stampPromptDispatchOptions,
 } from "./prompt-dispatch-correlation.js";
@@ -1505,6 +1507,7 @@ export function scopeUnverifiedError({
   batch = 1,
   inFlight = 0,
   budgetMs = 0,
+  queueCheck = null,
 }) {
   const count =
     verified > 0
@@ -1536,13 +1539,31 @@ export function scopeUnverifiedError({
         `queue before retrying. `
       : "";
   if (cancelled) {
+    // #2308 — REMOVED IS NOT "NEVER SENT". `removed > 0` proves only that the
+    // copy still visible in app.queueItems was spliced; a copy the frontend had
+    // already taken into another stage can have posted (the reporter's run was
+    // rendering while this said "nothing was queued — retry"). So the removal is
+    // stated as what it is, and the retry advice follows the /queue check.
+    const ids = Array.isArray(queueCheck?.promptIds) ? queueCheck.promptIds : [];
+    const checkNote =
+      queueCheck?.status === "found"
+        ? `ComfyUI's queue DOES hold ${ids.length} prompt(s) carrying this run's queue mark ` +
+          `(${ids.join(", ")}), so this run is most likely queued or running — do NOT retry; ` +
+          `follow it with queue(action:"list") / get_history (#556).`
+        : queueCheck?.status === "absent"
+          ? `ComfyUI's queue held no prompt carrying this run's queue mark when it was checked ` +
+            `just now; confirm with queue(action:"list") and history before retrying, because a ` +
+            `request already on the network would not show yet (#556).`
+          : `Whether anything was queued is UNKNOWN: ComfyUI's queue could not be read to check. ` +
+            `Check queue(action:"list") and history before retrying (#556).`;
     return (
       base +
       inFlightNote +
-      `The still-pending queue item was located and REMOVED, so nothing ` +
-      `${verified > 0 || inFlight > 0 ? "more " : ""}was queued from the pending item and no ` +
-      `scope-dropped full-graph dispatch can execute` +
-      (inFlight > 0 ? ` (#556).` : ` — retry the run (#556).`)
+      `The still-pending queue item was located and REMOVED, and the scope guard stays ` +
+      `installed, so no scope-dropped full-graph dispatch of this run can execute. Removing ` +
+      `the visible copy does not prove nothing was sent: the frontend may already have handed ` +
+      `a copy of it on. ` +
+      checkNote
     );
   }
   if (inFlightNote) return base + inFlightNote + `The scope guard stays installed as a sentinel (#556).`;
@@ -1563,6 +1584,46 @@ export function scopeUnverifiedError({
  * refusal, so the attempt is terminal: `verified` prompts are queued (scoped),
  * one was refused, and the rest never posted. Never reported as dispatched.
  */
+/**
+ * #2308 — after a give-up that removed the visible pending item, look in
+ * ComfyUI's live queue (running + pending) for a prompt carrying this run's
+ * queue mark. Bounded and never throws. The mark is not a per-request receipt
+ * (it restarts on reload), so a hit is reported as "most likely this run", and
+ * history is not consulted because a persisted row from an earlier page session
+ * could carry the same number.
+ *
+ * @returns {Promise<{status:"found", promptIds:string[]} | {status:"absent"} | {status:"unknown"}>}
+ */
+export async function checkQueueForRunMark(fetchApi, mark, { timeoutMs = 1500 } = {}) {
+  if (typeof fetchApi !== "function" || !Number.isFinite(mark)) return { status: "unknown" };
+  const read = async () => {
+    try {
+      const res = await fetchApi("/queue");
+      if (!res || res.ok === false) return { status: "unknown" };
+      if (typeof res.status === "number" && (res.status < 200 || res.status >= 300)) {
+        return { status: "unknown" };
+      }
+      let body = null;
+      if (typeof res.json === "function") body = await res.json();
+      else if (typeof res.clone === "function") body = await res.clone()?.json?.();
+      const running = body?.queue_running;
+      const pending = body?.queue_pending;
+      if (!Array.isArray(running) || !Array.isArray(pending)) return { status: "unknown" };
+      const promptIds = [];
+      for (const row of [...running, ...pending]) {
+        if (queueNumberFromRow(row) !== mark) continue;
+        const id = promptIdFromQueueRow(row);
+        if (id && !promptIds.includes(id)) promptIds.push(id);
+      }
+      return promptIds.length ? { status: "found", promptIds } : { status: "absent" };
+    } catch {
+      return { status: "unknown" };
+    }
+  };
+  const out = await withTimeout(read(), timeoutMs, () => ({ status: "unknown" }));
+  return out && typeof out.status === "string" ? out : { status: "unknown" };
+}
+
 export function scopePartialBatchError({ toNodeId, verified, refused, batch, graphChanged = false }) {
   const unposted = Math.max(0, batch - verified - refused);
   const cause = graphChanged
@@ -2825,6 +2886,8 @@ export async function dispatchScopedRun({
         const inFlight = guard.state.inFlight;
         const cancel = cancelPendingScopedQueueItem(app, { runTag, queueMark: mark });
         if (cancel.removed > 0) {
+          // #2308 — the removal does not prove nothing was sent; ask ComfyUI.
+          const queueCheck = await checkQueueForRunMark(origFetchApi, mark);
           return {
             outcome: "unverified",
             queueMark: mark,
@@ -2832,7 +2895,9 @@ export async function dispatchScopedRun({
             indeterminate: guard.state.indeterminate,
             inFlight,
             volatileInputs: volatileList,
-            error: scopeUnverifiedError({ toNodeId, timeoutMs: attemptMs, cancelled: true, verified, batch, inFlight, budgetMs: budgetShortened(attemptMs) }),
+            queueCheck: queueCheck.status,
+            ...(queueCheck.promptIds ? { queueCheckPromptIds: queueCheck.promptIds } : {}),
+            error: scopeUnverifiedError({ toNodeId, timeoutMs: attemptMs, cancelled: true, verified, batch, inFlight, budgetMs: budgetShortened(attemptMs), queueCheck }),
           };
         }
         return {

@@ -32,6 +32,7 @@ import {
   verifyScopedPromptBody,
   scopeDroppedError,
   scopeUnverifiedError,
+  checkQueueForRunMark,
   scopeUnattributableError,
   scopeDispatchError,
   scopeDispatchAbsentError,
@@ -1612,7 +1613,10 @@ test("#556 error messages: dropped names the node + nothing queued; unverified d
   assert.match(dropped, /Nothing was queued/);
   const cancelled = scopeUnverifiedError({ toNodeId: 14, timeoutMs: 5000, cancelled: true });
   assert.match(cancelled, /REMOVED/);
-  assert.match(cancelled, /nothing was queued/i);
+  // #2308 — a removal is not proof that nothing was sent.
+  assert.doesNotMatch(cancelled, /nothing was queued/i);
+  assert.doesNotMatch(cancelled, /retry the run/i);
+  assert.match(cancelled, /UNKNOWN/);
   const sentinel = scopeUnverifiedError({ toNodeId: 14, timeoutMs: 5000, cancelled: false });
   assert.match(sentinel, /sentinel/);
   assert.match(sentinel, /CONFIRMED queued/i);
@@ -2450,7 +2454,9 @@ test("#630 gate r8 P0: a RETRYING run never displaces a concurrent run's sentine
       app: appB, apiTarget, execIds: ["15"], batch: 1, toNodeId: 15,
     });
     assert.equal(resultB.outcome, "dispatched");
-    const callsAfterB = server.calls.length;
+    // #2308 — A's give-up now reads GET /queue; only /prompt posts are counted.
+    const promptPosts = () => server.calls.filter((c) => isPromptPostCall(c.route, c.options)).length;
+    const callsAfterB = promptPosts();
     // A's deferred attempt-1 post lands SCOPELESS (shim-less dropped the array)
     // and is refused — which is what makes A RETRY the next shape. That retry
     // is the moment the old code restored A's entry-time fetchApi over GB.
@@ -2462,7 +2468,7 @@ test("#630 gate r8 P0: a RETRYING run never displaces a concurrent run's sentine
     const lateB = frontendBody({ output: OUR_OUTPUT, number: resultB.queueMark, targets: null });
     await apiTarget.fetchApi("/prompt", { method: "POST", body: JSON.stringify(lateB) });
     assert.equal(
-      server.calls.length,
+      promptPosts(),
       callsAfterB,
       "B's late scopeless post never reached ComfyUI — A's retry did not displace or bypass B's fence",
     );
@@ -2616,7 +2622,11 @@ test("#630 gate r7 P0-3: a SUCCESSFUL cancel still keeps the sentinel — removi
     // A retained same-mark copy posting later is still fenced.
     const late = frontendBody({ output: OUR_OUTPUT, number: result.queueMark, targets: null });
     await apiTarget.fetchApi("/prompt", { method: "POST", body: JSON.stringify(late) });
-    assert.equal(server.calls.length, 0, "no scopeless full-graph post ever left the tab");
+    assert.equal(
+      server.calls.filter((c) => isPromptPostCall(c.route, c.options)).length,
+      0,
+      "no scopeless full-graph post ever left the tab",
+    );
   } finally {
     stop();
   }
@@ -3946,7 +3956,15 @@ test("#556 r3 P0-3 integration: timeout CANCELS our tagged pending item (assert 
     // could not, and restoring on it let an unseen same-mark copy post
     // scopeless later.
     assert.notEqual(apiTarget.fetchApi, prev, "the sentinel stays — the cancel is not proof about unseen copies");
-    assert.equal(server.calls.length, 0, "nothing was ever dispatched");
+    assert.equal(
+      server.calls.filter((c) => isPromptPostCall(c.route, c.options)).length,
+      0,
+      "nothing was ever dispatched",
+    );
+    // #2308 — the give-up asked ComfyUI's queue instead of asserting a negative.
+    assert.ok(server.calls.some((c) => c.route === "/queue"), "the live queue was checked");
+    assert.equal(result.queueCheck, "absent");
+    assert.doesNotMatch(result.error, /nothing was queued|retry the run/i);
   } finally {
     stop();
   }
@@ -5307,4 +5325,92 @@ test("comfyui-mcp#2712 a FIXED-mode DaSiWa seed that changes is still drift", ()
     promptContentHash(stamped, volatileInputs),
     "a fixed seed does not roll, so a change to it is a real user edit",
   );
+});
+
+// ---------------------------------------------------------------------------
+// #2308 — "the pending item was removed" is not "nothing was queued"
+// ---------------------------------------------------------------------------
+
+test("#2308 a removed pending item whose copy already reached ComfyUI is reported found, not 'retry'", async () => {
+  // The reporter's case: the give-up spliced the visible pending item, but a
+  // copy had already been handed on and ComfyUI was rendering it under this
+  // run's mark. The old message said "nothing was queued … retry the run".
+  const stop = keepAlive();
+  try {
+    let markSeen = null;
+    const base = makeServer();
+    const server = async (route, options) => {
+      const path = typeof route === "string" ? route.split("?")[0] : "";
+      if (path.endsWith("/queue") && markSeen != null) {
+        base.calls.push({ route, options });
+        return jsonResponse(200, {
+          queue_running: [[markSeen, "8c22433f-running", {}, {}, []]],
+          queue_pending: [],
+        });
+      }
+      return base(route, options);
+    };
+    const apiTarget = { fetchApi: server };
+    const app = makeFrontend({ shape: "shim", defer: true, apiTarget });
+    const origQueue = app.queuePrompt.bind(app);
+    app.queuePrompt = (number, ...rest) => {
+      markSeen = number;
+      return origQueue(number, ...rest);
+    };
+    const result = await dispatchScopedRun({
+      app, apiTarget, execIds: ["14"], batch: 1, toNodeId: 14, verifyTimeoutMs: 40,
+    });
+    assert.equal(result.outcome, "unverified");
+    assert.equal(result.queueCheck, "found");
+    assert.deepEqual(result.queueCheckPromptIds, ["8c22433f-running"]);
+    assert.match(result.error, /located and REMOVED/);
+    assert.match(result.error, /8c22433f-running/);
+    assert.match(result.error, /do NOT retry/);
+    assert.doesNotMatch(result.error, /nothing was queued|retry the run/i);
+  } finally {
+    stop();
+  }
+});
+
+test("#2308 checkQueueForRunMark: found / absent / unknown, never throws", async () => {
+  const q = (running, pending = []) => async () => jsonResponse(200, { queue_running: running, queue_pending: pending });
+  assert.deepEqual(await checkQueueForRunMark(q([[7, "p7", {}, {}, []]], [[8, "p8", {}, {}, []]]), 8), {
+    status: "found",
+    promptIds: ["p8"],
+  });
+  assert.deepEqual(await checkQueueForRunMark(q([[7, "p7", {}, {}, []]]), 8), { status: "absent" });
+  assert.deepEqual(await checkQueueForRunMark(async () => jsonResponse(500, {}), 8), { status: "unknown" });
+  assert.deepEqual(await checkQueueForRunMark(async () => jsonResponse(200, { nope: 1 }), 8), { status: "unknown" });
+  assert.deepEqual(
+    await checkQueueForRunMark(async () => {
+      throw new TypeError("Failed to fetch");
+    }, 8),
+    { status: "unknown" },
+  );
+  assert.deepEqual(await checkQueueForRunMark(() => new Promise(() => {}), 8, { timeoutMs: 20 }), {
+    status: "unknown",
+  });
+  assert.deepEqual(await checkQueueForRunMark(null, 8), { status: "unknown" });
+});
+
+test("#2308 the cancelled message follows the queue check", () => {
+  const found = scopeUnverifiedError({
+    toNodeId: 10, timeoutMs: 5000, cancelled: true,
+    queueCheck: { status: "found", promptIds: ["abc"] },
+  });
+  assert.match(found, /abc/);
+  assert.match(found, /do NOT retry/);
+  const absent = scopeUnverifiedError({ toNodeId: 10, timeoutMs: 5000, cancelled: true, queueCheck: { status: "absent" } });
+  assert.match(absent, /held no prompt carrying this run's queue mark/);
+  assert.match(absent, /before retrying/);
+  for (const msg of [found, absent]) assert.doesNotMatch(msg, /nothing was queued|retry the run/i);
+});
+
+test("#2308 graph_run omits `queued` unless the queue check came back absent", () => {
+  const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
+  const at = src.indexOf('runScopeResult.queueCheck && runScopeResult.queueCheck !== "absent"');
+  assert.ok(at > 0, "graph_run branches on the give-up's queue check");
+  const tail = src.slice(at, at + 1500);
+  assert.match(tail, /queued_unknown: true/);
+  assert.ok(tail.indexOf("queued_unknown: true") < tail.indexOf("return { queued: false"));
 });
