@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- `panel_set_node_mode` now checks the node's mode again shortly after the write and reports what the node actually holds. An rgthree Mute / Bypass Relay changes the mode of a Repeater and the nodes linked to it back every half second, so the tool used to say "bypass" while the next outline said "mute". It now returns `applied: false` with the mode the node ended up in and names the relay or repeater that controls it (#2344).
 - `panel_get_errors` no longer repeats a validation error for a node that `panel_remove_node` removed, or a "value not in list" error whose widget now holds a value the server listed as valid. Those errors move to `stale_node_errors` with the reason, as other contradicted errors already do (#2347).
 - A video's storyboard no longer waits out the full 15 s and then blames the codec when the video simply failed to load. The panel now notices a load error at once, retries one time, and if both attempts fail, the reason names the browser's own error (comfyui-mcp#2913, #2346).
 - A failed `fetch_image` relay reply now states why it failed as a field (`fetch_image_code`, such as `too_large` or `timeout`, with the size and the limit for `too_large`) instead of only as a sentence. comfyui-mcp can then tell an image that exceeds the panel's 32 MB relay limit apart from a network failure and say what to do about it. The limit itself is unchanged (#2217, #2345).
