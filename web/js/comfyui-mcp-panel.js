@@ -220,6 +220,13 @@ import {
   rebindForeignStampIfIdentityMatches,
   workflowSaveRefusalError,
 } from "./lib/save-path-guard.js";
+import {
+  STRANDED_TRANSACTION_STATUS,
+  closeStrandedChangeTransaction,
+  inspectChangeTransaction,
+  strandedTransactionDisclosure,
+  strandedTransactionRefusalError,
+} from "./lib/stranded-transaction.js";
 import { validateA2UISpec, renderA2UICard, renderA2UIInert, renderA2UIFailCard, A2UI_CSS } from "./cmcp-a2ui.js";
 import { openSidePanel } from "./cmcp-sidepanel-ui.js";
 import {
@@ -4886,6 +4893,31 @@ function saveWouldPersistStaleSnapshot(wf, state) {
   } catch {
     return false;
   }
+}
+
+// panel#2139 / panel#2284 — the EXPLICIT recovery for a stranded ChangeTracker
+// transaction (see lib/stranded-transaction.js). Runs only when the caller passed
+// `close_stranded_transaction: true` AND the active tracker is inside an open
+// transaction AND the save would be refused as behind the canvas. Anything else
+// returns null and the ordinary save path decides, unchanged.
+async function closeStrandedTransactionForSave(requested) {
+  if (requested !== true) return null;
+  const wf = activeWorkflowRef();
+  const tracker = wf?.changeTracker ?? null;
+  if (!tracker) throw strandedTransactionRefusalError({ status: STRANDED_TRANSACTION_STATUS.UNRECOGNIZED });
+  const seen = inspectChangeTransaction(tracker);
+  if (seen.status === STRANDED_TRANSACTION_STATUS.NOT_STRANDED) return null;
+  if (seen.status !== "stranded") throw strandedTransactionRefusalError(seen);
+  if (!saveWouldPersistStaleSnapshot(wf, tracker.activeState)) return null;
+  const outcome = closeStrandedChangeTransaction(tracker, {
+    capture: () => captureCanvasIntoTracker(wf),
+  });
+  let verdict = outcome.capture?.verdict;
+  if (verdict === "pending") verdict = await outcome.capture.settled;
+  if (verdict !== "captured") {
+    throw strandedTransactionRefusalError({ status: "capture_failed", capture: { verdict } });
+  }
+  return strandedTransactionDisclosure(outcome);
 }
 
 function installSavePathGuard(appRef) {
@@ -22305,6 +22337,8 @@ const GRAPH_TOOL_EXECUTORS = {
     const rawSubfolder = arguments[0]?.subfolder;
     const validatedSubfolder =
       rawSubfolder === undefined ? undefined : validateWorkflowSubfolder(rawSubfolder);
+    const stranded = typeof closeStrandedTransactionForSave === "function" // panel#2139, opt-in
+      ? await closeStrandedTransactionForSave(arguments[0]?.close_stranded_transaction) : null;
     // Fully programmatic — no Save/Rename dialog. Auto-names a never-saved
     // workflow; saves in place otherwise.
     // #1434 — userdata HEAD/GET/PUT on this path can hang while the tab stays
@@ -22355,6 +22389,7 @@ const GRAPH_TOOL_EXECUTORS = {
         outcome.saved_as ? replyIdentity : replyIdentity ?? liveWorkflowListActive().activeIdentity,
         { savedAs: !!outcome.saved_as, canvasRepainted: outcome.canvas_repainted === true },
       ),
+      ...(stranded ? { stranded_transaction: stranded } : {}),
     };
   },
 
@@ -22363,6 +22398,8 @@ const GRAPH_TOOL_EXECUTORS = {
     const rawSubfolder = arguments[0]?.subfolder;
     const validatedSubfolder =
       rawSubfolder === undefined ? undefined : validateWorkflowSubfolder(rawSubfolder);
+    const stranded = typeof closeStrandedTransactionForSave === "function" // panel#2139, opt-in
+      ? await closeStrandedTransactionForSave(arguments[0]?.close_stranded_transaction) : null;
     // #1434 — same bound as workflow_save: both go through programmaticSave, both
     // are relayed at 15 s, and a hung copy trio is the same silence.
     const { name: workflow, producedRecord, ...outcome } = await runBoundedWorkflowSave(
@@ -22396,6 +22433,7 @@ const GRAPH_TOOL_EXECUTORS = {
         savedAs: !!outcome.saved_as,
         canvasRepainted: outcome.canvas_repainted === true,
       }),
+      ...(stranded ? { stranded_transaction: stranded } : {}),
     };
   },
 
