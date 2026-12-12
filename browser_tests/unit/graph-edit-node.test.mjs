@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canonicalNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
+import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
 import { writePoint, refreshNodeArea } from "../../web/js/lib/group-geometry.js";
 import { fileURLToPath } from "node:url";
 
@@ -37,6 +37,7 @@ function realGraphEditNode(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypa
     // extracted method pass against a canonicalNodeId that always returned NaN.
     "canonicalNodeId",
     "isQualifiedNodeId",
+    "isNamedNodeId",
     "writePoint",
     `const executors = { ${methodMatch[0]} }; return executors.graph_edit_node;`,
   );
@@ -49,6 +50,7 @@ function realGraphEditNode(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypa
     railKindFor,
     canonicalNodeId,
     isQualifiedNodeId,
+    isNamedNodeId,
     writePoint,
   );
 }
@@ -73,10 +75,11 @@ function realLegacyMotion(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypas
     "normalizeLegacyNodeId",
     "canonicalNodeId",
     "isQualifiedNodeId",
+    "isNamedNodeId",
     "writePoint",
     `const GRAPH_TOOL_EXECUTORS = { ${methodMatch[0]} ${legacyMoveMatch[0]} ${legacyResizeMatch[0]} };
      return { move: GRAPH_TOOL_EXECUTORS.graph_move_node, resize: GRAPH_TOOL_EXECUTORS.graph_resize_node };`,
-  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, writePoint);
+  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, isNamedNodeId, writePoint);
 }
 
 function realLegacyTitle(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId) {
@@ -90,9 +93,10 @@ function realLegacyTitle(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypass
     "normalizeLegacyNodeId",
     "canonicalNodeId",
     "isQualifiedNodeId",
+    "isNamedNodeId",
     "writePoint",
     `const GRAPH_TOOL_EXECUTORS = { ${methodMatch[0]} ${legacyTitleMatch[0]} }; return GRAPH_TOOL_EXECUTORS.graph_set_title;`,
-  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, writePoint);
+  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, isNamedNodeId, writePoint);
 }
 
 function realLegacyCollapsed(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId) {
@@ -106,9 +110,10 @@ function realLegacyCollapsed(getGraphCtx, resolveNode, refreshNodeArea, unsafeBy
     "normalizeLegacyNodeId",
     "canonicalNodeId",
     "isQualifiedNodeId",
+    "isNamedNodeId",
     "writePoint",
     `const GRAPH_TOOL_EXECUTORS = { ${methodMatch[0]} ${legacyCollapsedMatch[0]} }; return GRAPH_TOOL_EXECUTORS.graph_set_node_collapsed;`,
-  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, writePoint);
+  )(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor, normalizeLegacyNodeId, canonicalNodeId, isQualifiedNodeId, isNamedNodeId, writePoint);
 }
 
 function realLegacyMode(getGraphCtx, resolveNode, unsafeBypassMappings, normalizeLegacyNodeId) {
@@ -803,4 +808,21 @@ test("#1872 refuses when an untouched size drifted and will not go back", () => 
   assert.equal(node.pos[1], 200);
   // Measured, not assumed: this is why the message may not describe the size.
   assert.equal(node.size[1], 800, "restore() moves size again after the refusal");
+});
+
+test("#2297 graph_edit_node targets named and qualified ids, still refusing numeric strings", () => {
+  const dir = makeNode("dir");
+  const qualified = makeNode("120:104");
+  const one = makeNode(1);
+  const { fn } = setup([dir, qualified, one]);
+  fn({ node_id: "dir", title: "Director" });
+  assert.equal(dir.title, "Director");
+  fn({ node_ids: ["dir", "120:104", 1], collapsed: true });
+  assert.equal(dir.flags.collapsed, true);
+  assert.equal(qualified.flags.collapsed, true);
+  assert.equal(one.flags.collapsed, true);
+  for (const bad of ["1", "1a", "a:b", ""]) {
+    assert.throws(() => fn({ node_id: bad, title: "x" }), /node_id must be an integer/);
+  }
+  assert.equal(one.title, "Node 1");
 });

@@ -588,7 +588,7 @@ import {
 } from "./lib/queue-prompt-chain.js";
 
 
-import { canonicalNodeId, isQualifiedNodeId, resolveLiveNode } from "./lib/node-id.js";
+import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId, resolveLiveNode } from "./lib/node-id.js";
 import { configureAppMode } from "./lib/configure-app-mode.js";
 import { normalizeCanvasDsInPlace } from "./lib/canvas-ds.js";
 import { boundByChars, normalizeViewportMaxChars, viewportTruncation, VIEWPORT_DEFAULT_MAX_CHARS } from "./lib/viewport-char-bound.js";
@@ -13361,7 +13361,9 @@ function normalizeLegacyNodeId(nodeId) {
   // #1425 — a subgraph-qualified id stays a STRING. Coercing it is the bug: it
   // would resolve to NaN here, and to the wrong node upstream if parsed instead.
   if (isQualifiedNodeId(nodeId)) return nodeId;
-  throw new Error("node_id must be an integer or a subgraph-qualified id (e.g. 120:104)");
+  // #2297 — a named id (`dir`) is what the readers print for string-id graphs.
+  if (isNamedNodeId(nodeId)) return nodeId;
+  throw new Error("node_id must be an integer, a subgraph-qualified id (e.g. 120:104), or a named id (e.g. dir)");
 }
 
 // ---- Node-type resolution guard (#458) ------------------------------------
@@ -19702,10 +19704,14 @@ const GRAPH_TOOL_EXECUTORS = {
     const hasNodeId = own("node_id");
     const hasNodeIds = own("node_ids");
     if (hasNodeId === hasNodeIds) throw new Error("provide exactly one of node_id or node_ids");
-    if (hasNodeId && !Number.isInteger(args.node_id)) throw new Error("node_id must be an integer");
+    // #2297 — accept every id shape the readers print: integer, subgraph-qualified
+    // (`120:104`), or named (`dir`). A named id is never parsed into a number.
+    const isEditableId = (id) => Number.isInteger(id) || isQualifiedNodeId(id) || isNamedNodeId(id);
+    const idShape = "an integer, a subgraph-qualified id (e.g. 120:104), or a named id (e.g. dir)";
+    if (hasNodeId && !isEditableId(args.node_id)) throw new Error(`node_id must be ${idShape}`);
     const ids = hasNodeId ? [args.node_id] : args.node_ids;
     if (!Array.isArray(ids) || ids.length === 0) throw new Error("node_ids must be a non-empty array");
-    if (!ids.every(Number.isInteger)) throw new Error("node_ids must contain only integers");
+    if (!ids.every(isEditableId)) throw new Error("node_ids must contain only integers, subgraph-qualified ids, or named ids");
     if (new Set(ids).size !== ids.length) throw new Error("node_ids must not contain duplicates");
 
     const fields = ["pos", "size", "title", "preset", "color", "bgcolor", "shape", "collapsed", "pinned", "mode"];
@@ -19759,7 +19765,7 @@ const GRAPH_TOOL_EXECUTORS = {
       hasNodeId &&
       // #1425 — a subgraph-qualified id is id-shaped too. Number("263:78") is NaN,
       // so the finite check alone called a real node unreal.
-      (isQualifiedNodeId(args.node_id) || Number.isFinite(Number(args.node_id))) &&
+      (isQualifiedNodeId(args.node_id) || isNamedNodeId(args.node_id) || Number.isFinite(Number(args.node_id))) &&
       typeof graph.getNodeById === "function"
         ? graph.getNodeById(canonicalNodeId(args.node_id))
         : null;
