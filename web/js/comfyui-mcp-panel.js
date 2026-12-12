@@ -41295,7 +41295,7 @@ function buildPanel() {
     const numCtx = String(getSetting(SETTING_OLLAMA_NUM_CTX) ?? "auto") || "auto";
     const customUrl = String(getSetting(SETTING_CUSTOM_BASE_URL) ?? "").trim();
     const customModel = String(getSetting(SETTING_MODEL.custom) ?? "").trim();
-    if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl && !customModel) {
+    if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl) {
       // A context-only reconnect must not clear another tab's favorites or Ollama endpoint.
       if (customCtx) client.sendFrame?.({ type: "set_config", custom: { num_ctx: customCtx } });
       return;

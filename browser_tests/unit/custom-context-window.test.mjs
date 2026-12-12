@@ -46,6 +46,15 @@ test("explicit Auto and fixed edits send only custom context", () => {
   assert.deepEqual(send({ customCtx: "Infinity" }, true, true), []);
 });
 
+test("a saved Custom model alone does not trigger a full frame that would clear favorites", () => {
+  // A reconnect frame always carries preferred_models; with nothing else
+  // configured it would reset favorites saved from another browser.
+  assert.deepEqual(send({ customModel: "glm-5.3-flash" }), []);
+  assert.deepEqual(send({ customModel: "glm-5.3-flash", customCtx: "262144" }), [
+    { type: "set_config", custom: { num_ctx: "262144" } },
+  ]);
+});
+
 test("native Ollama reconnect keeps its existing frame", () => {
   assert.deepEqual(send({ ollamaUrl: "http://localhost:11434", ollamaCtx: "65536" }), [
     {
