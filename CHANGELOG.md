@@ -8,7 +8,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 - `panel_set_widget`, `panel_edit_node` and the other node edits now accept named node ids such as `dir` or `sched`, the ids the read tools already list for workflows whose nodes carry string ids. Before, every write refused them as missing. Numeric and subgraph-qualified ids are unchanged (#2340).
+- A MiniMax H3 run's preview video is now recognised by the completion event instead of being reported as "produced no image or video output". The extender returns its only clip as a temporary file under `h3_video`, and temporary files on keys other than `images`/`gifs`/`videos` were ignored. Temporary videos are now accepted on that exact key; other custom keys, such as NKDVideoViewer's `nkd_video` with saving off, are unchanged (#2292, #2337).
 - On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324).
+- `panel_load_workflow` now recovers a session wedged on `[root-state-unreadable]`. That refusal named it as the remedy, but the load was refused for the same reason, so after an open whose repaint could not be verified, every graph command refused and nothing the agent could call cleared it. Loading the workflow replaces the whole canvas, so it is exempt from that one check (every other binding check still applies), and a load that lands clears the mark. The refusal now names the load first and says to save unsaved canvas work to a new path before using it (comfyui-mcp#2910, #2341).
 
 ## [0.15.186] - 2026-12-10
 

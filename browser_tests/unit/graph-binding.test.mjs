@@ -786,6 +786,82 @@ test("#1215: the refusal names the live count and says set_workflow_target is no
   assert.doesNotMatch(msg, /reports 0 node\(s\)/);
 });
 
+test("comfyui-mcp#2910: graph_load (panel_load_workflow) is NOT gated by the leftover-canvas verdict it is named as the remedy for", () => {
+  const nodes = state(44).nodes.map((node) => ({ ...node, type: "KSampler" }));
+  const rootGraph = { _nodes: nodes, serialize: () => ({ nodes, links: [], groups: [] }) };
+  const previous = wf({ changeTracker: { activeState: { nodes, links: [], groups: [] } } });
+  const evidence = {
+    graph: rootGraph,
+    rootGraph,
+    activeWorkflow: wf({}),
+    activeWorkflowUuid: "lando-turbo",
+    liveNodeCount: 44,
+    others: [previous],
+    switchRepaintUnproven: true,
+  };
+  // Every other graph command still refuses the leftover canvas, reads and edits alike.
+  for (const cmd of ["graph_outline", "graph_query", "graph_remove_node", "graph_run"]) {
+    assert.equal(
+      resolveGraphBindingVerdict({ ...evidence, ...graphCommandBindingBar(cmd) })?.reason,
+      "root-state-unreadable",
+      cmd,
+    );
+  }
+  // The full replace is the recovery, so this one verdict must not refuse it.
+  assert.equal(graphCommandBindingBar("graph_load").replacesCanvas, true);
+  assert.equal(graphCommandBindingBar("graph_load").requireDirtyMutationBinding, true);
+  assert.equal(resolveGraphBindingVerdict({ ...evidence, ...graphCommandBindingBar("graph_load") }), null);
+  for (const cmd of ["graph_outline", "graph_remove_node", "graph_run", "graph_set_widget"]) {
+    assert.notEqual(graphCommandBindingBar(cmd).replacesCanvas, true, `${cmd} must not inherit the waiver`);
+  }
+});
+
+test("comfyui-mcp#2910: the replace waiver covers ONLY root-state-unreadable", () => {
+  const rootGraph = { _nodes: state(44).nodes };
+  const verdict = resolveGraphBindingVerdict({
+    graph: rootGraph,
+    rootGraph,
+    activeWorkflow: wf({}),
+    activeWorkflowUuid: "lando-turbo",
+    liveNodeCount: 44,
+    rootUuidMismatch: true,
+    switchRepaintUnproven: true,
+    ...graphCommandBindingBar("graph_load"),
+  });
+  assert.equal(verdict?.reason, "root-workflow-uuid-mismatch", "a foreign-stamped canvas still refuses the load");
+  const dirty = resolveGraphBindingVerdict({
+    graph: rootGraph,
+    rootGraph,
+    activeWorkflow: wf({ isModified: true }),
+    activeWorkflowUuid: "lando-turbo",
+    liveNodeCount: 44,
+    switchRepaintUnproven: true,
+    ...graphCommandBindingBar("graph_load"),
+  });
+  assert.equal(dirty?.reason, "dirty-mutation-binding-unproven", "the dirty-tab mutation bar is unchanged");
+});
+
+test("comfyui-mcp#2910: the refusal names a remedy that is not itself refused, and graph_load clears the leftover mark", () => {
+  const msg = graphBindingRefusalMessage({ reason: "root-state-unreadable", live: 44, expected: null });
+  assert.match(msg, /panel_load_workflow[^.]*REPLACES the canvas, is exempt from this check/);
+  assert.match(msg, /panel_open_workflow\) clears it only when its repaint can be verified/);
+  assert.match(msg, /NEW path first/, "a replace must warn before discarding unsaved canvas work");
+
+  const src = readFileSync(PANEL_JS, "utf8");
+  const start = src.indexOf("async graph_load({ graph: incoming } = {})");
+  const end = src.indexOf("graph_connect({", start);
+  const body = src.slice(start, end);
+  const fence = body.indexOf("assertGraphBoundToActiveWorkflow(graph, rootGraph, {");
+  assert.match(body.slice(fence, body.indexOf("});", fence)), /replacesCanvas: true/);
+  // Both load branches clear #1215's leftover mark once the load is proven to have landed
+  // on the still-active workflow; nothing clears it before the load.
+  const clears = [...body.matchAll(/switchRepaintUnproven = false;/g)].map((m) => m.index);
+  assert.equal(clears.length, 2, "API and UI load paths");
+  for (const at of clears) {
+    assert.ok(at > body.indexOf("loadLandedWorkflowUuid("), "cleared only after the landed identity is read");
+  }
+});
+
 test("#1215: graph_outline re-asserts the binding bar; graph_query stays dispatch-fenced", () => {
   const src = readFileSync(PANEL_JS, "utf8");
   const outlineAt = src.indexOf("graph_outline({");
