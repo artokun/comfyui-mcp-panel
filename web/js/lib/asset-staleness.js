@@ -507,6 +507,95 @@ function nodeErrorMismatchRepaired(node, error) {
   return outputType === inputType;
 }
 
+/**
+ * #2192 (recurrence) — has a `value_not_in_list` rejection been repaired on the live node?
+ *
+ * execution.py files it on the node being validated, with `input_name`, the
+ * `received_value` it rejected, and `input_config[0]` = the option LIST the server
+ * validated against at queue time. Repaired means, on positive evidence only:
+ *   - the named widget still exists on the live node and is not fed by a link;
+ *   - its value is no longer the rejected one; and
+ *   - its value IS in the server's own list from that rejection.
+ * Every other shape keeps the error.
+ */
+function nodeErrorValueRepaired(node, error) {
+  if (error?.type !== "value_not_in_list") return false;
+  const info = error?.extra_info;
+  const inputName = info?.input_name;
+  if (typeof inputName !== "string" || !inputName) return false;
+  const serverList = info?.input_config?.[0];
+  if (!Array.isArray(serverList) || !serverList.length) return false;
+  if (!Object.prototype.hasOwnProperty.call(info, "received_value")) return false;
+  const widgets = Array.isArray(node?.widgets) ? node.widgets : null;
+  if (!widgets) return false;
+  const widget = widgets.find((w) => w?.name === inputName);
+  if (!widget) return false;
+  const input = Array.isArray(node?.inputs) ? node.inputs.find((i) => i?.name === inputName) : null;
+  if (input && input.link != null) return false; // a linked value is not the widget's
+  const live = widget.value;
+  if (live == null || typeof live === "object") return false;
+  if (live === info.received_value) return false;
+  return serverList.some((option) => option === live);
+}
+
+/**
+ * #2192 (recurrence) — nodes the panel itself removed, per graph object.
+ *
+ * `classifyContradictedNodeError` deliberately does not read "the id does not
+ * resolve" as evidence (the graph is empty mid-load, or not readable). A removal
+ * the panel performed IS evidence. It is recorded against the graph the node was
+ * removed from, under its local id, with the class types it had. A later
+ * unresolved error entry is dropped only when its locator maps to that same graph
+ * and local id AND its `class_type` matches the removed node's. A node that
+ * resolves again (undo) clears its record.
+ */
+const removedNodesByGraph = new WeakMap();
+
+function classTypesOf(node) {
+  return [node?.comfyClass, node?.type].filter((t) => typeof t === "string" && t);
+}
+
+export function noteNodeRemoved(graph, node) {
+  if (!graph || (typeof graph !== "object" && typeof graph !== "function") || node?.id == null) return;
+  const types = classTypesOf(node);
+  if (!types.length) return;
+  let removed = removedNodesByGraph.get(graph);
+  if (!removed) {
+    removed = new Map();
+    removedNodesByGraph.set(graph, removed);
+  }
+  removed.set(String(node.id), types);
+}
+
+/** The graph object and local id a NodeLocatorId names, or null. Mirrors findNodeByScopedId. */
+function locatorParent(rootGraph, scopedId) {
+  const raw = String(scopedId ?? "");
+  if (!raw) return null;
+  const parts = raw.split(":");
+  if (parts.length === 1) return { graph: rootGraph, localId: parts[0] };
+  if (parts.some((p) => p === "")) return null;
+  if (/^\d+$/.test(parts[0])) {
+    let graph = rootGraph;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const host = getNodeBySegment(graph, parts[i]);
+      graph = host?.subgraph ?? null;
+      if (!graph) return null;
+    }
+    return { graph, localId: parts[parts.length - 1] };
+  }
+  if (parts.length !== 2 || !UUID_RE.test(parts[0])) return null;
+  const sub = findSubgraphByUuid(rootGraph, parts[0]);
+  return sub ? { graph: sub, localId: parts[1] } : null;
+}
+
+function removalRecord(rootGraph, scopedId) {
+  const parent = locatorParent(rootGraph, scopedId);
+  if (!parent?.graph) return null;
+  const removed = removedNodesByGraph.get(parent.graph);
+  const types = removed?.get(String(parent.localId));
+  return types ? { removed, localId: String(parent.localId), types } : null;
+}
+
 /** A slot's declared type, or "" when it is absent, non-string, or the `*` wildcard. */
 function readableSlotType(slot) {
   const type = slot?.type;
@@ -671,8 +760,23 @@ export function pruneContradictedNodeErrorMaps(rootGraph, nodeErrorsMaps) {
  */
 function classifyContradictedNodeError(rootGraph, id, entry) {
   const node = findNodeByScopedId(rootGraph, id);
-  // Absence of a node is absence of evidence — never a verdict. See the note above.
-  if (node == null) return null;
+  const removal = removalRecord(rootGraph, id);
+  if (node == null) {
+    // Absence of a node is absence of evidence — never a verdict. See the note above.
+    // The one exception is POSITIVE evidence: the panel removed this very node (same
+    // graph object, same local id, same class) — #2192's 744/745 recurrence.
+    const claimed = typeof entry?.class_type === "string" ? entry.class_type : "";
+    if (removal && claimed && removal.types.includes(claimed)) {
+      return {
+        reason: `node ${id} (${claimed}) was removed from the graph after this error was recorded`,
+        entry: null,
+        errors: Array.isArray(entry?.errors) ? entry.errors : [],
+      };
+    }
+    return null;
+  }
+  // The node is back (undo, or the same id re-added): its removal is no longer evidence.
+  if (removal) removal.removed.delete(removal.localId);
   // `class_type` comes from `node.comfyClass`, NOT `node.type` — the frontend's prompt
   // compiler writes `class_type: e.comfyClass` (verified in the 1.49.6 bundle), and the
   // two have genuinely different sources at registration: `registerNodeType(n.id, i)`
@@ -690,11 +794,18 @@ function classifyContradictedNodeError(rootGraph, id, entry) {
   }
   const errors = Array.isArray(entry?.errors) ? entry.errors : null;
   if (!errors || !errors.length) return null;
-  const survivors = errors.filter((e) => !nodeErrorMismatchRepaired(node, e));
+  const typeRepaired = (e) => nodeErrorMismatchRepaired(node, e);
+  const valueRepaired = (e) => nodeErrorValueRepaired(node, e);
+  const survivors = errors.filter((e) => !typeRepaired(e) && !valueRepaired(e));
   if (survivors.length === errors.length) return null;
-  const falsified = errors.filter((e) => nodeErrorMismatchRepaired(node, e));
-  const inputs = [...new Set(falsified.map((e) => e?.extra_info?.input_name))].join(", ");
-  const reason = `${inputs} on node ${id} now receives the type it declares`;
+  const falsified = errors.filter((e) => typeRepaired(e) || valueRepaired(e));
+  const namesOf = (pred) => [...new Set(falsified.filter(pred).map((e) => e?.extra_info?.input_name))].join(", ");
+  const typeInputs = namesOf(typeRepaired);
+  const valueInputs = namesOf((e) => !typeRepaired(e) && valueRepaired(e));
+  const reason = [
+    typeInputs ? `${typeInputs} on node ${id} now receives the type it declares` : "",
+    valueInputs ? `${valueInputs} on node ${id} now holds a value from the list the server validated against` : "",
+  ].filter(Boolean).join("; ");
   return { reason, entry: survivors.length ? { ...entry, errors: survivors } : null, errors: falsified };
 }
 

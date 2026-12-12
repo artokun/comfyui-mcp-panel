@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { noteNodeRemoved } from "../../web/js/lib/asset-staleness.js";
 
 const panelPath = fileURLToPath(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url));
 const panelSrc = readFileSync(panelPath, "utf8").replace(/\r\n/g, "\n");
@@ -21,6 +22,7 @@ function realRemove(getGraphCtx, resolveNode, summarizeNode, subgraphBoundaryMod
     "safeRemoveNode",
     "clearStoredExecutionOutputs",
     "app",
+    "noteNodeRemoved",
     `const executors = { ${methodMatch[0]} }; return executors.graph_remove_node;`,
   )(
     getGraphCtx,
@@ -31,6 +33,7 @@ function realRemove(getGraphCtx, resolveNode, summarizeNode, subgraphBoundaryMod
     safeRemoveNode,
     clearStoredExecutionOutputs,
     app,
+    noteNodeRemoved,
   );
 }
 
