@@ -192,7 +192,11 @@ export function workflowSaveRefusalError(verdict) {
         `or a click/drag on the canvas, refreshes the snapshot — and save again. ` +
         `IF NEITHER WORKS, the cause is an open change transaction that was never closed, and ` +
         `NEITHER STEP CAN CLEAR IT (measured): a nudge opens and closes its own pair, so the ` +
-        `depth returns to 1 rather than 0, and each nudge widens the gap. Do NOT fall back to ` +
+        `depth returns to 1 rather than 0, and each nudge widens the gap. The in-place way ` +
+        `out is EXPLICIT: panel_save_workflow({close_stranded_transaction: true}) closes that ` +
+        `transaction (clamped, so a late close cannot drive it negative), captures the LIVE ` +
+        `canvas into the snapshot, and saves it — it discards nothing, and it refuses without ` +
+        `writing if the transaction depth is unreadable or already negative. Do NOT fall back to ` +
         `ComfyUI's own Save either — upstream writes the SNAPSHOT too ` +
         `(\`content = JSON.stringify(activeState)\`) and, unlike this guard, does it silently, ` +
         `so it would persist exactly the stale state refused here. Your changes live in the ` +
