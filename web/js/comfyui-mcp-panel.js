@@ -590,6 +590,7 @@ import {
 
 
 import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId, resolveLiveNode } from "./lib/node-id.js";
+import { describeModeReversion, findRgthreeModeControllers, modeSettleDelayMs, readSettledNodeMode } from "./lib/node-mode-settle.js";
 import { configureAppMode } from "./lib/configure-app-mode.js";
 import { normalizeCanvasDsInPlace } from "./lib/canvas-ds.js";
 import { boundByChars, normalizeViewportMaxChars, viewportTruncation, VIEWPORT_DEFAULT_MAX_CHARS } from "./lib/viewport-char-bound.js";
@@ -27311,7 +27312,7 @@ const GRAPH_TOOL_EXECUTORS = {
   // "mute" (the node and everything downstream of it is skipped — mode 2). Also
   // accepts the raw numeric LiteGraph modes 0/2/4 defensively. Undo-able like the
   // other graph_set_node_* edits.
-  graph_set_node_mode({ node_id, mode, force }) {
+  async graph_set_node_mode({ node_id, mode, force }) {
     if (force !== undefined && typeof force !== "boolean") throw new Error("force must be a boolean");
     const { graph } = getGraphCtx();
     const node = resolveNode(graph, normalizeLegacyNodeId(node_id));
@@ -27390,6 +27391,27 @@ const GRAPH_TOOL_EXECUTORS = {
           `Some node packs override \`mode\` to refuse or rewrite it — check the node on the ` +
           `canvas (panel_screenshot) and set the mode from ComfyUI's own menu if it must hold.`,
       );
+    }
+    // #2262 — the immediate read-back cannot see a LATER rewrite. rgthree's Mute /
+    // Bypass Relay re-asserts its derived mode through a Repeater every 500 ms, so
+    // the write held for this read and was undone right after. Wait one frame plus
+    // a settle (a full relay period when a relay is linked nearby), read again, and
+    // report the mode the node actually ends up in instead of the request.
+    const controllers = findRgthreeModeControllers(graph, node);
+    const waitedMs = modeSettleDelayMs(controllers);
+    const settledNum = await readSettledNodeMode(node, { delayMs: waitedMs });
+    if (settledNum !== target) {
+      const requestedMode = NUM_TO_MODE[target];
+      const observedMode = NUM_TO_MODE[settledNum] ?? settledNum;
+      return {
+        node_id: node.id,
+        mode: observedMode,
+        requested_mode: requestedMode,
+        previous_mode,
+        applied: false,
+        reason: describeModeReversion({ node, requested: requestedMode, observed: observedMode, controllers, waitedMs }),
+        ...(bypassWarning ? { warning: bypassWarning } : {}),
+      };
     }
     return {
       node_id: node.id,
@@ -33341,6 +33363,17 @@ function describeCommand(cmd, msg, reply) {
       };
     }
     case "graph_set_node_mode":
+      // #2262 — a write the canvas changed back must not read as done.
+      if (r.applied === false) {
+        return {
+          icon: "pi-exclamation-triangle",
+          text: tr("panel.set_node_mode_reverted", "Node {node_id} did not stay {requested}: it reads {mode}", {
+            node_id: r.node_id,
+            requested: r.requested_mode,
+            mode: r.mode,
+          }),
+        };
+      }
       return {
         icon: r.mode === "active" ? "pi-play-circle" : r.mode === "mute" ? "pi-volume-off" : "pi-ban",
         text:
