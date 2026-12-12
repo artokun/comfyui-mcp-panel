@@ -3107,7 +3107,23 @@ export const MUTATION_BINDING_BAR = Object.freeze({
   requireDirtyMutationBinding: true,
 });
 
+/**
+ * comfyui-mcp#2910 — commands that REPLACE the whole root canvas with a graph the
+ * caller supplies. `[root-state-unreadable]` (#1215) exists so a read cannot serve,
+ * and an edit cannot land on, the PREVIOUS tab's graph still mounted under the new
+ * pointer. A full replace does neither: nothing on the leftover canvas survives it
+ * and the loaded graph lands in the ACTIVE workflow (graph_load keeps the instance,
+ * #570). So that one verdict must not gate it — it is the recovery the refusal
+ * names, and gating it made the remedy refuse for the reason it was meant to clear.
+ * Every other verdict (uuid mismatch, dirty-binding, mid-population, ...) still
+ * applies to these commands unchanged.
+ */
+export const CANVAS_REPLACING_GRAPH_COMMANDS = Object.freeze(new Set(["graph_load"]));
+
 export function graphCommandBindingBar(command) {
+  if (CANVAS_REPLACING_GRAPH_COMMANDS.has(command)) {
+    return { ...MUTATION_BINDING_BAR, replacesCanvas: true };
+  }
   return graphCommandMayMutateWorkflow(command)
     ? { ...MUTATION_BINDING_BAR }
     : {
@@ -3150,6 +3166,9 @@ export function resolveGraphBindingVerdict({
   missingNodeState = null,
   others = null,
   switchRepaintUnproven = false,
+  // comfyui-mcp#2910 — set only via graphCommandBindingBar for a canvas-replacing
+  // command; it waives the leftover-canvas verdict and nothing else.
+  replacesCanvas = false,
 } = {}) {
   const nodeCount = Number.isFinite(Number(liveNodeCount))
     ? Number(liveNodeCount)
@@ -3247,6 +3266,7 @@ export function resolveGraphBindingVerdict({
   // #1215 — leftover previous canvas after a switch that could not repaint.
   // Missing current state alone is not enough (graph_query fixtures, #618).
   if (
+    replacesCanvas !== true &&
     graphRootUnprovenAgainstActiveState({
       liveNodeCount: nodeCount,
       activeWorkflow,
@@ -3317,10 +3337,13 @@ export function graphBindingRefusalMessage(verdict) {
       `[root-state-unreadable] The live canvas shows ${liveText}, but the active workflow has no ` +
       `comparable serialized state, so this command was NOT applied as authoritative. After a tab ` +
       `switch the canvas can still be the previous workflow while the active pointer and session ` +
-      `fence already name the new one. Re-open the active workflow tab (panel_open_workflow) or ` +
-      `load it from disk (panel_load_workflow). That REPLACES the canvas. Re-targeting with ` +
-      `panel_set_workflow_target is NOT a remedy for this — it re-points the session, it does ` +
-      `not rebind the canvas.`
+      `fence already name the new one. Recover by loading the active workflow from disk with ` +
+      `panel_load_workflow (its path from panel_list_workflows): that REPLACES the canvas, is ` +
+      `exempt from this check, and clears it once the load lands — preserve any unsaved canvas ` +
+      `work to a NEW path first. Re-opening the tab (panel_open_workflow) clears it only when ` +
+      `its repaint can be verified; if the open reports the content unverified, use the load. ` +
+      `Re-targeting with panel_set_workflow_target is NOT a remedy for this — it re-points the ` +
+      `session, it does not rebind the canvas.`
     );
   }
   if (verdict.reason === "empty-graph-missing-nodes") {

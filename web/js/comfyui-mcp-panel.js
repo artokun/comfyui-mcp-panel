@@ -10151,6 +10151,8 @@ function assertGraphBoundToActiveWorkflow(
     // missing-node store. Keep it with the rest of this call's evidence so the
     // resolver can refuse an empty root instead of dropping the observation.
     missingNodeState = null,
+    // comfyui-mcp#2910 — only graphCommandBindingBar sets this (graph_load).
+    replacesCanvas = false,
   } = {},
 ) {
   const liveNodeCount = rootGraph?._nodes?.length ?? 0;
@@ -10397,6 +10399,7 @@ function assertGraphBoundToActiveWorkflow(
     missingNodeState,
     others,
     switchRepaintUnproven: leftoverSwitch,
+    replacesCanvas,
   });
   if (verdict) throw new Error(graphBindingRefusalMessage(verdict));
 }
@@ -17325,6 +17328,9 @@ const GRAPH_TOOL_EXECUTORS = {
     // report a successful load into a stale prior tab (#349).
     assertGraphBoundToActiveWorkflow(graph, rootGraph, {
       ...MUTATION_BINDING_BAR,
+      // comfyui-mcp#2910 — same waiver graphCommandBindingBar("graph_load") gives the
+      // bridge fence: a full replace is the recovery for [root-state-unreadable].
+      replacesCanvas: true,
     });
     // Accept a JSON string or an object.
     let data = incoming;
@@ -17414,6 +17420,8 @@ const GRAPH_TOOL_EXECUTORS = {
         // reply — already blessed — ships A's uuid for what is now B's canvas. The gate is
         // only worth anything if it is still true when the value leaves.
         const apiLoadedWorkflowUuid = loadLandedWorkflowUuid(app, apiTargetWorkflow);
+        // comfyui-mcp#2910 — same as the UI path below: the leftover canvas is replaced.
+        if (apiTargetWorkflow && apiLoadedWorkflowUuid) switchRepaintUnproven = false;
         return {
           loaded: true,
           format: "api",
@@ -17581,6 +17589,10 @@ const GRAPH_TOOL_EXECUTORS = {
     // blank-canvas branch below mints a workflow this code holds no reference to, so the
     // field is omitted there and the existing fallback still applies.
     const loadedWorkflowUuid = loadLandedWorkflowUuid(app, activeWorkflow);
+    // comfyui-mcp#2910 — the leftover canvas #1215 marked is gone: this load replaced
+    // it in place on the still-active workflow, so later graph commands must not keep
+    // refusing [root-state-unreadable] for it.
+    if (activeWorkflow && loadedWorkflowUuid) switchRepaintUnproven = false;
     return {
       loaded: true,
       node_count: clone.nodes.length,
