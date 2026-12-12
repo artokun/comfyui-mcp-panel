@@ -361,7 +361,7 @@ import { recordSkillFromGraph, persistRecordedSkill } from "./lib/record-skill.j
 // was individually correct and their sum was not, and a sum cannot be asserted against the
 // 1.7MB panel IIFE.
 import { makeCommandBudget } from "./lib/command-budget.js";
-import { fetchImageForMcp } from "./lib/fetch-image.js";
+import { fetchImageForMcp, readFetchImageErrorCode } from "./lib/fetch-image.js";
 import { dispatchFetchComfyUIReadForMcp } from "./lib/fetch-comfyui-read.js";
 import {
   closeSidePanelHandle,
@@ -30472,6 +30472,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           const workflowOpenReadiness = readWorkflowOpenReadinessRefusal(err);
           const routeRegistrationReadiness = readRouteRegistrationReadinessRefusal(err);
           const malformedToolName = readMalformedToolName(err);
+          const fetchImageFailure = msg.cmd === "fetch_image" ? readFetchImageErrorCode(err) : null;
           reply = {
             rid: msg.rid,
             ok: false,
@@ -30493,6 +30494,18 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             ...(reconnectRefusal ? { refusal: reconnectRefusal } : {}),
             // #1297 — truncated/nested names are a validation miss, not unknown.
             ...(malformedToolName ? { code: malformedToolName.code, applied: false } : {}),
+            // #2217 — the relay's typed reason (too_large, timeout, …) as a FIELD, so
+            // comfyui-mcp can act on it without parsing `error`. Only an error
+            // fetch-image.js itself minted answers (readFetchImageErrorCode).
+            ...(fetchImageFailure
+              ? {
+                  fetch_image_code: fetchImageFailure.code,
+                  ...(fetchImageFailure.bytes != null ? { fetch_image_bytes: fetchImageFailure.bytes } : {}),
+                  ...(fetchImageFailure.max_bytes != null
+                    ? { fetch_image_max_bytes: fetchImageFailure.max_bytes }
+                    : {}),
+                }
+              : {}),
             // #1785 — this is a read-only, pre-probe refusal. Keep it separate
             // from the graph-mutation gate's refusal vocabulary so a caller
             // cannot confuse a workflow-list readiness miss with a graph

@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fetchImageForMcp, validateFetchImageRef } from "../../web/js/lib/fetch-image.js";
+import {
+  FETCH_IMAGE_ERROR_CODES,
+  fetchImageForMcp,
+  readFetchImageErrorCode,
+  validateFetchImageRef,
+} from "../../web/js/lib/fetch-image.js";
 import { commandIsCanvasIndependent, commandIsCanvasTargetless } from "../../web/js/lib/workflow-chat-identity.js";
 
 function response({
@@ -309,4 +314,56 @@ test("#2149: fetch_image is wired as a canvas-independent dispatcher command", (
   assert.match(source, /"ui_render", "ui_update", "ui_dismiss", "fetch_image"/);
   assert.equal(commandIsCanvasIndependent("fetch_image"), true);
   assert.equal(commandIsCanvasTargetless("fetch_image"), true);
+});
+
+// #2217 — the panel's typed reason has to reach the bridge reply as a field;
+// before this, comfyui-mcp only ever saw PANEL_FETCH_FAILED plus prose.
+async function caught(promise) {
+  try {
+    await promise;
+  } catch (err) {
+    return err;
+  }
+  assert.fail("expected a rejection");
+}
+
+test("#2217 readFetchImageErrorCode reports too_large with the size and the cap", async () => {
+  const err = await caught(
+    fetchImageForMcp(
+      { filename: "large.png" },
+      {
+        api: { fileURL: (path) => path },
+        maxBytes: 4,
+        fetchImpl: async () => response({ contentLength: 5, bytes: [1, 2, 3, 4, 5] }),
+      },
+    ),
+  );
+  assert.deepEqual(readFetchImageErrorCode(err), { code: "too_large", bytes: 5, max_bytes: 4 });
+});
+
+test("#2217 every other minted code is readable too", async () => {
+  const err = await caught(fetchImageForMcp({ filename: "../x.png" }, { api: { fileURL: (p) => p } }));
+  assert.deepEqual(readFetchImageErrorCode(err), { code: "invalid_input" });
+});
+
+test("#2217 a .code on a foreign error is never relayed as the panel's", () => {
+  const spoof = new Error("fetch_image response exceeds the limit");
+  spoof.code = "too_large";
+  assert.equal(readFetchImageErrorCode(spoof), null);
+  const inherited = Object.create({ code: "too_large" });
+  assert.equal(readFetchImageErrorCode(inherited), null);
+  assert.equal(readFetchImageErrorCode(null), null);
+  assert.equal(readFetchImageErrorCode("too_large"), null);
+});
+
+test("#2217 every code the module throws is in the published list", () => {
+  const src = readFileSync(new URL("../../web/js/lib/fetch-image.js", import.meta.url), "utf8");
+  const thrown = new Set([...src.matchAll(/fetchImageError\(\s*"([a-z_]+)"/g)].map((m) => m[1]));
+  for (const code of thrown) assert.ok(FETCH_IMAGE_ERROR_CODES.includes(code), code);
+});
+
+test("#2217 the bridge reply carries fetch_image_code for fetch_image failures", () => {
+  const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
+  assert.match(src, /msg\.cmd === "fetch_image" \? readFetchImageErrorCode\(err\) : null/);
+  assert.match(src, /fetch_image_code: fetchImageFailure\.code/);
 });

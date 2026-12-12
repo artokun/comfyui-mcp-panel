@@ -20,11 +20,59 @@ const COMMAND_FRAME_FIELDS = new Set([
   "workflow_path",
 ]);
 
+// #2217 — errors this module minted. The bridge reply publishes the code only
+// for these: a `.code` property is inherited and settable, so an error from
+// anywhere else carrying `code:"too_large"` must not be relayed as ours.
+const MINTED_FETCH_IMAGE_ERRORS = new WeakSet();
+
+/** Every code `fetchImageForMcp` can reject with. */
+export const FETCH_IMAGE_ERROR_CODES = Object.freeze([
+  "invalid_input",
+  "api_unavailable",
+  "invalid_origin",
+  "redirect_error",
+  "invalid_mime",
+  "http_error",
+  "timeout",
+  "too_large",
+  "read_error",
+  "encode_error",
+  "invalid_config",
+  "network_error",
+]);
+const FETCH_IMAGE_ERROR_CODE_SET = new Set(FETCH_IMAGE_ERROR_CODES);
+
 function fetchImageError(code, message, extra = {}) {
   const error = new Error(message);
-  error.code = code;
   Object.assign(error, extra);
+  error.code = code;
+  MINTED_FETCH_IMAGE_ERRORS.add(error);
   return error;
+}
+
+/**
+ * #2217 — the typed reason a `fetch_image` rejection carries, or null. Only an
+ * error minted here, with a code from the closed list, answers; `bytes` and the
+ * byte limit ride along for `too_large` so the caller can say how big it was.
+ *
+ * @returns {{code: string, bytes?: number, max_bytes?: number} | null}
+ */
+export function readFetchImageErrorCode(err) {
+  try {
+    if (!err || typeof err !== "object" || !MINTED_FETCH_IMAGE_ERRORS.has(err)) return null;
+    const code = Object.prototype.hasOwnProperty.call(err, "code") ? err.code : null;
+    if (typeof code !== "string" || !FETCH_IMAGE_ERROR_CODE_SET.has(code)) return null;
+    const out = { code };
+    if (code === "too_large") {
+      const bytes = Object.prototype.hasOwnProperty.call(err, "bytes") ? err.bytes : undefined;
+      if (Number.isSafeInteger(bytes) && bytes >= 0) out.bytes = bytes;
+      const max = Object.prototype.hasOwnProperty.call(err, "maxBytes") ? err.maxBytes : undefined;
+      if (Number.isSafeInteger(max) && max > 0) out.max_bytes = max;
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 function hasOwn(value, key) {
@@ -238,7 +286,7 @@ function timeoutState(timeoutMs) {
 async function readResponseBytes(response, maxBytes, timeoutPromise) {
   const length = declaredLength(response);
   if (length !== null && length > maxBytes) {
-    throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: length });
+    throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: length, maxBytes });
   }
 
   if (typeof response?.body?.getReader === "function") {
@@ -253,7 +301,7 @@ async function readResponseBytes(response, maxBytes, timeoutPromise) {
         total += chunk.byteLength;
         if (total > maxBytes) {
           try { void reader.cancel(); } catch { /* best effort */ }
-          throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: total });
+          throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: total, maxBytes });
         }
         chunks.push(chunk);
       }
@@ -281,7 +329,7 @@ async function readResponseBytes(response, maxBytes, timeoutPromise) {
   const buffer = await Promise.race([response.arrayBuffer(), timeoutPromise]);
   const bytes = new Uint8Array(buffer);
   if (bytes.byteLength > maxBytes) {
-    throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: bytes.byteLength });
+    throw fetchImageError("too_large", `fetch_image response exceeds the ${maxBytes}-byte limit`, { bytes: bytes.byteLength, maxBytes });
   }
   return bytes;
 }
