@@ -11051,8 +11051,13 @@ function promoteWidgetByLink(subgraphNode, sourceNode, sourceWidget) {
 
   const inputName = uniqueSubgraphInputName(subgraph, sourceWidget.name);
   const inputType = String(sourceSlot.type ?? sourceWidget.type ?? "*");
+  // #2285 — a re-promote restores the outer label this widget had when it was
+  // demoted (e.g. "prompt"), instead of falling back to the inner slot's name.
+  const labelKey = `${source.sourceNodeId}\u0000${source.sourceWidgetName}`;
+  const keptLabels = subgraph._mcpDemotedLabels instanceof Map ? subgraph._mcpDemotedLabels : null;
+  const label = keptLabels?.get(labelKey) ?? sourceSlot.label;
   const subgraphInput = subgraph.addInput(inputName, inputType);
-  subgraphInput.label = sourceSlot.label;
+  subgraphInput.label = label;
 
   const link =
     typeof subgraphInput.connect === "function" ? subgraphInput["connect"](sourceSlot, sourceNode) : null;
@@ -11063,7 +11068,8 @@ function promoteWidgetByLink(subgraphNode, sourceNode, sourceWidget) {
   }
 
   const hostInput = (subgraphNode.inputs ?? []).find((input) => input?._subgraphSlot === subgraphInput);
-  if (hostInput) hostInput.label = sourceSlot.label;
+  if (hostInput) hostInput.label = label;
+  keptLabels?.delete(labelKey);
   subgraphNode.invalidatePromotedViews?.();
   return { changed: true, input: inputName };
 }
@@ -11072,6 +11078,18 @@ function demoteWidgetByLink(subgraphNode, source) {
   const hostInput = findPromotedHostInput(subgraphNode, source);
   const subgraphInput = hostInput?._subgraphSlot;
   if (!subgraphInput) return { changed: false };
+
+  // #2285 — keep the outer label so a later promote of the same widget restores
+  // it. Held on the subgraph (non-enumerable, never serialized); inline because
+  // the unit suite rebuilds this function with `new Function`.
+  const subgraph = subgraphNode.subgraph;
+  const outerLabel = hostInput.label ?? subgraphInput.label;
+  if (subgraph && typeof outerLabel === "string" && outerLabel) {
+    if (!(subgraph._mcpDemotedLabels instanceof Map)) {
+      Object.defineProperty(subgraph, "_mcpDemotedLabels", { value: new Map(), configurable: true });
+    }
+    subgraph._mcpDemotedLabels.set(`${source.sourceNodeId}\u0000${source.sourceWidgetName}`, outerLabel);
+  }
 
   if (hostInput.link != null && typeof subgraphInput.disconnect === "function") {
     subgraphInput.disconnect();
