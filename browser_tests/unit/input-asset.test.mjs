@@ -12,6 +12,7 @@ import {
   parseAnnotatedFilepath,
   filterServerConfirmedInputSubfolderCandidates,
   inputPathsUseWindowsSeparators,
+  confirmedInputPathPlatform,
   addComboOption,
   applyComboInventory,
   uploadComboInventoryOf,
@@ -481,4 +482,14 @@ test("#1357 the /view probe asks for the spaced pasted file, not a plus-encoded 
 test("#1357 a plus in the real filename stays a plus, not a space", () => {
   const qs = inputAssetViewQuery({ filename: "a+b.png", subfolder: "", type: "input" });
   assert.equal(decodeURIComponent(filenameParamOf(qs)), "a+b.png");
+});
+
+
+test("#2221: malformed platform evidence is unknown, not confirmed POSIX", () => {
+  assert.equal(confirmedInputPathPlatform({ error: "proxy" }), null);
+  assert.equal(confirmedInputPathPlatform({ system: {} }), null);
+  assert.equal(confirmedInputPathPlatform({ system: { os: 123 } }), null);
+  assert.equal(confirmedInputPathPlatform({ system: { os: " " } }), null);
+  assert.equal(confirmedInputPathPlatform({ system: { os: "linux" } }), false);
+  assert.equal(confirmedInputPathPlatform({ system: { os: "win32" } }), true);
 });

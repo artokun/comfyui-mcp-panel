@@ -425,16 +425,23 @@ export function parseAnnotatedFilepath(value) {
  * sys.platform "cygwin"/"msys" but their os.path is posixpath — a backslash
  * is NOT a separator there — so they correctly fall through to POSIX
  * semantics, as do "linux"/"darwin". Any missing/malformed shape returns
- * false (POSIX semantics), so an unreadable stats payload can never enable a
+ * null (unknown), so an unreadable stats payload can never enable a
  * split the server would not perform.
  */
-export function inputPathsUseWindowsSeparators(systemStats) {
+export function confirmedInputPathPlatform(systemStats) {
   try {
-    const os = String(systemStats?.system?.os ?? "").toLowerCase();
+    const system = systemStats?.system;
+    if (!system || typeof system !== "object" || Array.isArray(system)) return null;
+    if (typeof system.os !== "string" || system.os.trim() === "") return null;
+    const os = system.os.trim().toLowerCase();
     return os === "win32" || os === "nt";
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function inputPathsUseWindowsSeparators(systemStats) {
+  return confirmedInputPathPlatform(systemStats) === true;
 }
 
 /**
