@@ -6,6 +6,8 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.187] - 2026-12-12
+
 ### Fixed
 - Demoting a promoted subgraph widget and then promoting it again now keeps its outer label (for example LTX-2.3's `prompt`). Before, the control came back showing the raw input name `value` / `value_5` (#2349).
 - `panel_create_subgraph` and `panel_subgraph_group` now check that every wire into the converted nodes still feeds the same named input. ComfyUI's conversion can move a wire onto a different input of a node that rebuilds its inputs, such as MiniMax H3 (the prompt ended up in `height`). The tools used to report success; they now refuse and list the moved inputs so you can undo or reconnect them (#2348).
@@ -18,10 +20,25 @@ All notable changes to this project are documented here. This project adheres to
 - The panel no longer loses its ComfyUI API handle for the rest of the session when the frontend exposes it a moment after the panel registers. The handle was looked up once and only from window globals, so on some frontend builds it stayed empty: `panel_run` came back `queued_unknown`, ComfyUI reads failed with `PANEL_API_BASE_UNAVAILABLE`, and the bridge still reported the backend as up. The panel now tries ComfyUI's own `app.api` first and looks the handle up again before every command until it has one (#2287, #2338).
 - `panel_set_widget`, `panel_edit_node` and the other node edits now accept named node ids such as `dir` or `sched`, the ids the read tools already list for workflows whose nodes carry string ids. Before, every write refused them as missing. Numeric and subgraph-qualified ids are unchanged (#2340).
 - A MiniMax H3 run's preview video is now recognised by the completion event instead of being reported as "produced no image or video output". The extender returns its only clip as a temporary file under `h3_video`, and temporary files on keys other than `images`/`gifs`/`videos` were ignored. Temporary videos are now accepted on that exact key; other custom keys, such as NKDVideoViewer's `nkd_video` with saving off, are unchanged (#2292, #2337).
-- On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324).
+- On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324, #2335).
 - The Custom endpoint (OpenAI-compatible) now has its own Settings → Custom endpoint → Context window choice, including 256K. The orchestrator uses it as the history-compaction budget, which until now stayed at the 16K fallback (a 12,288-token budget) whatever the endpoint served. "Use server setting" leaves the saved size alone, and "Auto" defers to `COMFYUI_MCP_CUSTOM_NUM_CTX` / `COMFYUI_MCP_OLLAMA_NUM_CTX`. On reconnect the panel sends only the Custom context field when nothing else is configured, so it cannot reset model favorites or the Ollama endpoint saved from another browser. Requires comfyui-mcp with artokun/comfyui-mcp#3035 (#2334)
 - A save refused because ComfyUI's change tracker is stuck inside a transaction that never closed can now be saved without losing the canvas. Until now nothing cleared it: a nudge opened and closed its own pair, so the depth never got back to zero, and the only ways out (reloading or re-opening the workflow) replaced the canvas that held the work. `panel_save_workflow` takes an explicit `close_stranded_transaction: true`. When the tracker is inside an open transaction and the save would be refused as behind the canvas, it closes the transaction, captures the live canvas and saves. The close is balanced, so if the stuck transaction does close later the count cannot go below zero, which would break undo. It never runs unless asked. It refuses without writing if the depth is zero, negative or unreadable. The reply reports what it closed, and the refusal now names the option. Needs a comfyui-mcp release that passes the option (#2139, #2284, #2342).
 - `panel_load_workflow` now recovers a session wedged on `[root-state-unreadable]`. That refusal named it as the remedy, but the load was refused for the same reason, so after an open whose repaint could not be verified, every graph command refused and nothing the agent could call cleared it. Loading the workflow replaces the whole canvas, so it is exempt from that one check (every other binding check still applies), and a load that lands clears the mark. The refusal now names the load first and says to save unsaved canvas work to a new path before using it (comfyui-mcp#2910, #2341).
+
+- opt-in close_stranded_transaction recovery for a stuck ChangeTracker (#2139) (#2342)
+- fail fast on a video load error and retry once (comfyui-mcp#2913) (#2346)
+- publish the relay's typed failure code on the bridge reply (#2217) (#2345)
+- stop saying "nothing was queued" after removing a pending item (#2308) (#2343)
+- keep pass-through fetch failures from naming the panel (#2268) (#2339)
+- re-acquire the ComfyUI api handle instead of pinning null (#2287) (#2338)
+- let panel_load_workflow recover [root-state-unreadable] (#2910) (#2341)
+- deliver MiniMax H3 temp video on h3_video key (#2292) (#2337)
+- do not cache unknown input path platform (#2336)
+- refuse unstable H3 Director resolution writes (#2335)
+
+### Changed
+- bump the npm-minor-patch group across 1 directory with 5 updates (#2313)
+
 
 ## [0.15.186] - 2026-12-10
 
