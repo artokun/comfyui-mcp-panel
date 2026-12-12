@@ -302,3 +302,25 @@ test("#1934 the live executed path in the panel uses collectNodeOutputMedia", ()
     "the three-literal-key harvest is what missed CompareFrames",
   );
 });
+
+test("#2292 MiniMax H3 temp video on a singular h3_video key is deliverable", () => {
+  const h3 = {
+    filename: "h3_motion_preview_2_2.mp4",
+    subfolder: "",
+    type: "temp",
+    format: "video/mp4",
+    frame_rate: 24,
+  };
+  const r = collectNodeOutputMedia({ h3_video: [h3] });
+  assert.deepEqual(r.deliverable, [h3]);
+  assert.equal(r.withheld, null);
+});
+
+test("#2292 temp non-video on an unknown key is still ignored", () => {
+  const r = collectNodeOutputMedia({
+    h3_video: [{ filename: "frame.png", subfolder: "", type: "temp", format: "image/png" }],
+    debug_bag: [{ filename: "clip.mp4", subfolder: "", type: "temp" }],
+  });
+  assert.deepEqual(r.deliverable, []);
+  assert.equal(r.withheld, null);
+});
