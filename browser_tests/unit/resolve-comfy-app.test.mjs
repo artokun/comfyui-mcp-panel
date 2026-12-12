@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import {
   canInstallSidebarTab,
   isComfyApp,
+  reacquireComfyApi,
   resolveComfyApi,
   resolveComfyApp,
   tryRegisterWhenReady,
@@ -154,4 +155,44 @@ test("#1585 wiring: the panel drives tryRegisterWhenReady, not a second lookup",
   // that is the only way the Agent tab appears when the poller missed the wave.
   assert.match(body, /invokeSetup/);
   assert.match(body, /extension\.setup\(\)/);
+});
+
+test("#2287: resolveComfyApi takes the app's own api when the globals are empty", () => {
+  const api = { fetchApi() {} };
+  const comfyApp = { registerExtension() {}, api };
+  assert.equal(resolveComfyApi({}, comfyApp), api);
+  // An api-less app falls through to the globals.
+  const globalApi = { fetchApi() {} };
+  assert.equal(resolveComfyApi({ api: globalApi }, { registerExtension() {} }), globalApi);
+  // A non-api-shaped app.api is not trusted.
+  assert.equal(resolveComfyApi({}, { registerExtension() {}, api: { nope: true } }), null);
+});
+
+test("#2287: tryRegisterWhenReady hands register the app.api when no global exists", () => {
+  const api = { fetchApi() {} };
+  const comfyApp = { registerExtension() {}, api };
+  let seen = null;
+  const out = tryRegisterWhenReady({ root: { app: comfyApp }, register: (r) => (seen = r) });
+  assert.equal(out.api, api);
+  assert.equal(seen.api, api);
+});
+
+test("#2287: reacquireComfyApi re-resolves a missing handle once the global appears", () => {
+  const root = {};
+  assert.equal(reacquireComfyApi(null, { root }), null);
+  const api = { fetchApi() {} };
+  root.comfyAPI = { api: { api } };
+  assert.equal(reacquireComfyApi(null, { root }), api);
+  assert.equal(reacquireComfyApi(undefined, { root }), api);
+  assert.equal(reacquireComfyApi({ broken: true }, { root }), api);
+  // A valid handle already held is kept, even if another one exists.
+  const held = { addEventListener() {} };
+  assert.equal(reacquireComfyApi(held, { root }), held);
+});
+
+test("#2287: the panel re-acquires the api before every bridge command", () => {
+  const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
+  const guard = src.indexOf("if (malformedName) throw malformedName;");
+  assert.ok(guard > 0);
+  assert.match(src.slice(guard, guard + 120), /ensureComfyApi\(\);/);
 });
