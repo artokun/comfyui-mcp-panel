@@ -1049,6 +1049,7 @@ import {
 // here should be verified that way.
 import { tr, LOCALES, loadCatalog, pickLocale, applyDirection, currentLocale } from "./lib/i18n.js";
 import { bridgeFallbackPlan } from "./lib/bridge-liveness-fallback.js";
+import { loadVideoMetadataWithRetry } from "./lib/video-metadata-load.js";
 import {
   adoptRebootRuns,
   decodeRebootMarker,
@@ -9688,7 +9689,7 @@ async function buildVideoStoryboard(url) {
   video.setAttribute("muted", "");
   video.playsInline = true;
   video.preload = "auto";
-  video.src = url;
+  // src is set by loadVideoMetadataWithRetry below (comfyui-mcp#2913).
   // Keep it off-layout but attached so some browsers actually decode/seek.
   video.style.cssText = "position:fixed;left:-99999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;";
   document.body.appendChild(video);
@@ -9705,7 +9706,13 @@ async function buildVideoStoryboard(url) {
   };
 
   try {
-    await awaitMediaEvent(video, "loadedmetadata", STORYBOARD.META_TIMEOUT_MS);
+    // comfyui-mcp#2913 — a failed load answers at once (an `error` listener)
+    // and is retried once with a cache-bust, instead of costing 15 s and then
+    // being blamed on the codec.
+    const loaded = await loadVideoMetadataWithRetry(video, url, { timeoutMs: STORYBOARD.META_TIMEOUT_MS });
+    if (!loaded.ok) {
+      return storyboardFailure(`${loaded.reason} — its codec may not be decodable here, or the file was not readable yet`);
+    }
     // #1270 — `video.duration` on a concat / edit-list MP4 is often the FIRST
     // clip, not the container. The storyboard samples the source duration.
     const duration = sourceMediaDuration(video);
