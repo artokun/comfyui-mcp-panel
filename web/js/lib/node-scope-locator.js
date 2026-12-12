@@ -210,7 +210,7 @@ export function describeMissingNode(nodeId, rootGraph, viewingRoot, currentGraph
   if (found?.undetermined) {
     const detail =
       found.undetermined === "unparseable"
-        ? `${nodeId} is not a local integer or a subgraph-qualified id (e.g. 120:104), so the other scopes were not searched`
+        ? `${nodeId} is not a local integer, a subgraph-qualified id (e.g. 120:104), or a named id (e.g. dir), so the other scopes were not searched`
         : `a walk of the other scopes threw before it finished, so their contents were not determined`;
     return (
       `${base} — this is not a finding that the node is absent from the rest of the workflow: ${detail}. ` +

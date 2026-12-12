@@ -31,16 +31,30 @@ export function isQualifiedNodeId(nodeId) {
   return typeof nodeId === "string" && QUALIFIED_NODE_ID_RE.test(nodeId);
 }
 
+/** #2297 — a NAMED id, as API-style / hand-authored workflows carry (`dir`,
+ *  `sched`, `lora1`). Mirrors comfyui-mcp's `NAMED` wire pattern
+ *  (src/orchestrator/node-id.ts). It must start with a letter or underscore, so
+ *  it can never overlap an integer or a qualified id, and `42px` stays invalid
+ *  rather than being truncated to 42. */
+const NAMED_NODE_ID_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** True for `"dir"`, `"lora1"`, `"_x"`; false for `"42"`, `"1a"`, `"a:b"`, `""`, and non-strings. */
+export function isNamedNodeId(nodeId) {
+  return typeof nodeId === "string" && NAMED_NODE_ID_RE.test(nodeId);
+}
+
 /**
  * The key to hand LiteGraph.
  *
- * A qualified id is returned VERBATIM. Everything else goes through `Number()`
- * exactly as before — including the numeric-string compatibility surface — so a
- * plain id is unaffected, and genuinely bad input still lands on NaN and is
- * reported as missing by the caller's existing diagnosis.
+ * A qualified id and a named id (#2297) are returned VERBATIM. Everything else
+ * goes through `Number()` exactly as before — including the numeric-string
+ * compatibility surface — so a plain id is unaffected, and genuinely bad input
+ * still lands on NaN and is reported as missing by the caller's existing
+ * diagnosis. A named id is never parsed, so it can only ever equal a node whose
+ * own id is that exact string.
  */
 export function canonicalNodeId(nodeId) {
-  return isQualifiedNodeId(nodeId) ? nodeId : Number(nodeId);
+  return isQualifiedNodeId(nodeId) || isNamedNodeId(nodeId) ? nodeId : Number(nodeId);
 }
 
 /**

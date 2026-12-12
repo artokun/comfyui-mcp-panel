@@ -31,7 +31,7 @@ import {
   visibleCanvasWasNotified,
   withVisibleCanvasAck,
 } from "../../web/js/lib/visible-canvas-ack.js";
-import { canonicalNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
+import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PANEL_JS = join(HERE, "../../web/js/comfyui-mcp-panel.js");
@@ -256,6 +256,7 @@ function realGraphEditNode(getGraphCtx) {
     "railKindFor",
     "canonicalNodeId",
     "isQualifiedNodeId",
+    "isNamedNodeId",
     "writePoint",
     `const executors = { ${methodMatch[0]} }; return executors.graph_edit_node;`,
   );
@@ -273,6 +274,7 @@ function realGraphEditNode(getGraphCtx) {
     () => null,
     canonicalNodeId,
     isQualifiedNodeId,
+    isNamedNodeId,
     writePoint,
   );
 }
