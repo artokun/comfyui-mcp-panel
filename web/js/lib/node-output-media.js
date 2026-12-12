@@ -15,6 +15,12 @@
 const STANDARD_MEDIA_KEYS = ["images", "gifs", "videos"];
 const STANDARD_MEDIA_KEY_SET = new Set(STANDARD_MEDIA_KEYS);
 const MEDIA_KEY_SUFFIX = /(?:images|gifs|videos)$/;
+// #2292 — custom keys whose node returns its finished clip as a `type:"temp"`
+// video. MiniMax H3's extender returns `h3_video: [{…, type:"temp"}]` and has no
+// save toggle, so that temp IS the run's video. This is an exact allowlist, not a
+// `_video` pattern: NKDVideoViewer's `nkd_video` temp means save_output=false
+// (#2128) and stays ignored, and a random temp bag still cannot invent media.
+const TEMP_VIDEO_KEYS = new Set(["h3_video"]);
 // Same extension list the panel's `isVideoOutput` uses when `format` is absent.
 // Kept here so collectNodeOutputMedia can admit a custom-key saved video without
 // importing the panel bundle, and so the two cannot drift on the NKD recurrence.
@@ -280,6 +286,10 @@ export function collectNodeOutputMedia(out) {
       // can see that a saved output ran without attaching unknown media.
       if (!suffixKey) {
         if (m.type === "output" && isVideoMediaDescriptor(m)) {
+          deliverable.push(m);
+          continue;
+        }
+        if (m.type === "temp" && TEMP_VIDEO_KEYS.has(key) && isVideoMediaDescriptor(m)) {
           deliverable.push(m);
           continue;
         }
