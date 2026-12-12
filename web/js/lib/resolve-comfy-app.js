@@ -41,11 +41,25 @@ export function resolveComfyApp(root = globalThis) {
   return null;
 }
 
+/** True when `value` looks like a ComfyApi (something we can fetch or listen through). */
+export function isComfyApi(value) {
+  return Boolean(
+    value &&
+      (typeof value.fetchApi === "function" || typeof value.addEventListener === "function"),
+  );
+}
+
 /**
  * The live ComfyApi used for `/extensions`-era fetches. Same three shapes
  * as the app, because the shim wraps `api` the same way it wraps `app`.
+ *
+ * #2287 — the resolved app's own `api` is tried first. The window globals are
+ * shim-dependent and can still be empty when the app is ready, while
+ * `app.api` is the instance the frontend itself queues through.
  */
-export function resolveComfyApi(root = globalThis) {
+export function resolveComfyApi(root = globalThis, comfyApp = null) {
+  const fromApp = comfyApp && typeof comfyApp === "object" ? comfyApp.api : null;
+  if (isComfyApi(fromApp)) return fromApp;
   if (!root || (typeof root !== "object" && typeof root !== "function")) return null;
   const comfy = root.comfyAPI;
   const candidates = [
@@ -54,14 +68,21 @@ export function resolveComfyApi(root = globalThis) {
     root.api,
   ];
   for (const candidate of candidates) {
-    if (
-      candidate &&
-      (typeof candidate.fetchApi === "function" || typeof candidate.addEventListener === "function")
-    ) {
-      return candidate;
-    }
+    if (isComfyApi(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * #2287 — re-acquire the ComfyApi when the handle held is missing or not
+ * api-shaped. Resolution used to run once at registration, so a page whose
+ * globals were populated a moment later kept `api = null` for the whole
+ * session (`PANEL_API_BASE_UNAVAILABLE`, `panel_run` queued_unknown) while the
+ * bridge socket reported up. A valid current handle is kept as is.
+ */
+export function reacquireComfyApi(current, { root = globalThis, comfyApp = null } = {}) {
+  if (isComfyApi(current)) return current;
+  return resolveComfyApi(root, comfyApp);
 }
 
 /**
@@ -97,7 +118,7 @@ export function tryRegisterWhenReady({
   if (typeof active === "function" && !active()) {
     return { status: "stood-down", comfyApp };
   }
-  const api = resolveComfyApi(root);
+  const api = resolveComfyApi(root, comfyApp);
   const invokeSetup = canInstallSidebarTab(comfyApp);
   if (typeof register === "function") {
     register({ comfyApp, api, invokeSetup });

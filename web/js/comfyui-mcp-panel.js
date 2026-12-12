@@ -117,7 +117,7 @@ import {
   describeUnguardedDuplicatePanelCopy,
   PANEL_EXTENSION_NAME,
 } from "./lib/duplicate-panel-guard.js";
-import { tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
+import { reacquireComfyApi, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
 import { looksLikeApiWorkflow, apiWorkflowPayload, apiLoadShortfall, apiLoadNote } from "./lib/api-workflow-load.js";
 import { sanitizeNodeAuxId, sanitizeNodesAuxId } from "./lib/aux-id-sanitize.js";
 import {
@@ -1063,6 +1063,21 @@ import {
 
 let app = null;
 let api = null;
+// #2287 — `api` was resolved once at registration. When the frontend's globals
+// were not populated yet it stayed null for the page session while the bridge
+// socket reported up. `ensureComfyApi()` re-acquires it (app.api first) before
+// every bridge command and on a bounded poll after registration, and binds the
+// ComfyUI event listeners the first time a handle appears.
+let comfyListenersWanted = false;
+let comfyListenersApi = null;
+function ensureComfyApi() {
+  const next = reacquireComfyApi(api, { root: globalThis, comfyApp: app });
+  if (next && next !== api) {
+    api = next;
+    if (comfyListenersWanted && comfyListenersApi !== api) setupListeners();
+  }
+  return api;
+}
 // #1716 — created lazily so an old panel mount carries no timer. The queue is
 // explicitly opt-in; ordinary graph_set_widget calls remain behind the MCP
 // pre-dispatch mutation fence.
@@ -3097,6 +3112,7 @@ let seenDoneDownloads = new Set();
 
 function setupListeners() {
   if (!api) return;
+  comfyListenersApi = api;
   try {
     // comfyui-mcp#1606 — subscribed HERE, at panel load, and not when an install
     // is dispatched: the Manager broadcasts a task's result as the queue drains,
@@ -29962,6 +29978,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           // executor lookup so nothing is applied.
           const malformedName = malformedToolNameException(msg.cmd);
           if (malformedName) throw malformedName;
+          ensureComfyApi();
           if (msg.cmd === "ask_user") {
             // Not a graph executor — render an interactive question card in the
             // chat (UI scope) and block on the user's pick. The chosen string
@@ -47791,7 +47808,16 @@ function registerExtensionWhenReady(tries = 0) {
         // #570 P0 — wrap app.loadGraphData so every workflow CREATION (import/paste/duplicate/
         // new) mints a fresh per-instance uuid, so a copy can't inherit the source's session.
         installCreateBoundaryFork(app);
+        comfyListenersWanted = true;
         setupListeners();
+        if (!api) {
+          // #2287 — bounded: 2 minutes at 1 s. Bridge commands also re-acquire on demand.
+          let apiPolls = 0;
+          const apiPoll = setInterval(() => {
+            apiPolls += 1;
+            if (ensureComfyApi() || apiPolls >= 120) clearInterval(apiPoll);
+          }, 1000);
+        }
 
         // TODO(v2): replace with `defineExtension({ name, setup() {...} })`.
         const extension = {
