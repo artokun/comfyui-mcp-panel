@@ -325,7 +325,7 @@ test("#1443 graph_edit_node then ack: outline-visible mutation becomes canvas-vi
 function realRemoveGroup(graph) {
   const start = PANEL_SRC.indexOf("graph_remove_group({ group_id }) {");
   assert.ok(start > -1, "graph_remove_group must exist");
-  const end = PANEL_SRC.indexOf("graph_set_node_mode(", start);
+  const end = start + PANEL_SRC.slice(start).search(/(?:async )?graph_set_node_mode\(/);
   const body = PANEL_SRC.slice(start, end);
   const resolveStart = panelFunctionStart(PANEL_SRC, "resolveGroup");
   const resolveEnd = PANEL_SRC.indexOf("\nfunction nextGroupId", resolveStart);

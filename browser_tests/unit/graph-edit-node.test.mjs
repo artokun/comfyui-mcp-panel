@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { canonicalNodeId, isNamedNodeId, isQualifiedNodeId } from "../../web/js/lib/node-id.js";
 import { writePoint, refreshNodeArea } from "../../web/js/lib/group-geometry.js";
+import { describeModeReversion, findRgthreeModeControllers, modeSettleDelayMs, readSettledNodeMode } from "../../web/js/lib/node-mode-settle.js";
 import { fileURLToPath } from "node:url";
 
 const panelPath = fileURLToPath(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url));
@@ -22,7 +23,7 @@ const legacyTitleMatch = panelSrc.match(/graph_set_title\(\{ node_id, title \}\)
 assert.ok(legacyTitleMatch, "could not locate graph_set_title in panel source");
 const legacyCollapsedMatch = panelSrc.match(/graph_set_node_collapsed\(\{ node_id, collapsed \}\) \{[\s\S]*?\n  \},/);
 assert.ok(legacyCollapsedMatch, "could not locate graph_set_node_collapsed in panel source");
-const legacyModeMatch = panelSrc.match(/graph_set_node_mode\(\{ node_id, mode, force \}\) \{[\s\S]*?\n  \},/);
+const legacyModeMatch = panelSrc.match(/(?:async )?graph_set_node_mode\(\{ node_id, mode, force \}\) \{[\s\S]*?\n  \},/);
 assert.ok(legacyModeMatch, "could not locate graph_set_node_mode in panel source");
 
 function realGraphEditNode(getGraphCtx, resolveNode, refreshNodeArea, unsafeBypassMappings, resolveRailNode, railKindFor) {
@@ -122,8 +123,22 @@ function realLegacyMode(getGraphCtx, resolveNode, unsafeBypassMappings, normaliz
     "resolveNode",
     "unsafeBypassMappings",
     "normalizeLegacyNodeId",
+    "findRgthreeModeControllers",
+    "modeSettleDelayMs",
+    "readSettledNodeMode",
+    "describeModeReversion",
     `const executors = { ${legacyModeMatch[0]} }; return executors.graph_set_node_mode;`,
-  )(getGraphCtx, resolveNode, unsafeBypassMappings, normalizeLegacyNodeId);
+  )(
+    getGraphCtx,
+    resolveNode,
+    unsafeBypassMappings,
+    normalizeLegacyNodeId,
+    findRgthreeModeControllers,
+    modeSettleDelayMs,
+    // #2262 — the real read-back, with the frame/settle waits collapsed for speed.
+    (node, opts) => readSettledNodeMode(node, { ...opts, nextFrame: async () => {}, sleep: async () => {} }),
+    describeModeReversion,
+  );
 }
 
 function makeNode(id, { pos = [0, 0], size = [140, 60], collapsible = true } = {}) {
@@ -398,7 +413,7 @@ test("#572 preserves the subgraph bypass preflight and force warning", () => {
   assert.match(result.warnings[0].warning, /unsafe boundary mapping/);
 });
 
-test("#538 requires a real boolean force for new and legacy unsafe-bypass paths", () => {
+test("#538 requires a real boolean force for new and legacy unsafe-bypass paths", async () => {
   const mismatch = [{ output_name: "mask", output_type: "MASK", input_name: "image", input_type: "IMAGE" }];
   const coreNode = { ...makeNode(1), subgraph: {}, inputs: [{ name: "image", type: "IMAGE" }], outputs: [{ name: "mask", type: "MASK", links: [9] }] };
   const { fn: edit, events: editEvents } = setup([coreNode], { unsafeBypassMappings: () => mismatch });
@@ -408,7 +423,7 @@ test("#538 requires a real boolean force for new and legacy unsafe-bypass paths"
 
   const legacyNode = { ...makeNode(2), subgraph: {}, inputs: [{ name: "image", type: "IMAGE" }], outputs: [{ name: "mask", type: "MASK", links: [9] }] };
   const { fn: legacyMode, events: modeEvents } = setupLegacyMode(legacyNode, () => mismatch);
-  assert.throws(() => legacyMode({ node_id: 2, mode: "bypass", force: "false" }), /force must be a boolean/);
+  await assert.rejects(() => legacyMode({ node_id: 2, mode: "bypass", force: "false" }), /force must be a boolean/);
   assert.equal(legacyNode.mode, undefined);
   assert.deepEqual(modeEvents, []);
 });
@@ -459,7 +474,7 @@ test("#572 restores all presentation state when a later target throws", () => {
 
 test("#538 retains every legacy presentation bridge command for old MCP servers", () => {
   for (const command of ["graph_move_node", "graph_resize_node", "graph_set_title", "graph_set_node_collapsed", "graph_set_node_color", "graph_set_node_mode"]) {
-    assert.match(panelSrc, new RegExp(`\\n  ${command}\\(`));
+    assert.match(panelSrc, new RegExp(`\\n  (?:async )?${command}\\(`));
   }
 });
 
@@ -494,14 +509,14 @@ test("#538 legacy colors retain preset:null no-op and permissive CSS values", ()
   assert.equal(node.bgcolor, "#654321");
 });
 
-test("#538 legacy color and mode normalize canonical numeric node-id strings before resolveNode", () => {
+test("#538 legacy color and mode normalize canonical numeric node-id strings before resolveNode", async () => {
   const colorNode = makeNode(1);
   const { fn: color } = setupLegacyColor(colorNode);
   assert.deepEqual(color({ node_id: "1", color: "red" }), { node_id: 1, color: "red", bgcolor: null });
 
   const modeNode = makeNode(2);
   const { fn: mode } = setupLegacyMode(modeNode);
-  assert.deepEqual(mode({ node_id: "2", mode: "mute" }), { node_id: 2, mode: "mute", previous_mode: "active" });
+  assert.deepEqual(await mode({ node_id: "2", mode: "mute" }), { node_id: 2, mode: "mute", previous_mode: "active" });
 
   const badColorNode = makeNode(0);
   const { fn: badColor, events: colorEvents } = setupLegacyColor(badColorNode);
@@ -511,7 +526,7 @@ test("#538 legacy color and mode normalize canonical numeric node-id strings bef
 
   const badModeNode = makeNode(1);
   const { fn: badMode, events: modeEvents } = setupLegacyMode(badModeNode);
-  assert.throws(() => badMode({ node_id: true, mode: "mute" }), /node_id must be an integer/);
+  await assert.rejects(() => badMode({ node_id: true, mode: "mute" }), /node_id must be an integer/);
   assert.equal(badModeNode.mode, undefined);
   assert.deepEqual(modeEvents, []);
 });

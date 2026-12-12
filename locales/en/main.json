@@ -848,6 +848,7 @@
       "set_huggingface_token": "Set HuggingFace token…",
       "set_node_colors": "Set node {node_id} colors",
       "set_node_mode": "Set node {node_id} to {mode}",
+      "set_node_mode_reverted": "Node {node_id} did not stay {requested}: it reads {mode}",
       "set_node_mode_was": " (was {previous})",
       "set_node_property": "Set property {name} = {value} on node {node_id}",
       "set_node_property_live_effect_failed": " — WARNING: the node's onPropertyChanged callback failed, so the live effect may not have applied",
