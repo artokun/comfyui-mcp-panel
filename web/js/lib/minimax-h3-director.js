@@ -41,8 +41,8 @@
 // the caller one tool call. The verified workaround is the node's own
 // `external_prompt_overwrite` input (forceInput STRING).
 //
-// duration / width / height / mode / frame_rate stay on the normal write path: they are
-// not regenerated from builderState.
+// Duration, mode, and frame_rate stay on the normal write path. Newer versions
+// hide width and height and recompute them from the separate resolution state.
 //
 // Dependency-free. Unit-testable with plain fixtures.
 
@@ -57,6 +57,9 @@ export const MINIMAX_H3_DIRECTOR_TIMELINE_WIDGET = "timeline_data";
 
 /** Hidden JSON emit() writes back from builderState (#1935). */
 export const MINIMAX_H3_DIRECTOR_BUILDER_STATE_WIDGET = "builder_state";
+
+const CANVAS_DIMENSIONS = new Set(["width", "height"]);
+const EXTERNAL_CANVAS_INPUTS = ["external_width_overwrite", "external_height_overwrite"];
 
 /** Exact widget names emit() regenerates. Suffix-shaped addresses are not these widgets. */
 export const MINIMAX_H3_DIRECTOR_DERIVED_WIDGETS = Object.freeze([
@@ -85,13 +88,34 @@ export function isMiniMaxH3DirectorNode(node) {
  */
 export function classifyMiniMaxH3DirectorWrite(node, widgetName) {
   if (!isMiniMaxH3DirectorNode(node)) return null;
-  return MINIMAX_H3_DIRECTOR_DERIVED_WIDGETS.includes(widgetName) ? "derived" : null;
+  if (MINIMAX_H3_DIRECTOR_DERIVED_WIDGETS.includes(widgetName)) return "derived";
+  // Match the live DaSiWa contract rather than all legacy Directors or width/height
+  // widgets. The newer editor hides both scalar widgets and exposes paired INT ports.
+  if (
+    CANVAS_DIMENSIONS.has(widgetName) &&
+    Array.isArray(node.widgets) &&
+    Array.isArray(node.inputs) &&
+    [...CANVAS_DIMENSIONS].every((name) =>
+      node.widgets.some((widget) => widget?.name === name && widget.hidden === true)) &&
+    EXTERNAL_CANVAS_INPUTS.every((name) =>
+      node.inputs.some((input) => input?.name === name && input.type === "INT"))
+  ) return "derived";
+  return null;
 }
 
 /**
  * Explain the silent-stale / silent-revert mechanism and the verified external override.
  */
 export function miniMaxH3DirectorPromptRefusal(widgetName, nodeId) {
+  if (CANVAS_DIMENSIONS.has(widgetName)) {
+    return (
+      `panel_set_widget cannot drive "${widgetName}" on ${MINIMAX_H3_DIRECTOR_TYPE} node ${nodeId}: ` +
+      "the Director's Aspect & Resolution controls own the hidden width and height widgets. " +
+      "Set the dimensions there, or connect integer values to BOTH external_width_overwrite " +
+      "and external_height_overwrite inputs. The node requires the pair; do not connect only one. " +
+      "The write was refused before any graph mutation."
+    );
+  }
   return (
     `panel_set_widget cannot drive "${widgetName}" on ${MINIMAX_H3_DIRECTOR_TYPE} node ${nodeId}: ` +
     `timeline_data, builder_state, and prompt are DERIVED write-backs of the node's in-memory ` +
