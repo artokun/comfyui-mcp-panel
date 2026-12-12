@@ -4,7 +4,7 @@
 // The deadlock: ComfyUI's ChangeTracker counts open change transactions in
 // `changeCount` (`beforeChange` increments, `afterChange` decrements and captures at
 // 0), and `captureCanvasState()` returns silently while that count is > 0. When an
-// `afterChange` never arrives (measured after panel_unexpose_subgraph_* and on large
+// `afterChange` never arrives (measured after panel_unexpose_subgraph_output and on large
 // canvases), the snapshot never follows the canvas again: every save is refused
 // STALE_SNAPSHOT by the save-path guard, a nudge opens and closes its OWN pair so the
 // depth returns to the stranded value, and the only exits that remained replace the
