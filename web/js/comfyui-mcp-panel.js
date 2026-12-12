@@ -6418,6 +6418,7 @@ const SETTING_TOKEN_OPENROUTER = "comfyui-mcp.setOpenrouterKey";
 // URL/model persist server-side via set_config; the key rides the same masked
 // set_secret flow as OpenRouter (0600 store, never in ComfyUI settings).
 const SETTING_CUSTOM_BASE_URL = "comfyui-mcp.custom.baseUrl";
+const SETTING_CUSTOM_NUM_CTX = "comfyui-mcp.custom.numCtx";
 const SETTING_TOKEN_CUSTOM = "comfyui-mcp.setCustomEndpointKey";
 // One-time flag: on first load with this feature, push the user's EXISTING
 // localStorage choices INTO the settings (so the dialog reflects reality and an
@@ -7724,6 +7725,29 @@ function panelSettingsList() {
       onChange: () => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyAgentModelConfig?.();
+      },
+    },
+    {
+      id: SETTING_CUSTOM_NUM_CTX,
+      name: "Context window",
+      get category() { return cat(BACKEND_SECTION.custom, "Context window"); },
+      sortOrder: 65,
+      tooltip: "Orchestrator history budget, not server allocation. Choose the context your endpoint supports. Auto uses environment settings or the 16K fallback; Use server setting leaves the persisted choice untouched.",
+      type: "combo",
+      get options() {
+        return [
+          { value: "", text: tr("panel.ctx_use_server_setting", "Use server setting") },
+          { value: "auto", text: tr("panel.ctx_auto_env_fallback", "Auto (environment / 16K fallback)") },
+          ...[16, 32, 64, 128, 256, 512, 1024].map((k) => ({
+            value: String(k * 1024),
+            text: tr("panel.ctx_fixed_k_tokens", "{k}K tokens", { k }),
+          })),
+        ];
+      },
+      defaultValue: "",
+      onChange: () => {
+        if (suppressSettingOnChange || !settingsArmed) return;
+        panelHooks.applyAgentModelConfig?.("customContext");
       },
     },
     modelSetting("custom", 59),
@@ -41073,8 +41097,15 @@ function buildPanel() {
   // the model catalog). On connect we only sync when something is non-default
   // (force=false) so a fresh panel never clobbers a hand-edited server file;
   // an explicit Settings edit always sends (force=true).
-  function sendAgentModelConfig(force) {
+  function sendAgentModelConfig(force, customContextOnly = false) {
     if (!client?.isConnected?.()) return;
+    const rawCustomCtx = String(getSetting(SETTING_CUSTOM_NUM_CTX) ?? "");
+    const customCtx = rawCustomCtx === "auto" || (/^\d+$/.test(rawCustomCtx) && Number.isSafeInteger(Number(rawCustomCtx)) && Number(rawCustomCtx) >= 2048)
+      ? rawCustomCtx : "";
+    if (customContextOnly) {
+      if (customCtx) client.sendFrame?.({ type: "set_config", custom: { num_ctx: customCtx } });
+      return;
+    }
     const preferred = String(getSetting(SETTING_PREFERRED_MODELS) ?? "")
       .split(",")
       .map((s) => s.trim())
@@ -41084,11 +41115,14 @@ function buildPanel() {
     const numCtx = String(getSetting(SETTING_OLLAMA_NUM_CTX) ?? "auto") || "auto";
     const customUrl = String(getSetting(SETTING_CUSTOM_BASE_URL) ?? "").trim();
     const customModel = String(getSetting(SETTING_MODEL.custom) ?? "").trim();
-    if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl) return;
-    // `custom` only rides when configured or on a deliberate Settings edit
-    // (force) — so a fresh browser with empty local settings can't clobber a
-    // base URL persisted server-side from another machine.
-    const includeCustom = force || !!customUrl || !!customModel;
+    if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl && !customModel) {
+      // A context-only reconnect must not clear another tab's favorites or Ollama endpoint.
+      if (customCtx) client.sendFrame?.({ type: "set_config", custom: { num_ctx: customCtx } });
+      return;
+    }
+    // A fresh browser has no custom context choice. Do not overwrite the
+    // persisted size or send an empty endpoint merely to sync a context choice.
+    const includeCustom = force || !!customUrl || !!customModel || !!customCtx;
     client.sendFrame?.({
       type: "set_config",
       preferred_models: preferred,
@@ -41096,7 +41130,11 @@ function buildPanel() {
       // browser left on "auto" can't reset a window picked on another machine.
       ollama: { api: apiKind, base_url: baseUrl, ...(force || numCtx !== "auto" ? { num_ctx: numCtx } : {}) },
       ...(includeCustom
-        ? { custom: { base_url: customUrl, ...(customModel ? { model: customModel } : {}) } }
+        ? { custom: {
+            ...(force || customUrl ? { base_url: customUrl } : {}),
+            ...(customModel ? { model: customModel } : {}),
+            ...(customCtx ? { num_ctx: customCtx } : {}),
+          } }
         : {}),
     });
   }
@@ -47268,7 +47306,7 @@ function buildPanel() {
     if (on && !client.isConnected()) void startMcpThenConnect();
   };
   panelHooks.applyStallConfig = () => sendStallConfig();
-  panelHooks.applyAgentModelConfig = () => sendAgentModelConfig(true);
+  panelHooks.applyAgentModelConfig = (kind) => sendAgentModelConfig(true, kind === "customContext");
   panelHooks.requestSecret = (envKey, friendly) => {
     // EVERY token button is agent-free: paint the same masked card the agent
     // flow uses, then ship the value in a set_secret frame the ORCHESTRATOR
