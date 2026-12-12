@@ -7,6 +7,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Fixed
+- `panel_set_widget`, `panel_edit_node` and the other node edits now accept named node ids such as `dir` or `sched`, the ids the read tools already list for workflows whose nodes carry string ids. Before, every write refused them as missing. Numeric and subgraph-qualified ids are unchanged (#2340).
 - On MiniMaxH3Director versions with paired external resolution inputs, `panel_set_widget` now refuses writes to the hidden width and height before changing the graph. Use the Director’s Aspect & Resolution controls or link both integer overwrite inputs. Older Director nodes with ordinary dimensions are unchanged (#2324).
 
 ## [0.15.186] - 2026-12-10
