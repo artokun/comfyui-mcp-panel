@@ -18,6 +18,9 @@ import {
   detachedConversionRefusal,
   conversionSnapshot,
   conversionThrowReport,
+  snapshotNamedInputFeeds,
+  rememberConversionFeeds,
+  conversionFeedReaddressRefusal,
 } from "../../web/js/lib/subgraph-conversion-integrity.js";
 import {
   normalizeCreateSubgraphNodeIds,
@@ -76,8 +79,9 @@ const assertSubgraphConversionSerializable = new Function(
   "disconnectedBoundaryInputs",
   "brokenConversionRefusal",
   "brokenConversionWarning",
+  "conversionFeedReaddressRefusal",
   `return ${serializableMatch[0]};`,
-)(danglingInputLinks, disconnectedBoundaryInputs, brokenConversionRefusal, brokenConversionWarning);
+)(danglingInputLinks, disconnectedBoundaryInputs, brokenConversionRefusal, brokenConversionWarning, conversionFeedReaddressRefusal);
 const advisoriesMatch = panelSrc.match(
   /function subgraphConversionAdvisories\(\{ disconnected, dangling, warning \}\) \{[\s\S]*?\r?\n\}/,
 );
@@ -97,8 +101,10 @@ const convertSelectionToSubgraph = new Function(
   "detachedConversionRefusal",
   "conversionSnapshot",
   "conversionThrowReport",
+  "snapshotNamedInputFeeds",
+  "rememberConversionFeeds",
   `return ${runnerMatch[0]};`,
-)(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport);
+)(detachedConversionNodes, detachedConversionRefusal, conversionSnapshot, conversionThrowReport, snapshotNamedInputFeeds, rememberConversionFeeds);
 
 function realCreate(getGraphCtx, clearStaleRedFlagsAfterSubgraphConversion) {
   return new Function(
