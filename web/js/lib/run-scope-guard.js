@@ -48,6 +48,59 @@ import {
 // reads nothing off the target at call time.
 const rawApply = Reflect.apply;
 
+/**
+ * #2268 — the scoped-run guard is chained into `api.fetchApi` and, by design,
+ * never unhooked (it retires instead; see the chain-composition note in
+ * `dispatchScopedRun`). So every later `fetchApi` call — a model list, the
+ * user's own Queue click — runs through a panel frame, and a network
+ * `TypeError: Failed to fetch` carries that frame in its stack. The frontend's
+ * "This may be caused by" line names the first `/extensions/...` URL it finds,
+ * which blamed this file for a backend that had simply stopped.
+ *
+ * On the pass-through paths the guard does nothing to the request, so a failure
+ * there is never ours: the same error object is rethrown with the pack's own
+ * frames dropped from `stack`. Identity, `message` and every other field are
+ * unchanged, and nothing is rewritten on the paths that act on this run's post.
+ */
+export const PANEL_FRAME_MARKER = (() => {
+  try {
+    const url = String(import.meta.url);
+    const ext = /\/extensions\/[^/?#]+\//.exec(url);
+    if (ext) return ext[0];
+    return new URL("../../", url).href;
+  } catch {
+    return null;
+  }
+})();
+
+export function withoutPanelFrames(err, marker = PANEL_FRAME_MARKER) {
+  try {
+    if (!marker || !err || typeof err !== "object") return err;
+    const stack = err.stack;
+    if (typeof stack !== "string" || !stack.includes(marker)) return err;
+    const kept = stack.split("\n").filter((line) => !line.includes(marker));
+    err.stack = kept.join("\n");
+  } catch {
+    /* a frozen or exotic error is rethrown exactly as it came */
+  }
+  return err;
+}
+
+function passThroughFetch(origFetchApi, route, options) {
+  let out;
+  try {
+    out = origFetchApi(route, options);
+  } catch (err) {
+    throw withoutPanelFrames(err);
+  }
+  if (out && typeof out.then === "function") {
+    return out.then(undefined, (err) => {
+      throw withoutPanelFrames(err);
+    });
+  }
+  return out;
+}
+
 const QUEUE_PROMPT_ERROR_PREFIX = "app.queuePrompt failed:\n";
 const QUEUE_PROMPT_ERROR_MESSAGE_MAX = 4096;
 const QUEUE_PROMPT_ERROR_DETAIL_MAX =
@@ -1880,13 +1933,13 @@ export function createScopedRunGuard({
     // this mark. We must not also act on it — two live guards for one mark
     // would double-count a forwarded post, or refuse our own successor's
     // repaired body. Retired means fully transparent, forever.
-    if (state.retired) return origFetchApi(route, options);
-    if (!isPromptPost(route, options)) return origFetchApi(route, options);
+    if (state.retired) return passThroughFetch(origFetchApi, route, options);
+    if (!isPromptPost(route, options)) return passThroughFetch(origFetchApi, route, options);
     // RUN IDENTITY FIRST: no mark ⇒ not ours ⇒ never touch it. This is what
     // keeps a user's full run of the SAME graph, or another scoped run with
     // the SAME targets, safe from our refusals and our capture.
     if (bodyQueueMark(options?.body) !== queueMark) {
-      return origFetchApi(route, options);
+      return passThroughFetch(origFetchApi, route, options);
     }
     // BATCH QUOTA (codex gate r3). This run asked for `maxBatch` prompts. An
     // attributed post BEYOND that is work nobody requested — the requested
