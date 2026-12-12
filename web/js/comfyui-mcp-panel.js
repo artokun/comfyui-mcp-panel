@@ -21318,6 +21318,23 @@ const GRAPH_TOOL_EXECUTORS = {
             `false is an honest answer here.`,
         };
       }
+      // #2308 — the give-up REMOVED the visible pending item, which does not prove
+      // nothing was sent. Unless ComfyUI's queue was read and held nothing with this
+      // run's mark, `queued` is omitted, exactly as for an indeterminate dispatch.
+      if (runScopeResult.queueCheck && runScopeResult.queueCheck !== "absent") {
+        const ids = runScopeResult.queueCheckPromptIds;
+        return {
+          queued_unknown: true,
+          error: runScopeResult.error,
+          ...(Array.isArray(ids) && ids.length ? { likely_prompt_ids: ids.slice() } : {}),
+          retry_guidance:
+            runScopeResult.queueCheck === "found"
+              ? `ComfyUI's queue holds prompt(s) carrying this run's queue mark — the run is most ` +
+                `likely queued or running. Do not re-run; follow it with queue(action:"list") or get_history.`
+              : `The pending item was removed, but ComfyUI's queue could not be read to confirm nothing ` +
+                `was sent. Check queue(action:"list") and history before re-running.`,
+        };
+      }
       return { queued: false, error: runScopeResult.error };
     }
     // #1565 — THE FULL RUN WAS ABANDONED AT THE COMMAND BUDGET. Everything below this
