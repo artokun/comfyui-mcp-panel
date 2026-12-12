@@ -464,7 +464,7 @@ import { declaredInputNames, runRemoveWidget } from "./lib/remove-widget.js";
 import {
   filterServerConfirmedInputSubfolderCandidates,
   inputAssetViewQuery,
-  inputPathsUseWindowsSeparators,
+  confirmedInputPathPlatform,
   probeInputAssetPresence as probeAssetOnServer,
   uploadComboInventoryOf,
 } from "./lib/input-asset.js";
@@ -12667,12 +12667,17 @@ async function inputAssetServerUsesWindowsPaths(budgetMs = GET_ERRORS_STEP_CAP_M
       cache: "no-store",
       signal: AbortSignal.timeout(budgetMs),
     });
-    const stats = res && res.ok ? await res.json() : null;
-    serverInputPathsAreWindows = inputPathsUseWindowsSeparators(stats);
+    if (!res?.ok) return false;
+    // A proxy can answer a good HTTP status with unrelated JSON. Fail closed
+    // for this probe, but do not pin POSIX semantics for the rest of the session.
+    const platform = confirmedInputPathPlatform(await res.json());
+    if (platform !== null && serverInputPathsAreWindows === null) {
+      serverInputPathsAreWindows = platform;
+    }
   } catch {
     return false; // unknown platform → POSIX semantics (never suppress a genuine miss)
   }
-  return serverInputPathsAreWindows;
+  return serverInputPathsAreWindows ?? false;
 }
 
 /**
