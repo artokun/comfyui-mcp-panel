@@ -155,3 +155,31 @@ test("#1679/#1935: graph_set_widget wires the refusal before its first await and
     /throw new Error\(miniMaxH3DirectorPromptRefusal\(widget, node\.id\)\)/,
   );
 });
+
+
+test("#2324: the current Director owns hidden width and height; other scalars stay writable", () => {
+  const node = {
+    type: MINIMAX_H3_DIRECTOR_TYPE,
+    widgets: [
+      { name: "width", hidden: true },
+      { name: "height", hidden: true },
+      { name: "frame_rate" },
+    ],
+    inputs: [
+      { name: "external_width_overwrite", type: "INT" },
+      { name: "external_height_overwrite", type: "INT" },
+    ],
+  };
+  for (const widget of ["width", "height"]) {
+    assert.equal(classifyMiniMaxH3DirectorWrite(node, widget), "derived");
+    const refusal = miniMaxH3DirectorPromptRefusal(widget, 2730);
+    assert.match(refusal, /Aspect & Resolution/);
+    assert.match(refusal, /BOTH external_width_overwrite and external_height_overwrite/);
+    assert.match(refusal, /before any graph mutation/);
+  }
+  assert.equal(classifyMiniMaxH3DirectorWrite(node, "frame_rate"), null);
+  assert.equal(classifyMiniMaxH3DirectorWrite(node, "width.0"), null);
+  assert.equal(classifyMiniMaxH3DirectorWrite({ ...node, type: "OtherNode" }, "width"), null);
+  assert.equal(classifyMiniMaxH3DirectorWrite({ ...node, inputs: node.inputs.slice(0, 1) }, "width"), null);
+  assert.equal(classifyMiniMaxH3DirectorWrite({ ...node, widgets: [{ name: "width" }, { name: "height" }] }, "width"), null);
+});
