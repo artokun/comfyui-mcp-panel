@@ -3,7 +3,7 @@
  * survives, sessionStorage does not. The panel must recover both the visible
  * transcript and the backend session id from the durable thread record.
  */
-import { test, expect } from './fixtures/panelTest'
+import { test, expect, isolatePanelPage } from './fixtures/panelTest'
 import { PanelPage } from './fixtures/PanelPage'
 import { resolveHistoryStoreModuleUrl } from './fixtures/historyStoreModule'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
@@ -203,9 +203,9 @@ test('restores the latest panel-owned conversation after sessionStorage is lost'
 
   await expect(panel.userBubble('persist me across a full restart')).toBeVisible()
   await expect(panel.agentBubbles.filter({ hasText: 'durable agent reply' }).last()).toBeVisible()
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('comfyui-mcp.panel.threads')))
-    .not.toBeNull()
+  // The user turn can reach storage before the agent bubble. Wait for the
+  // exact reply under test before simulating a restart.
+  await expect.poll(() => indexedHasText(page, 'durable agent reply')).toBe(true)
 
   // Model a fully closed/reopened ComfyUI window: keep localStorage, discard the
   // tab-scoped pointers, and reload the application/module from scratch.
@@ -559,7 +559,9 @@ test('workflow rename publishes alias tombstones and a stale tab cannot echo the
   mockBridge
 }) => {
   await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
   await panel.openSidebar()
+  await panel.connect()
   await page.evaluate(() => {
     const w = window as any
     const app = w.comfyAPI?.app?.app || w.app
@@ -579,7 +581,19 @@ test('workflow rename publishes alias tombstones and a stale tab cannot echo the
     return aliases['workflows/alias-old.json']
   })
 
+  // A path change is recorded in chat history only when a thread owns the
+  // workflow. Exercise an actual conversation and wait for its old alias.
+  const received = mockBridge.waitForUserMessage()
+  await panel.sendMessage('Review this workflow before the rename')
+  await received
+  mockBridge.replyStreamed('Ready to rename.')
+  await expect.poll(() => page.evaluate((key) => {
+    const snapshot = JSON.parse(localStorage.getItem(key) || '{}')
+    return snapshot.meta?.workflowAliases?.['workflows/alias-old.json']
+  }, LOCAL_HISTORY_SNAPSHOT_KEY)).toBe(workflowUuid)
+
   const otherTab = await context.newPage()
+  await isolatePanelPage(otherTab)
   const otherPanel = new PanelPage(otherTab)
   await otherTab.goto(page.url())
   await otherPanel.openSidebar()

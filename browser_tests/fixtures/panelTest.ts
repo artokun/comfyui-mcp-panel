@@ -38,7 +38,7 @@ interface PanelOptions {
    * is ABSENT by default must keep seeing it absent.
    */
   panelFlags: string[]
-  /** Enable panel-open MCP autostart and route it to this test's MockBridge. */
+  /** Enable panel-open MCP autostart with no pinned URL. The spec advertises its own bridge. */
   panelAutostartMcp: boolean
 }
 
@@ -48,7 +48,6 @@ async function applyPanelRouteStubs(
   page: Page,
   panelFlags: string[],
   panelAutostartMcp = false,
-  bridgeUrl: string | null = null,
 ) {
   // Hermetic runs on a dev box with a REAL orchestrator listening on :9199:
   // the panel's mount probe (GET /comfyui_mcp_panel/status → { running: true })
@@ -102,9 +101,6 @@ async function applyPanelRouteStubs(
       // ask a real per-user launcher to open a terminal on the developer's box.
       // Autostart behavior has its own focused route-driven coverage.
       body['comfyui-mcp.autostartMcp'] = panelAutostartMcp
-      if (panelAutostartMcp && bridgeUrl) {
-        body['comfyui-mcp.bridgeUrl.single'] = bridgeUrl
-      }
       // Put back only what this spec explicitly asked for, AFTER the strip, so
       // the flag value comes from the spec and never from the dev box.
       for (const flag of panelFlags) body[flag] = true
@@ -261,8 +257,8 @@ export const test = base.extend<PanelFixtures & PanelOptions>({
     await use(bridge)
     await bridge.close()
   },
-  panel: async ({ page, panelFlags, panelAutostartMcp, mockBridge }, use) => {
-    await applyPanelRouteStubs(page, panelFlags, panelAutostartMcp, mockBridge.url)
+  panel: async ({ page, panelFlags, panelAutostartMcp }, use) => {
+    await applyPanelRouteStubs(page, panelFlags, panelAutostartMcp)
     // #907 — record before anything loads, clean up after the test whatever it ends up
     // being. Runs on FAILURE too, which per-spec cleanup at the end of a test body never
     // did — and a failing test is exactly when a spec is most likely to have left a file.

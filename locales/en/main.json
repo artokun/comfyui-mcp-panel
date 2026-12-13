@@ -807,6 +807,7 @@
       "qwen_login_hint": "run `{cmd}` once and complete {slashCmd}, or set DASHSCOPE_API_KEY",
       "re_open_the_bridge_connection_at_the": "Re-open the bridge connection at the URL above",
       "read_execution_errors": "Read execution errors",
+      "workflow_listing": "List workflows",
       "read_graph_nodes_one": "Read graph — {count} node",
       "read_graph_nodes_other": "Read graph — {count} nodes",
       "read_subgraph_nodes_one": "Read subgraph “{title}” — {count} node",

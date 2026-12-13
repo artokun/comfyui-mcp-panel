@@ -58,6 +58,7 @@ test('a ready MiniMax backend renders a "MiniMax" provider chip with its hint', 
     // in a single pass before any reconnect can detach it.
     await panel.page.waitForTimeout(400)
     await panel.root.locator('.cmcp-chip').first().click()
+    await panel.root.locator('.cmcp-model-nav [data-view="provider"]').click()
     const minimax = panel.root
       .locator('.cmcp-popover-item.cmcp-provider')
       .filter({ hasText: 'MiniMax' })

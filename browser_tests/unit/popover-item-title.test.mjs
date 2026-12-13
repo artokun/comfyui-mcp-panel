@@ -1,6 +1,6 @@
 // The provider/model popover row must expose its truncated secondary line on hover.
 //
-// `item({label, small})` renders `small` into a <small> whose CSS is
+// `item(pane, {label, small}, …)` renders `small` into a <small> whose CSS is
 // `overflow:hidden; text-overflow:ellipsis; white-space:nowrap`, and the row deliberately
 // truncates THAT line rather than the provider name. For a not-ready provider the same line
 // carries the recovery instruction, and the actionable part is terminal in every one of them
@@ -21,7 +21,7 @@ const SRC = fs.readFileSync(path.join(ROOT, "web/js/comfyui-mcp-panel.js"), "utf
 
 /** The body of the popover `item` factory, bounded by its own arrow-function block. */
 function itemBody() {
-  const start = SRC.indexOf("const item = ({ label, small, cls }");
+  const start = SRC.indexOf("const item = (pane, { label, small, cls }");
   assert.notEqual(start, -1, "the popover item factory was renamed — update this test's anchor");
   let depth = 0;
   let i = SRC.indexOf("{", SRC.indexOf("=>", start));
@@ -51,5 +51,7 @@ test("a popover row's secondary line is readable on hover after it truncates", (
 test("the truncation this depends on is still in force", () => {
   // If the row ever stops truncating, the title becomes redundant rather than load-bearing,
   // and this test should be revisited rather than silently kept.
-  assert.match(SRC, /text-overflow: ellipsis/, "expected the popover row CSS to still truncate");
+  const styles = fs.readFileSync(path.join(ROOT, "web/js/lib/panel-styles.js"), "utf8");
+  assert.match(styles, /\.cmcp-model-option small[^{]*\{[^}]*text-overflow: ellipsis/,
+    "expected the popover row CSS to still truncate");
 });

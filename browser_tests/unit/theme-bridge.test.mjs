@@ -19,7 +19,7 @@ import { THEME_BRIDGE_CSS, THEME_BRIDGE_SCOPE, THEME_BRIDGE_TOKENS } from "../..
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const JS_DIR = join(ROOT, "web/js");
-const SHEETS = readdirSync(JS_DIR).filter((f) => f.endsWith(".js"));
+const SHEETS = [...readdirSync(JS_DIR).filter((f) => f.endsWith(".js")), "lib/panel-styles.js"];
 const read = (f) => readFileSync(join(JS_DIR, f), "utf8");
 
 // Tokens that are the same in PrimeVue's light and dark states, or are not
