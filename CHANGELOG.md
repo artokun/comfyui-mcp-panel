@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+- When Grok creates a workflow during a turn, the tool result stays in the chat that requested it. The panel switches conversations when the turn finishes.
+
 ### Added
 - Media Manager: a **Media** button in the panel toolbar opens a thumbnail browser for ComfyUI's output folder (with subfolders and unsaved temp videos) and input folder. Filter by filename, folder, kind and date (last hour, today or a custom range), select with click, Shift-click and Ctrl/Cmd-click, and see the count and size of the selection. "Move to trash" moves the files into the folder's `.cmcp-trash` instead of deleting them, and the Trash tab restores them; "Empty trash" is the only permanent delete and works only from the ComfyUI page. Double-click a file for a large preview with arrow-key browsing, where Delete moves it to the trash with an Undo. The same server routes let comfyui-mcp list, trash and restore outputs, and when ComfyUI runs with `--enable-assets` a moved file's asset record is removed too (#2360)
 - Expand the workflow summary under a message to inspect a read-only map of its saved nodes and links. The preview leaves the live canvas untouched.

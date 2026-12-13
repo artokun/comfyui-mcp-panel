@@ -37254,7 +37254,14 @@ function buildPanel() {
     // keeps the stable workflow UUID as provenance for archive grouping. Panel
     // mode does not embed it into the graph; workflow mode does on first record.
     // Strict UUID scope checks are intentionally exclusive to per-workflow mode.
-    const desiredWorkflowKey = workflowStorageKey({ embed: !followsPanel });
+    // A workflow-changing tool can finish before the 600 ms workflow poll.
+    // Its result still belongs to the running turn. Rebinding here would send
+    // new_session while the agent is working, before the deferred swap on done.
+    // Only the already displayed, same-provider owner may retain that output.
+    const keepTurnOwner = !followsPanel && entry.role !== "user" && agentWorking &&
+      liveTurnThreadId && thread?.id === liveTurnThreadId && thread.provider === connectedBackend &&
+      (pendingDedicatedWorkflowSwap || currentWorkflowId !== workflowTabId());
+    const desiredWorkflowKey = keepTurnOwner ? thread.workflowKey : workflowStorageKey({ embed: !followsPanel });
     // Settings can hydrate after a greeting was painted. Never append a real
     // workflow-scoped message to a thread carrying another scope.
     if (thread && !followsPanel && !isThreadInScope(thread, desiredWorkflowKey)) {
@@ -37345,7 +37352,7 @@ function buildPanel() {
     thread.updatedAt = now;
     thread.ts = thread.updatedAt;
     historyStore.reviseThread(thread, {
-      workflowTitle: getWorkflowTitle(),
+      workflowTitle: keepTurnOwner ? thread.workflowTitle : getWorkflowTitle(),
       provider: connectedBackend || selectedBackend,
       model: prefs.model || orchestratorCurrentModel || pickDefaultModel(modelCatalog),
       effort: prefs.effort || null,
