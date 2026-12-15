@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+- Media Manager: video tiles now show a real frame instead of a camera icon, with the clip's length in the corner. Move the pointer left to right across a video tile to scrub through it, with a progress bar and a position readout; move away and it returns to the thumbnail. Both are made in your browser on demand from the file ComfyUI already serves, so nothing is generated or stored on the server. Thumbnails load for the tiles on screen first, at most four at a time, and are kept in memory while the Media Manager is open so scrolling back does not download them again. A video the browser cannot decode (ProRes `.mov`, for example) keeps the icon.
+
 ### Changed
 - Pairing a remote pod no longer means digging through Settings → Advanced. On an https pod the pairing code field now sits at the top of the Connect menu. When your comfyui-mcp is advertising a bridge this browser can't verify yet, the menu opens by itself with a large **Pair this ComfyUI with your comfyui-mcp** card. Paste the code or the whole pairing link and the panel pairs and connects in one step; Enter or the **Pair and connect** button does the same. If the saved code belongs to a different comfyui-mcp, the card says so and asks for the current one. Once paired it shrinks to one line, and it does not appear at all on local (non-https) pages, where pairing is never used.
 

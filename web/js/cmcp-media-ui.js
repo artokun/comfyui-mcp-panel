@@ -10,6 +10,12 @@
 // The grid is virtualized: only the rows in (and just around) the viewport
 // exist in the DOM, so thousands of files scroll as fast as a dozen. The pure
 // rules (filters, date presets, selection, sizes) live in lib/media-select.js.
+//
+// Video tiles show a real frame, and scrub through the clip as the pointer moves
+// left to right over them. Both are made in the browser on demand from the file
+// ComfyUI already serves — nothing is generated or stored on the server. The
+// rules for that (which frame, capture ordering, seek coalescing) live in
+// lib/media-video-thumb.js.
 
 import { tr } from "./lib/i18n.js";
 import { confirmModal, toast } from "./cmcp-modal.js";
@@ -30,6 +36,21 @@ import {
   summarizeSelection,
   viewParams,
 } from "./lib/media-select.js";
+import {
+  POSTER_CACHE_MAX,
+  POSTER_CONCURRENCY,
+  POSTER_EDGE,
+  SCRUB_INTENT_MS,
+  createLru,
+  createSeekCoalescer,
+  createTaskQueue,
+  formatClock,
+  posterSize,
+  posterTime,
+  scrubFraction,
+  scrubTime,
+  videoDuration,
+} from "./lib/media-video-thumb.js";
 
 const ROUTE = "/comfyui_mcp_panel/media";
 const MAX_BATCH = 1000;
@@ -40,6 +61,9 @@ const GAP = 8;
 const CAPTION = 22;
 const ROW_H = TILE + CAPTION + GAP;
 const OVERSCAN_ROWS = 3;
+// A capture that has not produced a frame by now is a file the browser cannot decode
+// (or a stalled download): give its slot to the next tile.
+const POSTER_TIMEOUT_MS = 15000;
 
 let _cssInjected = false;
 function injectCss() {
@@ -74,10 +98,22 @@ function injectCss() {
   .cmcp-md-tile:hover { border-color: var(--p-content-border-color, #52525b); }
   .cmcp-md-tile.selected { border-color: var(--p-primary-color, #3a7bd5);
     box-shadow: 0 0 0 1px var(--p-primary-color, #3a7bd5) inset; }
-  .cmcp-md-thumb { width: 100%; height: ${TILE - 4}px; display: flex; align-items: center; justify-content: center;
+  .cmcp-md-thumb { position: relative; width: 100%; height: ${TILE - 4}px; display: flex; align-items: center; justify-content: center;
     background: var(--p-surface-950, #0b0b0c); color: var(--p-text-muted-color, #a1a1aa); }
   .cmcp-md-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .cmcp-md-thumb .pi { font-size: 2rem; }
+  .cmcp-md-dur, .cmcp-md-scrub-clock { position: absolute; bottom: 5px; font-size: .68rem; line-height: 1.5; padding: 0 .3rem;
+    border-radius: 4px; background: rgba(0,0,0,.7); color: #fff; pointer-events: none; font-variant-numeric: tabular-nums; }
+  .cmcp-md-dur { right: 4px; }
+  .cmcp-md-scrub-clock { left: 4px; }
+  .cmcp-md-tile.scrubbing .cmcp-md-dur { display: none; }
+  /* The scrub layer never takes pointer events: the tile underneath keeps click,
+     double-click and selection exactly as they were. */
+  .cmcp-md-scrub { position: absolute; inset: 0; pointer-events: none; }
+  .cmcp-md-scrub video { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; }
+  .cmcp-md-scrub.ready video { opacity: 1; }
+  .cmcp-md-scrub-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.28); }
+  .cmcp-md-scrub-fill { height: 100%; width: 0; background: var(--p-primary-color, #3a7bd5); }
   .cmcp-md-cap { font-size: calc(var(--cmcp-fs, 0.8125rem) * .85); padding: 0 .3rem; line-height: ${CAPTION - 2}px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--p-text-color, #fafafa); }
   .cmcp-md-check { position: absolute; top: 4px; right: 4px; color: #fff; display: none;
@@ -297,6 +333,217 @@ export function createMediaContent(ctx, shell, opts = {}) {
   let cols = 1;
   let rafPending = false;
 
+  // ── video thumbnails ─────────────────────────────────────────────────────
+  // One frame per video, captured in the browser: an off-screen <video> loads the
+  // file's metadata over range requests, seeks to posterTime, the frame is drawn to
+  // a canvas and kept as a small JPEG, and the <video> is released at once (browsers
+  // cap live media players per page, and a grid can mount a hundred tiles).
+  const posterKey = (item) => `${item.id}|${Math.round(item.mtime || 0)}`;
+  // key -> { url, duration } or { failed: true } (so an undecodable file is tried once).
+  const posters = createLru(POSTER_CACHE_MAX, (p) => {
+    if (p?.url) URL.revokeObjectURL(p.url);
+  });
+  const posterQueue = createTaskQueue(POSTER_CONCURRENCY);
+  const posterJobs = new Map(); // item id -> queue handle, while queued or running
+
+  function releaseVideo(v) {
+    try {
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Resolves { url, duration }, null (cannot decode), or undefined (cancelled). */
+  function capturePoster(item, job) {
+    return new Promise((resolve) => {
+      const v = document.createElement("video");
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = "metadata";
+      let done = false;
+      const finish = (result) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        releaseVideo(v);
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish(null), POSTER_TIMEOUT_MS);
+      v.addEventListener("error", () => finish(null));
+      v.addEventListener("loadedmetadata", () => {
+        if (job.cancelled()) return finish(undefined);
+        try {
+          // Never exactly 0: a fresh element is already there, so no `seeked` would fire.
+          v.currentTime = Math.max(0.001, posterTime(videoDuration(v)));
+        } catch {
+          finish(null);
+        }
+      });
+      v.addEventListener("seeked", () => {
+        if (job.cancelled()) return finish(undefined);
+        const size = posterSize(v.videoWidth, v.videoHeight, POSTER_EDGE, globalThis.devicePixelRatio);
+        if (!size) return finish(null); // audio-only container
+        const duration = videoDuration(v);
+        try {
+          const c = document.createElement("canvas");
+          c.width = size.width;
+          c.height = size.height;
+          c.getContext("2d").drawImage(v, 0, 0, size.width, size.height);
+          c.toBlob((blob) => finish(blob ? { url: URL.createObjectURL(blob), duration } : null), "image/jpeg", 0.8);
+        } catch {
+          finish(null);
+        }
+      });
+      v.src = thumbUrl(item, true);
+    });
+  }
+
+  function showPoster(thumb, item, p) {
+    if (!thumb || !p?.url) return;
+    thumb.querySelector(".pi")?.remove();
+    thumb.querySelector("img")?.remove();
+    thumb.querySelector(".cmcp-md-dur")?.remove();
+    const img = el("img");
+    img.alt = item.name;
+    img.draggable = false;
+    img.decoding = "async";
+    img.src = p.url;
+    thumb.prepend(img);
+    if (p.duration) thumb.append(el("span", "cmcp-md-dur", formatClock(p.duration)));
+  }
+
+  // Captures closest to the middle of the viewport go first (the grid also mounts
+  // rows above and below it).
+  function posterRank(id) {
+    const t = mounted.get(id);
+    if (!t) return Infinity;
+    const y = parseFloat(t.style.top) || 0;
+    return Math.abs(y + ROW_H / 2 - (scroller.scrollTop + (scroller.clientHeight || 600) / 2));
+  }
+
+  function attachPoster(item, thumb) {
+    const key = posterKey(item);
+    const hit = posters.get(key);
+    if (hit) {
+      showPoster(thumb, item, hit);
+      return;
+    }
+    if (posterJobs.has(item.id)) return; // already on its way; it paints the live tile
+    const handle = posterQueue.add(
+      async (job) => {
+        const p = await capturePoster(item, job);
+        if (posterJobs.get(item.id) === handle) posterJobs.delete(item.id);
+        if (p === undefined || closed) {
+          if (p?.url) URL.revokeObjectURL(p.url);
+          return; // cancelled: not cached, so the next mount tries again
+        }
+        posters.set(key, p || { failed: true });
+        const live = mounted.get(item.id);
+        if (p && live) showPoster(live.querySelector(".cmcp-md-thumb"), item, p);
+      },
+      { rank: () => posterRank(item.id) },
+    );
+    posterJobs.set(item.id, handle);
+  }
+
+  // ── hover scrub ──────────────────────────────────────────────────────────
+  // Moving the pointer left to right over a video tile scrubs through the clip. One
+  // <video> at a time, created after the pointer has rested on the tile for a
+  // moment and released as soon as it leaves; nothing is kept.
+  let scrub = null;
+
+  function endScrub() {
+    const s = scrub;
+    if (!s) return;
+    scrub = null;
+    clearTimeout(s.timer);
+    if (s.video) releaseVideo(s.video);
+    s.layer?.remove();
+    s.tile.classList.remove("scrubbing");
+  }
+
+  function applyScrub(s) {
+    const rect = s.tile.getBoundingClientRect();
+    const fraction = scrubFraction(s.x, rect.left, rect.width);
+    if (s.fill) s.fill.style.width = `${(fraction * 100).toFixed(2)}%`;
+    if (!s.video || !s.duration) return;
+    const t = scrubTime(fraction, s.duration);
+    s.clock.textContent = `${formatClock(t)} / ${formatClock(s.duration)}`;
+    seekScrub(s, s.seek.request(t));
+  }
+
+  function seekScrub(s, t) {
+    if (t == null) return;
+    try {
+      s.video.currentTime = t;
+    } catch {
+      s.seek.reset();
+    }
+  }
+
+  function startScrubPlayer(s, item) {
+    if (scrub !== s || closed) return;
+    const thumb = s.tile.querySelector(".cmcp-md-thumb");
+    if (!thumb) return;
+    const layer = el("div", "cmcp-md-scrub");
+    const v = el("video");
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = "auto";
+    v.disablePictureInPicture = true;
+    const bar = el("div", "cmcp-md-scrub-bar");
+    const fill = el("div", "cmcp-md-scrub-fill");
+    bar.append(fill);
+    const clock = el("span", "cmcp-md-scrub-clock");
+    layer.append(v, bar, clock);
+    thumb.append(layer);
+    s.tile.classList.add("scrubbing");
+    Object.assign(s, { video: v, layer, fill, clock });
+    v.addEventListener("loadedmetadata", () => {
+      if (scrub !== s) return;
+      s.duration = videoDuration(v);
+      applyScrub(s);
+    });
+    v.addEventListener("seeked", () => {
+      if (scrub !== s) return;
+      layer.classList.add("ready"); // the poster stays visible until the first frame is in
+      seekScrub(s, s.seek.settled());
+    });
+    v.addEventListener("error", () => {
+      if (scrub === s) endScrub();
+    });
+    v.src = thumbUrl(item, true);
+    applyScrub(s);
+  }
+
+  function trackScrub(e) {
+    if (e.pointerType === "touch" || preview || modalOpen) return endScrub();
+    const t = tileOf(e);
+    const item = t ? state.byId.get(t.dataset.id) : null;
+    if (!item || item.kind !== "video" || posters.get(posterKey(item))?.failed) return endScrub();
+    if (!scrub || scrub.tile !== t) {
+      endScrub();
+      const s = { tile: t, x: e.clientX, seek: createSeekCoalescer(), duration: null };
+      s.timer = setTimeout(() => startScrubPlayer(s, item), SCRUB_INTENT_MS);
+      scrub = s;
+      return;
+    }
+    scrub.x = e.clientX;
+    applyScrub(scrub);
+  }
+
+  /** Every path that takes a tile out of the grid goes through here. */
+  function unmountTile(id, t) {
+    if (scrub?.tile === t) endScrub();
+    posterJobs.get(id)?.cancel();
+    posterJobs.delete(id);
+    t.remove();
+    mounted.delete(id);
+  }
+
   function makeTile(item) {
     const t = el("div", "cmcp-md-tile");
     t.dataset.id = item.id;
@@ -314,8 +561,13 @@ export function createMediaContent(ctx, shell, opts = {}) {
       });
       img.src = thumbUrl(item);
       thumb.append(img);
+    } else if (item.kind === "video") {
+      // The icon stays until a frame arrives, and for good if the browser cannot
+      // decode the file.
+      thumb.append(el("i", "pi pi-video"));
+      attachPoster(item, thumb);
     } else {
-      thumb.append(el("i", item.kind === "video" ? "pi pi-video" : "pi pi-file"));
+      thumb.append(el("i", "pi pi-file"));
     }
     const cap = el("div", "cmcp-md-cap", item.name);
     const check = el("i", "pi pi-check cmcp-md-check");
@@ -355,10 +607,7 @@ export function createMediaContent(ctx, shell, opts = {}) {
       }
     }
     for (const [id, t] of mounted) {
-      if (!want.has(id)) {
-        t.remove();
-        mounted.delete(id);
-      }
+      if (!want.has(id)) unmountTile(id, t);
     }
   }
 
@@ -375,6 +624,10 @@ export function createMediaContent(ctx, shell, opts = {}) {
   }
 
   const tileOf = (e) => e.target?.closest?.(".cmcp-md-tile");
+  spacer.addEventListener("pointermove", trackScrub, { passive: true });
+  spacer.addEventListener("pointerleave", endScrub);
+  // Scrolling moves a different tile under a pointer that has not moved.
+  scroller.addEventListener("scroll", endScrub, { passive: true });
   spacer.addEventListener("click", (e) => {
     const t = tileOf(e);
     if (!t) return;
@@ -476,10 +729,7 @@ export function createMediaContent(ctx, shell, opts = {}) {
     // needs a reposition, but a vanished item's tile must go.
     const ids = new Set(state.shown.map((i) => i.id));
     for (const [id, t] of mounted) {
-      if (!ids.has(id)) {
-        t.remove();
-        mounted.delete(id);
-      }
+      if (!ids.has(id)) unmountTile(id, t);
     }
     paint();
   }
@@ -489,8 +739,7 @@ export function createMediaContent(ctx, shell, opts = {}) {
     state.byId = new Map(items.map((i) => [i.id, i]));
     pruneSelection(sel, new Set(state.byId.keys()));
     if (state.focus && !state.byId.has(state.focus)) state.focus = null;
-    for (const t of mounted.values()) t.remove();
-    mounted.clear();
+    for (const [id, t] of [...mounted]) unmountTile(id, t);
     rebuildSubfolders();
     refilter();
   }
@@ -652,6 +901,7 @@ export function createMediaContent(ctx, shell, opts = {}) {
   // ── preview ──────────────────────────────────────────────────────────────
   function openPreview(index) {
     closePreview();
+    endScrub();
     const ov = el("div", "cmcp-md-pv");
     const head = el("div", "cmcp-md-pv-head");
     const title = el("div", "cmcp-md-pv-title cmcp-md-grow");
@@ -809,6 +1059,7 @@ export function createMediaContent(ctx, shell, opts = {}) {
     },
     onDeactivate() {
       closePreview();
+      endScrub();
     },
     reseed(o = {}) {
       if (o && ["output", "input", "trash"].includes(o.dir)) switchDir(o.dir);
@@ -818,6 +1069,10 @@ export function createMediaContent(ctx, shell, opts = {}) {
     teardown() {
       closed = true;
       closePreview();
+      endScrub();
+      for (const h of posterJobs.values()) h.cancel();
+      posterJobs.clear();
+      posters.clear(); // revokes every blob: URL
       if (resizeObs) resizeObs.disconnect();
     },
     // Test seam: the pure state, not the DOM.
