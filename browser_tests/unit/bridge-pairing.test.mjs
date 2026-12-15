@@ -175,3 +175,13 @@ test("console_url secrets go only to loopback or the bridge's own host", () => {
   assert.equal(consoleUrlAllowed("https://attacker.example", null), false);
   assert.equal(consoleUrlAllowed("not a url", bridge), false);
 });
+
+test("the page-wide gate's free functions refuse an unverified advertised bridge", async () => {
+  const lib = await import("../../web/js/lib/bridge-pairing.js");
+  const evil = "wss://attacker-free-fn.example/?token=x";
+  lib.bridgeSecretGate.noteAdvertised(evil);
+  assert.equal(lib.bridgeSecretRefused(evil), true);
+  assert.equal(lib.bridgeSecretRefused("ws://127.0.0.1:9199"), false);
+  lib.trustChosenBridgeUrl(evil);
+  assert.equal(lib.bridgeSecretRefused(evil), false);
+});

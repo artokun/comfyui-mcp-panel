@@ -199,3 +199,12 @@ export function createBridgeSecretGate() {
 
 /** The page-wide gate (the bridge client and the advertise reader share it). */
 export const bridgeSecretGate = createBridgeSecretGate();
+
+/** Free-function views of the page-wide gate (what the bridge client calls). */
+export function trustChosenBridgeUrl(url) {
+  bridgeSecretGate.trustChosen(url);
+}
+/** True when secrets must NOT be sent over this bridge URL. */
+export function bridgeSecretRefused(url) {
+  return !bridgeSecretGate.allows(url);
+}

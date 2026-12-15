@@ -340,11 +340,13 @@ import { redactWidgetValue } from "./lib/widget-secret-redaction.js";
 import { pickAdvertisedBridgeUrl, acceptableLoopbackBridgeUrl } from "./lib/advertised-bridge-url.js";
 import {
   bridgeSecretGate,
+  bridgeSecretRefused,
   classifyAdvertisedBridge,
   consoleUrlAllowed,
   consumePairingFragment,
   savePairingKey,
   storedPairingKey,
+  trustChosenBridgeUrl,
 } from "./lib/bridge-pairing.js";
 import {
   DEFAULT_BRIDGE_URL,
@@ -29368,7 +29370,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   let sock = null;
   let url = loadBridgeUrl();
   // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
-  bridgeSecretGate.trustChosen(url);
+  trustChosenBridgeUrl(url);
   let closed = false;
   let attempt = 0;
   let reconnectTimer = null;
@@ -30201,7 +30203,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // orchestrator (which writes it to config) and is the tool's reply;
             // it is never surfaced to the agent's context or recorded to history.
             if (!onSecret) throw new Error("This panel build can't collect secrets.");
-            if (!bridgeSecretGate.allows(thisSock.__cmcpBridgeUrl ?? socketUrl)) {
+            if (bridgeSecretRefused(thisSock.__cmcpBridgeUrl ?? socketUrl)) {
               throw new Error("Refused: this bridge is not paired with this pod's panel, so no secret is sent over it.");
             }
             result = await onSecret(msg, {
@@ -31697,7 +31699,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (!sock || sock.readyState !== WebSocket.OPEN) return false;
       // Pairing gate: secrets and config never go over an advertised bridge that was not
       // verified against this origin's pairing key (lib/bridge-pairing.js).
-      if ((frame?.type === "set_secret" || frame?.type === "set_config") && !bridgeSecretGate.allows(url)) {
+      if ((frame?.type === "set_secret" || frame?.type === "set_config") && bridgeSecretRefused(url)) {
         return false;
       }
       // Mute/Blind gate — applies ONLY to agent-facing observations (agent_event);
@@ -31892,7 +31894,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // A persisted URL is the user's (or the pack's own /connect reply) — never an
         // advertisement, which always passes persist:false. Pasting the banner's wss URL
         // by hand therefore keeps working even though the same URL was advertised.
-        bridgeSecretGate.trustChosen(url);
+        trustChosenBridgeUrl(url);
       }
       attempt = 0;
       // Pointing at a new bridge is a fresh connect → restart the patience window.
