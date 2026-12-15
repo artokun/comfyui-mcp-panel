@@ -339,6 +339,14 @@ import { duplicateWidgetRows } from "./lib/widget-rows.js";
 import { redactWidgetValue } from "./lib/widget-secret-redaction.js";
 import { pickAdvertisedBridgeUrl, acceptableLoopbackBridgeUrl } from "./lib/advertised-bridge-url.js";
 import {
+  bridgeSecretGate,
+  classifyAdvertisedBridge,
+  consoleUrlAllowed,
+  consumePairingFragment,
+  savePairingKey,
+  storedPairingKey,
+} from "./lib/bridge-pairing.js";
+import {
   DEFAULT_BRIDGE_URL,
   LEGACY_BRIDGE_URL,
   LEGACY_9180_BRIDGE_URL,
@@ -3309,6 +3317,28 @@ const panelCopyArbitration = arbitratePanelCopy({
 // null until a `backends` message with both fields has landed.
 let cmcpConsoleUrl = null;
 let cmcpConsoleToken = null;
+// The bridge URL the console URL/token arrived on. A console URL is only used when it is
+// loopback or on that bridge's own host (lib/bridge-pairing.js consoleUrlAllowed), so a
+// bridge cannot point the API-Keys editor's POSTs at a host of its choosing.
+let cmcpConsoleBridgeUrl = null;
+
+// Pairing link (`<pod>/#cmcp-pair=<code>`, printed by comfyui-mcp): read the code at
+// module evaluation — as early as this page runs any of our code — save it for this
+// origin, and strip it from the address bar at once. See lib/bridge-pairing.js.
+let cmcpPairedFromLink = false;
+try {
+  cmcpPairedFromLink = !!consumePairingFragment({
+    location: globalThis.location,
+    history: globalThis.history,
+    storage: globalThis.localStorage,
+  });
+} catch {
+  /* no window (tests) or storage blocked — the paste field still works */
+}
+
+function cmcpConsoleAllowed() {
+  return !!cmcpConsoleUrl && consoleUrlAllowed(cmcpConsoleUrl, cmcpConsoleBridgeUrl);
+}
 
 // Known in-panel OAuth providers (mirrors the orchestrator's OAUTH_PROVIDERS —
 // see oauth-flow.ts in the comfyui-mcp package). The panel needs this catalog
@@ -3341,6 +3371,11 @@ let cmcpOauthOnBackendsPush = null;
 // panel-console-http.ts). The token travels as a query param; values are write-only
 // and never read back (only a masked preview comes down).
 function cmcpApiBase() {
+  // Defence in depth: the same-host-or-loopback rule onBackends enforces at capture is
+  // re-checked here, where the token and the user's key values actually leave the page.
+  if (!cmcpConsoleAllowed()) {
+    throw new Error(tr("panel.console_url_refused", "Refused: the bridge named a credentials console on another host. Keys are only sent to this machine or to the paired bridge's own host."));
+  }
   return `${cmcpConsoleUrl}/api/secrets?token=${encodeURIComponent(cmcpConsoleToken)}`;
 }
 
@@ -29332,6 +29367,8 @@ function noteActiveWorkflowMove() {
 function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded }) {
   let sock = null;
   let url = loadBridgeUrl();
+  // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
+  bridgeSecretGate.trustChosen(url);
   let closed = false;
   let attempt = 0;
   let reconnectTimer = null;
@@ -30164,6 +30201,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // orchestrator (which writes it to config) and is the tool's reply;
             // it is never surfaced to the agent's context or recorded to history.
             if (!onSecret) throw new Error("This panel build can't collect secrets.");
+            if (!bridgeSecretGate.allows(thisSock.__cmcpBridgeUrl ?? socketUrl)) {
+              throw new Error("Refused: this bridge is not paired with this pod's panel, so no secret is sent over it.");
+            }
             result = await onSecret(msg, {
               socketId: thisSock.__cmcpSocketId ?? null,
               url: thisSock.__cmcpBridgeUrl ?? socketUrl,
@@ -31655,6 +31695,11 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     /** Send an arbitrary control frame (set_options, new_session, …). */
     sendFrame(frame) {
       if (!sock || sock.readyState !== WebSocket.OPEN) return false;
+      // Pairing gate: secrets and config never go over an advertised bridge that was not
+      // verified against this origin's pairing key (lib/bridge-pairing.js).
+      if ((frame?.type === "set_secret" || frame?.type === "set_config") && !bridgeSecretGate.allows(url)) {
+        return false;
+      }
       // Mute/Blind gate — applies ONLY to agent-facing observations (agent_event);
       // control frames (set_config, interrupt, secrets, hello, …) always pass.
       if (frame && frame.type === "agent_event") {
@@ -31842,7 +31887,13 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // Ephemeral URLs (e.g. a per-session secure wss:// tunnel advertised by a
       // remote-driving orchestrator) pass { persist: false } so they don't get
       // saved as the bridge default and go stale next load.
-      if (!opts || opts.persist !== false) saveBridgeUrl(url);
+      if (!opts || opts.persist !== false) {
+        saveBridgeUrl(url);
+        // A persisted URL is the user's (or the pack's own /connect reply) — never an
+        // advertisement, which always passes persist:false. Pasting the banner's wss URL
+        // by hand therefore keeps working even though the same URL was advertised.
+        bridgeSecretGate.trustChosen(url);
+      }
       attempt = 0;
       // Pointing at a new bridge is a fresh connect → restart the patience window.
       gaveUp = false;
@@ -34536,7 +34587,48 @@ function buildPanel() {
   sbText.textContent = tr("panel.show_the_agent_a_storyboard_of_generated", "Show the agent a storyboard of generated videos");
   sbWrap.append(sbToggle, sbText);
 
-  advWrap.append(urlLabel, urlInput, sbWrap);
+  // Pairing code (fallback for the pairing link): the code comfyui-mcp prints for this pod.
+  // Proves an advertised wss:// bridge comes from the comfyui-mcp the user paired with —
+  // see lib/bridge-pairing.js. Stored per origin in this browser; never sent anywhere.
+  // Last refusal reason shown in chat (notePairingRefusal); reset when a code is saved.
+  let lastPairingRefusal = null;
+  const pairLabel = document.createElement("label");
+  pairLabel.className = "cmcp-label";
+  pairLabel.textContent = tr("panel.pairing_code", "Pairing code");
+  const pairRow = document.createElement("div");
+  pairRow.style.cssText = "display:flex;gap:0.4rem;align-items:center;";
+  const pairInput = document.createElement("input");
+  pairInput.className = "cmcp-input";
+  pairInput.type = "password";
+  pairInput.autocomplete = "off";
+  pairInput.placeholder = tr("panel.pairing_code_placeholder", "Paste the code or link comfyui-mcp printed");
+  pairInput.style.flex = "1";
+  const pairSave = document.createElement("button");
+  pairSave.className = "cmcp-btn";
+  pairSave.type = "button";
+  pairSave.textContent = tr("panel.save", "Save");
+  pairRow.append(pairInput, pairSave);
+  const pairHint = document.createElement("div");
+  pairHint.style.cssText = "font-size:0.8em;opacity:0.7;line-height:1.4;";
+  const paintPairHint = () => {
+    pairHint.textContent = storedPairingKey(globalThis.localStorage)
+      ? tr("panel.pairing_code_paired", "Paired: this pod's panel only uses a bridge advertised by your comfyui-mcp.")
+      : tr("panel.pairing_code_hint", "Only needed for a remote pod you didn't open via comfyui-mcp's pairing link. Without it, an advertised bridge is refused so no one else can redirect your API keys.");
+  };
+  paintPairHint();
+  pairSave.addEventListener("click", () => {
+    const saved = savePairingKey(globalThis.localStorage, pairInput.value);
+    if (!saved) {
+      pairHint.textContent = tr("panel.pairing_code_invalid", "That isn't a pairing code. Copy the code (or the whole link) that comfyui-mcp printed for this pod.");
+      return;
+    }
+    pairInput.value = "";
+    lastPairingRefusal = null;
+    paintPairHint();
+    appendSystem(tr("panel.pairing_code_saved", "Pairing code saved for this pod. Click Connect to use its bridge."));
+  });
+
+  advWrap.append(urlLabel, urlInput, pairLabel, pairRow, pairHint, sbWrap);
   advWrap.hidden = true;
   const advToggle = document.createElement("button");
   advToggle.type = "button";
@@ -42183,8 +42275,22 @@ function buildPanel() {
       void notifyLauncherHandshake();
       // Capture the console URL/token for the "API Keys" credentials frame (see
       // cmcpOpenCredentialsFrame) — sent alongside backends/any_ready.
-      if (data && typeof data.console_url === "string") cmcpConsoleUrl = data.console_url;
-      if (data && typeof data.console_token === "string") cmcpConsoleToken = data.console_token;
+      if (data && typeof data.console_url === "string") {
+        // Same-host-or-loopback rule: a console URL elsewhere is dropped, never used.
+        const bridgeUrl = client.currentUrl();
+        if (consoleUrlAllowed(data.console_url, bridgeUrl)) {
+          cmcpConsoleUrl = data.console_url;
+          cmcpConsoleBridgeUrl = bridgeUrl;
+          if (typeof data.console_token === "string") cmcpConsoleToken = data.console_token;
+        } else {
+          cmcpConsoleUrl = null;
+          cmcpConsoleToken = null;
+          cmcpConsoleBridgeUrl = null;
+          appendSystem(tr("panel.console_url_refused", "Refused: the bridge named a credentials console on another host. Keys are only sent to this machine or to the paired bridge's own host."));
+        }
+      } else if (data && typeof data.console_token === "string" && cmcpConsoleUrl) {
+        cmcpConsoleToken = data.console_token;
+      }
       // This callback runs only for a real bridge `backends` frame with an array
       // payload. From now on a ready ack may refine that authoritative Pi state.
       piBackendsReadinessReceived = true;
@@ -44437,19 +44543,49 @@ function buildPanel() {
   // the query) here — a plain ws://127.0.0.1 from an https origin is blocked by the
   // browser (mixed-content / Private Network Access). Returns the wss URL or null.
   // No-op on http/localhost pages, where the plain ws:// default works.
+  //
+  // Pairing: the advertise route is unauthenticated, so a wss:// URL is only returned
+  // here when its `sig` verifies under this origin's pairing key (lib/bridge-pairing.js).
+  // Otherwise `secure` is null and the user is told, once per reason, what to do.
   async function fetchAdvertisedBridge() {
     try {
       const res = await api.fetchApi("/comfyui_mcp_panel/bridge_url");
       const data = await res.json().catch(() => ({}));
       const url = data && data.url;
       const local = data && (data.local_url || data.localUrl);
+      if (typeof url === "string" && url.startsWith("wss://")) bridgeSecretGate.noteAdvertised(url);
+      const verdict = await classifyAdvertisedBridge({
+        url,
+        sig: data && data.sig,
+        refused: data && data.refused,
+        key: storedPairingKey(globalThis.localStorage),
+      });
+      if (verdict.secure) bridgeSecretGate.markVerified(verdict.secure);
+      else if (verdict.reason) notePairingRefusal(verdict.reason);
       return {
-        secure: typeof url === "string" && url.startsWith("wss://") ? url : null,
+        secure: verdict.secure,
         local: acceptableLoopbackBridgeUrl(local),
       };
     } catch {
       return { secure: null, local: null };
     }
+  }
+
+  // One chat line per refusal reason (the advertise is re-read on every reconnect tick).
+  // Only on an https page — the only place an advertised wss:// bridge is ever used.
+  if (cmcpPairedFromLink && location.protocol === "https:") {
+    appendSystem(tr("panel.pairing_link_saved", "Paired with comfyui-mcp for this pod via the pairing link (code saved in this browser and removed from the address bar)."));
+  }
+  function notePairingRefusal(reason) {
+    if (location.protocol !== "https:" || reason === lastPairingRefusal) return;
+    lastPairingRefusal = reason;
+    const text = {
+      unsigned: tr("panel.bridge_pairing_unsigned", "Refused the bridge advertised to this pod: it has no pairing proof, so it may not come from your comfyui-mcp. Update comfyui-mcp and open the pod via its pairing link."),
+      unpaired: tr("panel.bridge_pairing_unpaired", "This pod's panel isn't paired with your comfyui-mcp yet, so its advertised bridge isn't used. Open the pod via the pairing link comfyui-mcp printed, or paste the pairing code under Settings → Advanced → Pairing code."),
+      bad_sig: tr("panel.bridge_pairing_bad_sig", "Refused the bridge advertised to this pod: its pairing proof doesn't match this browser's pairing code. Your API keys were not sent. Re-open the pod via the pairing link comfyui-mcp printed."),
+      no_crypto: tr("panel.bridge_pairing_no_crypto", "Can't verify the bridge advertised to this pod in this browser context, so it isn't used. Open the pod over https."),
+    }[reason];
+    if (text) appendSystem(text);
   }
 
   // Self-heal a wedged external-orchestrator reconnect: a tab's FIRST autoconnect

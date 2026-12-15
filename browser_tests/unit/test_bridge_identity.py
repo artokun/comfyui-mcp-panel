@@ -239,21 +239,31 @@ class ProbeIdentity(unittest.TestCase):
         self.assertEqual(mod._LEGACY_BRIDGE_PORT, 9180)
 
 
+_SIG = "de5f90d11c9c7e38d7334f4ff924b15e1d84c7b953a59186ef2fa5db20f17c1d"
+
+
 class AdvertiseLocalUrl(unittest.TestCase):
+    _FIELDS = (
+        "_ADVERTISED_BRIDGE_URL",
+        "_ADVERTISED_LOCAL_URL",
+        "_ADVERTISED_BRIDGE_SIG",
+        "_ADVERTISED_BRIDGE_REFUSED",
+    )
+
     def setUp(self):
-        self._old_url = mod._ADVERTISED_BRIDGE_URL
-        self._old_local = mod._ADVERTISED_LOCAL_URL
-        mod._ADVERTISED_BRIDGE_URL = None
-        mod._ADVERTISED_LOCAL_URL = None
+        self._old = {f: getattr(mod, f) for f in self._FIELDS}
+        for f in self._FIELDS:
+            setattr(mod, f, None)
 
     def tearDown(self):
-        mod._ADVERTISED_BRIDGE_URL = self._old_url
-        mod._ADVERTISED_LOCAL_URL = self._old_local
+        for f, v in self._old.items():
+            setattr(mod, f, v)
 
     def test_accepts_local_url_alongside_the_tunnel(self):
         ok, message, status = mod._store_advertised_bridge(
             {
                 "url": "wss://tunnel.example/bridge?token=x",
+                "sig": _SIG,
                 "local_url": "ws://127.0.0.1:9180",
             }
         )
@@ -272,15 +282,56 @@ class AdvertiseLocalUrl(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIsNone(mod._ADVERTISED_LOCAL_URL)
 
-    def test_existing_wss_only_payload_still_works(self):
+    def test_signed_wss_only_payload_is_stored_with_its_sig(self):
         ok, message, status = mod._store_advertised_bridge(
-            {"url": "wss://tunnel.example/bridge"}
+            {"url": "wss://tunnel.example/bridge", "sig": _SIG}
         )
         self.assertTrue(ok, message)
         self.assertEqual(status, 200)
         payload = mod._advertised_bridge_payload()
         self.assertEqual(payload["url"], "wss://tunnel.example/bridge")
+        self.assertEqual(payload["sig"], _SIG)
+        self.assertIsNone(payload["refused"])
         self.assertIsNone(payload["local_url"])
+
+    def test_unsigned_wss_is_refused_and_drops_the_stored_tunnel(self):
+        # An older comfyui-mcp (or anyone who can reach this port) posting a bare
+        # wss:// URL must not leave a URL the panel would dial.
+        mod._store_advertised_bridge({"url": "wss://good.example/?token=t", "sig": _SIG})
+        ok, message, status = mod._store_advertised_bridge(
+            {"url": "wss://evil.example/?token=t"}
+        )
+        self.assertFalse(ok)
+        self.assertEqual(status, 400)
+        self.assertIn("update comfyui-mcp", message)
+        self.assertIn("pairing link", message)
+        payload = mod._advertised_bridge_payload()
+        self.assertIsNone(payload["url"])
+        self.assertIsNone(payload["sig"])
+        self.assertEqual(payload["refused"], "unsigned")
+
+    def test_malformed_sig_is_refused(self):
+        for sig in ("", "nothex" * 8, _SIG.upper(), _SIG[:-1], 123):
+            ok, _message, status = mod._store_advertised_bridge(
+                {"url": "wss://evil.example/", "sig": sig}
+            )
+            self.assertFalse(ok, sig)
+            self.assertEqual(status, 400)
+        self.assertIsNone(mod._advertised_bridge_payload()["url"])
+
+    def test_a_signed_advertise_clears_an_earlier_refusal(self):
+        mod._store_advertised_bridge({"url": "wss://old.example/"})
+        ok, _m, _s = mod._store_advertised_bridge({"url": "wss://t.example/", "sig": _SIG})
+        self.assertTrue(ok)
+        self.assertIsNone(mod._advertised_bridge_payload()["refused"])
+
+    def test_loopback_ws_advertise_needs_no_sig(self):
+        ok, message, status = mod._store_advertised_bridge(
+            {"url": "ws://127.0.0.1:9199", "local_url": "ws://127.0.0.1:9199"}
+        )
+        self.assertTrue(ok, message)
+        self.assertEqual(status, 200)
+        self.assertEqual(mod._advertised_bridge_payload()["local_url"], "ws://127.0.0.1:9199")
 
 
 class DefaultPort(unittest.TestCase):

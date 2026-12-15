@@ -159,6 +159,8 @@ def _register_panel_routes():
 _ADVERTISE_ROUTE = ("POST", "/comfyui_mcp_panel/advertise_bridge")
 
 _TUNNEL = "wss://tunnel.example/bridge?token=abc"
+# A well-formed pairing sig; the pack stores it without verifying (the browser does).
+_SIG = "0" * 64
 _TUNNEL_LINE = "[comfyui-mcp-panel] secure bridge advertised: wss://tunnel.example/bridge\n"
 _LOCAL = "ws://127.0.0.1:9199"
 _LOCAL_LINE = "[comfyui-mcp-panel] local bridge advertised: ws://127.0.0.1:9199\n"
@@ -171,7 +173,11 @@ class _AdvertiseStateTest(unittest.TestCase):
             mod._ADVERTISED_LOCAL_URL,
             mod._LOGGED_BRIDGE_LINE,
             mod._LOGGED_LOCAL_LINE,
+            mod._ADVERTISED_BRIDGE_SIG,
+            mod._ADVERTISED_BRIDGE_REFUSED,
         )
+        mod._ADVERTISED_BRIDGE_SIG = None
+        mod._ADVERTISED_BRIDGE_REFUSED = None
         mod._ADVERTISED_BRIDGE_URL = None
         mod._ADVERTISED_LOCAL_URL = None
         mod._LOGGED_BRIDGE_LINE = None
@@ -183,6 +189,8 @@ class _AdvertiseStateTest(unittest.TestCase):
             mod._ADVERTISED_LOCAL_URL,
             mod._LOGGED_BRIDGE_LINE,
             mod._LOGGED_LOCAL_LINE,
+            mod._ADVERTISED_BRIDGE_SIG,
+            mod._ADVERTISED_BRIDGE_REFUSED,
         ) = self._saved
 
 
@@ -298,7 +306,7 @@ class AdvertiseRouteIsQuietOnRepeat(_AdvertiseStateTest):
     def test_the_heartbeat_writes_one_line_however_often_it_posts(self):
         written = []
         for _ in range(13):
-            response, lines = self.post({"url": _TUNNEL, "local_url": _LOCAL})
+            response, lines = self.post({"url": _TUNNEL, "sig": _SIG, "local_url": _LOCAL})
             self.assertEqual(response.status, 200)
             self.assertIs(response.payload["ok"], True)
             written.extend(lines)
@@ -306,11 +314,22 @@ class AdvertiseRouteIsQuietOnRepeat(_AdvertiseStateTest):
 
     def test_the_route_still_announces_a_changed_tunnel(self):
         self.post({"url": _TUNNEL})
-        _, lines = self.post({"url": "wss://moved.example/bridge?token=abc"})
+        _, lines = self.post({"url": "wss://moved.example/bridge?token=abc", "sig": _SIG})
         self.assertEqual(
             lines,
             ["[comfyui-mcp-panel] secure bridge advertised: wss://moved.example/bridge\n"],
         )
+
+    def test_an_unsigned_wss_advertise_is_refused_by_the_route(self):
+        # The pairing fix: an unauthenticated POST can no longer plant a wss://
+        # URL the panel will dial. Old comfyui-mcp builds get an actionable 400.
+        response, lines = self.post({"url": "wss://attacker.example/?token=x"})
+        self.assertEqual(response.status, 400)
+        self.assertIs(response.payload["ok"], False)
+        self.assertIn("update comfyui-mcp", response.payload["message"])
+        self.assertEqual(lines, [])
+        self.assertIsNone(mod._ADVERTISED_BRIDGE_URL)
+        self.assertEqual(mod._advertised_bridge_payload()["refused"], "unsigned")
 
     def test_a_rejected_payload_is_neither_stored_nor_logged(self):
         response, lines = self.post({"url": "http://evil.example"})
