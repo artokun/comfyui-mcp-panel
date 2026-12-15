@@ -11,6 +11,7 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Security
 - The panel no longer opens, checks for or mentions other tools' login files (Claude, Codex, Gemini). The Comfy Registry flagged 0.15.184 as credential-exfiltration for those reads. Before it connects, the panel now treats sign-in for those three as unknown. The connected comfyui-mcp orchestrator reports whether you are signed in, and tells you how to sign in if a session can't authenticate (#2356).
+- A remote pod's panel now uses an advertised `wss://` bridge only when it carries a pairing proof from the comfyui-mcp you paired with, and never sends your API keys over one that doesn't. Before, anyone who could reach the pod's ComfyUI could post their own bridge URL and receive the keys typed into the panel. Pair once per pod by opening the link `connect` prints (`https://<pod>/#cmcp-pair=<code>`; the code is removed from the address bar) or by pasting the code into Settings → Advanced → Pairing code. A bridge advertised by an older comfyui-mcp is refused with a message to update it. The credentials console is used only on this machine or the bridge's own host. Local bridges and a hand-typed Bridge URL are unchanged. Requires comfyui-mcp with artokun/comfyui-mcp#3070 (#2358)
 
 ## [0.15.187] - 2026-12-12
 

@@ -1,0 +1,187 @@
+/**
+ * Advertised-bridge pairing. `POST /comfyui_mcp_panel/advertise_bridge` is
+ * unauthenticated, and the panel used to dial whatever wss:// URL was posted there and
+ * send the user's typed API keys over it. Now an advertised wss:// URL is used only when
+ * its sig = HMAC-SHA256(K, "cmcp-bridge-v1\n" + url) verifies under the pairing key K the
+ * user carried to this origin (pairing-link fragment or pasted code). These tests drive
+ * the shipped lib/bridge-pairing.js.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import {
+  bridgeSigFor,
+  classifyAdvertisedBridge,
+  consoleUrlAllowed,
+  constantTimeEqual,
+  consumePairingFragment,
+  createBridgeSecretGate,
+  extractPairingFromHash,
+  normalizePairingCode,
+  PAIRING_STORAGE_KEY,
+  savePairingKey,
+  storedPairingKey,
+} from "../../web/js/lib/bridge-pairing.js";
+
+const subtle = webcrypto.subtle;
+// Same vector comfyui-mcp's src/__tests__/services/bridge-pairing.test.ts pins, so the
+// two halves of the contract cannot drift apart silently.
+const VECTOR_KEY = "test-pairing-key-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const VECTOR_URL = "wss://shiny-otter.trycloudflare.com/?token=abc";
+const VECTOR_SIG = "de5f90d11c9c7e38d7334f4ff924b15e1d84c7b953a59186ef2fa5db20f17c1d";
+
+function memoryStorage() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), _m: m };
+}
+
+test("signature matches the orchestrator's contract vector", async () => {
+  assert.equal(await bridgeSigFor(VECTOR_KEY, VECTOR_URL, subtle), VECTOR_SIG);
+});
+
+test("a valid signed advertisement is accepted", async () => {
+  const v = await classifyAdvertisedBridge({ url: VECTOR_URL, sig: VECTOR_SIG, key: VECTOR_KEY, subtle });
+  assert.deepEqual(v, { secure: VECTOR_URL, reason: null });
+});
+
+test("an unsigned advertisement (old comfyui-mcp, or anyone) is refused", async () => {
+  assert.deepEqual(await classifyAdvertisedBridge({ url: VECTOR_URL, key: VECTOR_KEY, subtle }), {
+    secure: null,
+    reason: "unsigned",
+  });
+  // The pack refused the unsigned POST and dropped the URL; the panel still says why.
+  assert.deepEqual(await classifyAdvertisedBridge({ url: null, refused: "unsigned", key: VECTOR_KEY, subtle }), {
+    secure: null,
+    reason: "unsigned",
+  });
+});
+
+test("a forged advertisement is refused: attacker URL, or a sig made with another key", async () => {
+  // Replaying the real sig against the attacker's URL fails…
+  const swapped = await classifyAdvertisedBridge({
+    url: "wss://attacker.example/?token=x",
+    sig: VECTOR_SIG,
+    key: VECTOR_KEY,
+    subtle,
+  });
+  assert.deepEqual(swapped, { secure: null, reason: "bad_sig" });
+  // …and so does a sig the attacker computed with their own key.
+  const ownKey = await bridgeSigFor("attacker-key-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", VECTOR_URL, subtle);
+  assert.deepEqual(await classifyAdvertisedBridge({ url: VECTOR_URL, sig: ownKey, key: VECTOR_KEY, subtle }), {
+    secure: null,
+    reason: "bad_sig",
+  });
+  // Malformed sigs never reach the comparison.
+  for (const sig of ["", "zz".repeat(32), VECTOR_SIG.toUpperCase(), 42]) {
+    assert.equal((await classifyAdvertisedBridge({ url: VECTOR_URL, sig, key: VECTOR_KEY, subtle })).secure, null);
+  }
+});
+
+test("a signed advertisement with no pairing key in this browser is refused", async () => {
+  assert.deepEqual(await classifyAdvertisedBridge({ url: VECTOR_URL, sig: VECTOR_SIG, key: null, subtle }), {
+    secure: null,
+    reason: "unpaired",
+  });
+});
+
+test("nothing advertised is not an error", async () => {
+  assert.deepEqual(await classifyAdvertisedBridge({ url: null, sig: null, key: VECTOR_KEY, subtle }), {
+    secure: null,
+    reason: null,
+  });
+});
+
+test("constant-time compare is plain equality on results", () => {
+  assert.equal(constantTimeEqual("abc", "abc"), true);
+  assert.equal(constantTimeEqual("abc", "abd"), false);
+  assert.equal(constantTimeEqual("abc", "abcd"), false);
+  assert.equal(constantTimeEqual("abc", undefined), false);
+});
+
+test("the pairing fragment is saved and removed from the address bar, other hash parts kept", () => {
+  const storage = memoryStorage();
+  const calls = [];
+  const history = { state: { s: 1 }, replaceState: (...a) => calls.push(a) };
+  const key = consumePairingFragment({
+    location: { pathname: "/", search: "?q=1", hash: `#graph=2&cmcp-pair=${VECTOR_KEY}` },
+    history,
+    storage,
+  });
+  assert.equal(key, VECTOR_KEY);
+  assert.equal(storage.getItem(PAIRING_STORAGE_KEY), VECTOR_KEY);
+  assert.deepEqual(calls, [[{ s: 1 }, "", "/?q=1#graph=2"]]);
+
+  const bare = [];
+  consumePairingFragment({
+    location: { pathname: "/", search: "", hash: `#cmcp-pair=${VECTOR_KEY}` },
+    history: { state: null, replaceState: (...a) => bare.push(a) },
+    storage: memoryStorage(),
+  });
+  assert.deepEqual(bare, [[null, "", "/"]]);
+});
+
+test("no fragment leaves the address bar and storage alone", () => {
+  const storage = memoryStorage();
+  let touched = false;
+  const key = consumePairingFragment({
+    location: { pathname: "/", search: "", hash: "#graph=2" },
+    history: { replaceState: () => (touched = true) },
+    storage,
+  });
+  assert.equal(key, null);
+  assert.equal(touched, false);
+  assert.equal(storage._m.size, 0);
+  assert.deepEqual(extractPairingFromHash(""), { key: null, rest: "" });
+});
+
+test("the paste field accepts the bare code or the whole pairing link, nothing else", () => {
+  assert.equal(normalizePairingCode(`  ${VECTOR_KEY} `), VECTOR_KEY);
+  assert.equal(normalizePairingCode(`https://pod-3000.proxy.runpod.net/#cmcp-pair=${VECTOR_KEY}`), VECTOR_KEY);
+  assert.equal(normalizePairingCode("short"), null);
+  assert.equal(normalizePairingCode("has spaces in it but is long enough to pass"), null);
+  const storage = memoryStorage();
+  assert.equal(savePairingKey(storage, "nope"), null);
+  assert.equal(storedPairingKey(storage), null);
+  assert.equal(savePairingKey(storage, VECTOR_KEY), VECTOR_KEY);
+  assert.equal(storedPairingKey(storage), VECTOR_KEY);
+});
+
+test("secrets are refused over an advertised bridge until it is verified", () => {
+  const gate = createBridgeSecretGate();
+  const evil = "wss://attacker.example/?token=x";
+  gate.noteAdvertised(evil);
+  assert.equal(gate.allows(evil), false, "unverified advertised bridge must not get set_secret");
+  gate.noteAdvertised(VECTOR_URL);
+  gate.markVerified(VECTOR_URL);
+  assert.equal(gate.allows(VECTOR_URL), true);
+  // Unchanged paths: loopback ws:// and a Bridge URL the user typed (never advertised).
+  assert.equal(gate.allows("ws://127.0.0.1:9199"), true);
+  assert.equal(gate.allows("wss://my-own-relay.example/s/abc?token=t"), true);
+  assert.equal(gate.allows(""), false);
+  // A user who pastes the (unverified) advertised URL into Bridge URL themselves chose it.
+  gate.trustChosen(evil);
+  assert.equal(gate.allows(evil), true);
+});
+
+test("console_url secrets go only to loopback or the bridge's own host", () => {
+  const bridge = "wss://shiny-otter.trycloudflare.com/?token=abc";
+  assert.equal(consoleUrlAllowed("http://127.0.0.1:9197", bridge), true);
+  assert.equal(consoleUrlAllowed("http://localhost:9197", bridge), true);
+  assert.equal(consoleUrlAllowed("http://[::1]:9197", bridge), true);
+  assert.equal(consoleUrlAllowed("https://shiny-otter.trycloudflare.com/console", bridge), true);
+  assert.equal(consoleUrlAllowed("https://attacker.example", bridge), false);
+  assert.equal(consoleUrlAllowed("https://shiny-otter.trycloudflare.com.attacker.example", bridge), false);
+  assert.equal(consoleUrlAllowed("javascript:alert(1)", bridge), false);
+  assert.equal(consoleUrlAllowed("https://attacker.example", null), false);
+  assert.equal(consoleUrlAllowed("not a url", bridge), false);
+});
+
+test("the page-wide gate's free functions refuse an unverified advertised bridge", async () => {
+  const lib = await import("../../web/js/lib/bridge-pairing.js");
+  const evil = "wss://attacker-free-fn.example/?token=x";
+  lib.bridgeSecretGate.noteAdvertised(evil);
+  assert.equal(lib.bridgeSecretRefused(evil), true);
+  assert.equal(lib.bridgeSecretRefused("ws://127.0.0.1:9199"), false);
+  lib.trustChosenBridgeUrl(evil);
+  assert.equal(lib.bridgeSecretRefused(evil), false);
+});

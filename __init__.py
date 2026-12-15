@@ -105,6 +105,16 @@ _ADVERTISED_BRIDGE_URL = None
 # the browser's first dial; accepted now so an orchestrator that starts
 # sending it (mcp#2030) is followed instead of a compiled default.
 _ADVERTISED_LOCAL_URL = None
+# Pairing proof for _ADVERTISED_BRIDGE_URL: HMAC-SHA256(K, "cmcp-bridge-v1\n" + url)
+# where K is the per-pod pairing key the user carried to the BROWSER (pairing
+# link fragment or pasted code). This pack never sees K, so it cannot verify the
+# sig — it only stores and serves it beside the URL it was made for. The browser
+# panel verifies it before dialling the URL or sending any secret over it.
+_ADVERTISED_BRIDGE_SIG = None
+# Why the last wss:// advertisement was refused (e.g. "unsigned" from a
+# comfyui-mcp that predates pairing), so the panel can tell the user what to do
+# instead of silently falling back. Cleared by the next accepted advertisement.
+_ADVERTISED_BRIDGE_REFUSED = None
 # #2162 — the last advertisement LINE written to the log for each of the two
 # URLs, so the orchestrator's 5 s re-advertise heartbeat and its per-hello
 # bursts stay silent. See _log_bridge_advertisement.
@@ -828,17 +838,48 @@ def _acceptable_local_bridge_url(url):
     return trimmed
 
 
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _is_bridge_sig(sig):
+    """64 lowercase hex chars (an HMAC-SHA256 digest), else False."""
+    return isinstance(sig, str) and len(sig) == 64 and set(sig) <= _HEX_DIGITS
+
+_UNSIGNED_BRIDGE_MESSAGE = (
+    "advertised wss:// bridge has no pairing proof (sig) — update comfyui-mcp "
+    "and open the pod via the pairing link it prints"
+)
+
+
 def _store_advertised_bridge(body):
-    """Apply an advertise_bridge payload. Returns (ok, message, status)."""
+    """Apply an advertise_bridge payload. Returns (ok, message, status).
+
+    A public ``wss://`` URL is stored only together with its pairing ``sig``
+    (lowercase hex HMAC-SHA256). This route is unauthenticated, so a URL is never
+    trusted here; the sig travels to the browser, which holds the pairing key and
+    refuses a URL whose sig does not verify. An unsigned ``wss://`` comes from a
+    comfyui-mcp that predates pairing (or from someone else): it is refused, the
+    previously stored tunnel is dropped, and the reason is served to the panel.
+    Loopback ``ws://`` advertisements are unchanged and need no sig.
+    """
     global _ADVERTISED_BRIDGE_URL, _ADVERTISED_LOCAL_URL
+    global _ADVERTISED_BRIDGE_SIG, _ADVERTISED_BRIDGE_REFUSED
     if not isinstance(body, dict):
         return False, "invalid JSON", 400
     url = body.get("url")
     local_url = body.get("local_url")
     stored_tunnel = None
     stored_local = None
+    stored_sig = None
     if isinstance(url, str) and url.startswith("wss://"):
+        sig = body.get("sig")
+        if not _is_bridge_sig(sig):
+            _ADVERTISED_BRIDGE_URL = None
+            _ADVERTISED_BRIDGE_SIG = None
+            _ADVERTISED_BRIDGE_REFUSED = "unsigned"
+            return False, _UNSIGNED_BRIDGE_MESSAGE, 400
         stored_tunnel = url
+        stored_sig = sig
     elif isinstance(url, str) and url.startswith("ws://"):
         stored_local = _acceptable_local_bridge_url(url)
         if stored_local is None:
@@ -853,13 +894,20 @@ def _store_advertised_bridge(body):
         return False, "url must be a wss:// string", 400
     if stored_tunnel is not None:
         _ADVERTISED_BRIDGE_URL = stored_tunnel
+        _ADVERTISED_BRIDGE_SIG = stored_sig
+        _ADVERTISED_BRIDGE_REFUSED = None
     if stored_local is not None:
         _ADVERTISED_LOCAL_URL = stored_local
     return True, None, 200
 
 
 def _advertised_bridge_payload():
-    return {"url": _ADVERTISED_BRIDGE_URL, "local_url": _ADVERTISED_LOCAL_URL}
+    return {
+        "url": _ADVERTISED_BRIDGE_URL,
+        "sig": _ADVERTISED_BRIDGE_SIG,
+        "refused": _ADVERTISED_BRIDGE_REFUSED,
+        "local_url": _ADVERTISED_LOCAL_URL,
+    }
 
 
 def _log_bridge_advertisement(advertised):
@@ -1287,8 +1335,9 @@ def _register_routes():
     async def _advertise_bridge(_request):
         # A local orchestrator driving this remote pod (`connect <this-pod>`) POSTs
         # the public wss:// URL of its secure bridge here so the browser panel can
-        # fetch and use it — no URL copy/paste. Restricted to wss:// so a stray POST
-        # can't redirect the panel to an arbitrary/insecure endpoint. The same call
+        # fetch and use it — no URL copy/paste. A wss:// URL must carry a pairing
+        # `sig`; this route can't verify it (no key here), the browser panel does,
+        # so an unauthenticated POST can't redirect where the user's keys go. The same call
         # may also carry the local ws://127.0.0.1:<port> (mcp#2030); that is the
         # authoritative loopback dial target.
         try:
