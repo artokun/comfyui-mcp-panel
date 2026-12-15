@@ -993,7 +993,8 @@
       "server_download_failed": "Не удалось загрузить на сервер",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Загрузка на сервере ComfyUI",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "Медиаменеджер — просмотр результатов и входных файлов, неудачные рендеры — в восстанавливаемую корзину."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "область «запуск до узла» не применена; в очередь ничего не поставлено"
@@ -1066,7 +1067,8 @@
       "close": "Закрыть",
       "runpod": "RunPod",
       "search": "Поиск…",
-      "training": "Обучение"
+      "training": "Обучение",
+      "media": "Медиа"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "~1–2 ч на 4090. Полноценный вариант.",
@@ -1246,6 +1248,59 @@
       "waiting_for_n_uploads_many": "Ждём {count} загрузок…",
       "waiting_for_n_uploads_one": "Ждём {count} загрузку…",
       "waiting_for_n_uploads_other": "Ждём {count} загрузки…"
+    },
+    "media_ui": {
+      "action_failed": "Не получилось: {reason}",
+      "all_folders": "Все папки",
+      "all_kinds": "Все типы",
+      "any_time": "За всё время",
+      "clear_selection": "Снять выделение",
+      "close": "Закрыть",
+      "custom_range": "Свой период…",
+      "date": "Дата",
+      "delete_permanently": "Удалить навсегда",
+      "deleted": "Удалено навсегда: {n}",
+      "empty_trash": "Очистить корзину",
+      "empty_trash_message": "Файлы: {n} · {size}\n\nВсе файлы в корзине будут удалены навсегда. Это нельзя отменить.",
+      "empty_trash_title": "Очистить корзину?",
+      "filter_by_filename": "Фильтр по имени файла…",
+      "folder_is_empty": "Здесь пока нет файлов.",
+      "from": "С",
+      "hint": "Щелчок — выбрать · Shift+щелчок — диапазон · Ctrl/Cmd+щелчок — переключить · двойной щелчок — просмотр",
+      "images": "Изображения",
+      "inputs": "Входные",
+      "kind": "Тип",
+      "last_hour": "Последний час",
+      "load_failed": "Не удалось получить список файлов: {reason}",
+      "loading": "Загрузка…",
+      "move_to_trash": "В корзину",
+      "move_to_trash_message": "Файлы: {n} · {size}\n\nОни перемещаются в папку .cmcp-trash и могут быть восстановлены на вкладке «Корзина», пока она не очищена.",
+      "move_to_trash_title": "Переместить в корзину?",
+      "moved_to_trash": "Перемещено в корзину: {n}",
+      "next": "Далее",
+      "no_matches": "Нет файлов, подходящих под эти фильтры.",
+      "other_files": "Другие файлы",
+      "outputs": "Результаты",
+      "preview_hint": "← → — листать · Delete — в корзину (Отменить — вернуть) · Esc — закрыть",
+      "preview_hint_trash": "← → — листать · Esc — закрыть",
+      "previous": "Назад",
+      "refresh": "Обновить",
+      "restore": "Восстановить",
+      "restored": "Восстановлено: {n}",
+      "routes_missing": "В comfyui-mcp-panel этого ComfyUI нет маршрутов Медиаменеджера. Перезапустите ComfyUI после обновления панели.",
+      "select_all_shown": "Выбрать все показанные",
+      "selected_summary": "Выбрано: {n} · {size}",
+      "shown_summary": "Показано {shown} из {total} файлов · {size}",
+      "some_failed": "Не изменено: {n} — первый: {path}: {reason}",
+      "subfolder": "Подпапка",
+      "temp_trash_note": "файлы из temp/ в корзине удаляются при перезапуске ComfyUI",
+      "to": "По",
+      "today": "Сегодня",
+      "top_level": "(верхний уровень)",
+      "trash": "Корзина",
+      "trash_is_empty": "Корзина пуста.",
+      "undo": "Отменить",
+      "videos": "Видео"
     }
   }
 }

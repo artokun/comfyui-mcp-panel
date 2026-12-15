@@ -873,7 +873,8 @@
       "server_download_failed": "サーバーでのダウンロードに失敗しました",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI サーバーでダウンロード中",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "メディアマネージャー — 出力と入力を閲覧し、失敗したレンダーを復元可能なゴミ箱へ移動します。"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "「ノードまで実行」の範囲が適用されず、キューには何も追加されませんでした"
@@ -934,7 +935,8 @@
       "close": "閉じる",
       "runpod": "RunPod",
       "search": "検索…",
-      "training": "学習"
+      "training": "学習",
+      "media": "メディア"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "4090 でおよそ 1〜2 時間。実用になる本番向けです。",
@@ -1081,6 +1083,59 @@
       "video_action": "動画アクション",
       "video_character": "動画キャラクター",
       "waiting_for_n_uploads_other": "{count} 件のアップロードを待機中…"
+    },
+    "media_ui": {
+      "action_failed": "失敗しました: {reason}",
+      "all_folders": "すべてのフォルダー",
+      "all_kinds": "すべての種類",
+      "any_time": "すべての期間",
+      "clear_selection": "選択を解除",
+      "close": "閉じる",
+      "custom_range": "期間を指定…",
+      "date": "日付",
+      "delete_permanently": "完全に削除",
+      "deleted": "完全に削除しました: {n}",
+      "empty_trash": "ゴミ箱を空にする",
+      "empty_trash_message": "ファイル: {n} · {size}\n\nゴミ箱内のすべてのファイルを完全に削除します。元に戻せません。",
+      "empty_trash_title": "ゴミ箱を空にしますか？",
+      "filter_by_filename": "ファイル名で絞り込み…",
+      "folder_is_empty": "まだファイルがありません。",
+      "from": "開始",
+      "hint": "クリックで選択 · Shift+クリックで範囲選択 · Ctrl/Cmd+クリックで切り替え · ダブルクリックでプレビュー",
+      "images": "画像",
+      "inputs": "入力",
+      "kind": "種類",
+      "last_hour": "過去 1 時間",
+      "load_failed": "ファイルを一覧できませんでした: {reason}",
+      "loading": "読み込み中…",
+      "move_to_trash": "ゴミ箱へ移動",
+      "move_to_trash_message": "ファイル: {n} · {size}\n\nフォルダー内の .cmcp-trash に移動され、ゴミ箱を空にするまで「ゴミ箱」タブから復元できます。",
+      "move_to_trash_title": "ゴミ箱へ移動しますか？",
+      "moved_to_trash": "ゴミ箱へ移動しました: {n}",
+      "next": "次へ",
+      "no_matches": "この条件に一致するファイルはありません。",
+      "other_files": "その他のファイル",
+      "outputs": "出力",
+      "preview_hint": "← → で移動 · Delete でゴミ箱へ（元に戻すで復元）· Esc で閉じる",
+      "preview_hint_trash": "← → で移動 · Esc で閉じる",
+      "previous": "前へ",
+      "refresh": "更新",
+      "restore": "復元",
+      "restored": "復元しました: {n}",
+      "routes_missing": "この ComfyUI の comfyui-mcp-panel にはメディアマネージャーのルートがありません。パネルを更新してから ComfyUI を再起動してください。",
+      "select_all_shown": "表示中をすべて選択",
+      "selected_summary": "選択中: {n} · {size}",
+      "shown_summary": "{total} 件中 {shown} 件を表示 · {size}",
+      "some_failed": "変更されなかったファイル: {n} — 最初: {path}: {reason}",
+      "subfolder": "サブフォルダー",
+      "temp_trash_note": "ゴミ箱内の temp/ のファイルは ComfyUI の再起動時に消去されます",
+      "to": "終了",
+      "today": "今日",
+      "top_level": "（最上位）",
+      "trash": "ゴミ箱",
+      "trash_is_empty": "ゴミ箱は空です。",
+      "undo": "元に戻す",
+      "videos": "動画"
     }
   }
 }

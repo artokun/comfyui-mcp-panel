@@ -1283,6 +1283,17 @@ def _register_routes():
         model_download = None
         _log("model download routes not registered: {}".format(_e))
 
+    # Media Manager: browse output/input, move files to a restorable trash,
+    # restore them, empty the trash (browser-only). See py/media_routes.py.
+    media_routes = None
+    try:
+        from .py import media_routes
+
+        media_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
+    except Exception as _e:  # pragma: no cover - never block panel load
+        media_routes = None
+        _log("media routes not registered: {}".format(_e))
+
     def _model_download_capability(request):
         # Absent (not False) when the routes did not register, so a client reads
         # "this pack cannot do it" from the missing key exactly as it does for a
@@ -1316,6 +1327,9 @@ def _register_routes():
         capability = _model_download_capability(_request)
         if capability is not None:
             body["model_download"] = capability
+        # Absent (not false) when the routes did not register, like model_download.
+        if media_routes is not None:
+            body["media"] = media_routes.capability()
         return web.json_response(
             body,
             headers={"Cache-Control": "no-store"},

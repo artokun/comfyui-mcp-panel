@@ -873,7 +873,8 @@
       "server_download_failed": "서버 다운로드 실패",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI 서버에서 다운로드 중",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "미디어 관리자 — 출력과 입력을 둘러보고, 잘못된 렌더를 복원 가능한 휴지통으로 옮깁니다."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "노드까지 실행 범위가 적용되지 않아 대기열에 아무것도 추가되지 않았습니다"
@@ -934,7 +935,8 @@
       "close": "닫기",
       "runpod": "RunPod",
       "search": "검색…",
-      "training": "학습"
+      "training": "학습",
+      "media": "미디어"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "4090 기준 약 1~2시간. 실제로 쓸 수 있는 결과물입니다.",
@@ -1081,6 +1083,59 @@
       "video_action": "비디오 액션",
       "video_character": "비디오 캐릭터",
       "waiting_for_n_uploads_other": "업로드 {count}개를 기다리는 중…"
+    },
+    "media_ui": {
+      "action_failed": "실패했습니다: {reason}",
+      "all_folders": "모든 폴더",
+      "all_kinds": "모든 종류",
+      "any_time": "전체 기간",
+      "clear_selection": "선택 해제",
+      "close": "닫기",
+      "custom_range": "기간 지정…",
+      "date": "날짜",
+      "delete_permanently": "영구 삭제",
+      "deleted": "영구 삭제됨: {n}",
+      "empty_trash": "휴지통 비우기",
+      "empty_trash_message": "파일: {n} · {size}\n\n휴지통의 모든 파일을 영구적으로 삭제합니다. 되돌릴 수 없습니다.",
+      "empty_trash_title": "휴지통을 비울까요?",
+      "filter_by_filename": "파일 이름으로 필터…",
+      "folder_is_empty": "아직 파일이 없습니다.",
+      "from": "시작",
+      "hint": "클릭하여 선택 · Shift+클릭으로 범위 선택 · Ctrl/Cmd+클릭으로 전환 · 더블클릭으로 미리 보기",
+      "images": "이미지",
+      "inputs": "입력",
+      "kind": "종류",
+      "last_hour": "최근 1시간",
+      "load_failed": "파일 목록을 가져오지 못했습니다: {reason}",
+      "loading": "불러오는 중…",
+      "move_to_trash": "휴지통으로 이동",
+      "move_to_trash_message": "파일: {n} · {size}\n\n폴더의 .cmcp-trash로 이동되며, 휴지통을 비우기 전까지 휴지통 탭에서 복원할 수 있습니다.",
+      "move_to_trash_title": "휴지통으로 이동할까요?",
+      "moved_to_trash": "휴지통으로 이동됨: {n}",
+      "next": "다음",
+      "no_matches": "이 필터와 일치하는 파일이 없습니다.",
+      "other_files": "기타 파일",
+      "outputs": "출력",
+      "preview_hint": "← → 탐색 · Delete로 휴지통 이동(실행 취소로 복원) · Esc로 닫기",
+      "preview_hint_trash": "← → 탐색 · Esc로 닫기",
+      "previous": "이전",
+      "refresh": "새로 고침",
+      "restore": "복원",
+      "restored": "복원됨: {n}",
+      "routes_missing": "이 ComfyUI의 comfyui-mcp-panel에는 미디어 관리자 경로가 없습니다. 패널을 업데이트한 후 ComfyUI를 다시 시작하세요.",
+      "select_all_shown": "표시된 항목 모두 선택",
+      "selected_summary": "선택됨: {n} · {size}",
+      "shown_summary": "전체 {total}개 중 {shown}개 표시 · {size}",
+      "some_failed": "변경되지 않음: {n} — 첫 번째: {path}: {reason}",
+      "subfolder": "하위 폴더",
+      "temp_trash_note": "휴지통에 있는 temp/ 파일은 ComfyUI를 다시 시작하면 지워집니다",
+      "to": "종료",
+      "today": "오늘",
+      "top_level": "(최상위)",
+      "trash": "휴지통",
+      "trash_is_empty": "휴지통이 비어 있습니다.",
+      "undo": "실행 취소",
+      "videos": "동영상"
     }
   }
 }

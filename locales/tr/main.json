@@ -913,7 +913,8 @@
       "server_download_failed": "Sunucuda indirme başarısız oldu",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI sunucusunda indiriliyor",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "Medya Yöneticisi — çıktılara ve girdilere göz atın, kötü render'ları geri yüklenebilir bir çöpe taşıyın."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "düğüme kadar çalıştırma kapsamı uygulanmadı; kuyruğa hiçbir şey eklenmedi"
@@ -978,7 +979,8 @@
       "close": "Kapat",
       "runpod": "RunPod",
       "search": "Ara…",
-      "training": "Eğitim"
+      "training": "Eğitim",
+      "media": "Medya"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "4090'da ~1–2 sa. Asıl iş.",
@@ -1136,6 +1138,59 @@
       "video_character": "Video Karakteri",
       "waiting_for_n_uploads_one": "{count} yükleme bekleniyor…",
       "waiting_for_n_uploads_other": "{count} yükleme bekleniyor…"
+    },
+    "media_ui": {
+      "action_failed": "Olmadı: {reason}",
+      "all_folders": "Tüm klasörler",
+      "all_kinds": "Tüm türler",
+      "any_time": "Her zaman",
+      "clear_selection": "Seçimi temizle",
+      "close": "Kapat",
+      "custom_range": "Özel aralık…",
+      "date": "Tarih",
+      "delete_permanently": "Kalıcı olarak sil",
+      "deleted": "Kalıcı olarak silindi: {n}",
+      "empty_trash": "Çöpü boşalt",
+      "empty_trash_message": "Dosyalar: {n} · {size}\n\nBu, çöpteki tüm dosyaları kalıcı olarak siler. Geri alınamaz.",
+      "empty_trash_title": "Çöp boşaltılsın mı?",
+      "filter_by_filename": "Dosya adına göre filtrele…",
+      "folder_is_empty": "Burada henüz dosya yok.",
+      "from": "Başlangıç",
+      "hint": "Seçmek için tıkla · Aralık için Shift+tıkla · Değiştirmek için Ctrl/Cmd+tıkla · Önizleme için çift tıkla",
+      "images": "Görseller",
+      "inputs": "Girdiler",
+      "kind": "Tür",
+      "last_hour": "Son bir saat",
+      "load_failed": "Dosyalar listelenemedi: {reason}",
+      "loading": "Yükleniyor…",
+      "move_to_trash": "Çöpe taşı",
+      "move_to_trash_message": "Dosyalar: {n} · {size}\n\nKlasörün .cmcp-trash dizinine taşınırlar ve çöp boşaltılana kadar Çöp sekmesinden geri yüklenebilirler.",
+      "move_to_trash_title": "Çöpe taşınsın mı?",
+      "moved_to_trash": "Çöpe taşındı: {n}",
+      "next": "Sonraki",
+      "no_matches": "Bu filtrelere uyan dosya yok.",
+      "other_files": "Diğer dosyalar",
+      "outputs": "Çıktılar",
+      "preview_hint": "← → gezin · Delete çöpe taşır (Geri al geri yükler) · Esc kapatır",
+      "preview_hint_trash": "← → gezin · Esc kapatır",
+      "previous": "Önceki",
+      "refresh": "Yenile",
+      "restore": "Geri yükle",
+      "restored": "Geri yüklendi: {n}",
+      "routes_missing": "Bu ComfyUI'deki comfyui-mcp-panel'de Medya Yöneticisi yolları yok. Paneli güncelledikten sonra ComfyUI'yi yeniden başlatın.",
+      "select_all_shown": "Gösterilenlerin tümünü seç",
+      "selected_summary": "Seçili: {n} · {size}",
+      "shown_summary": "{total} dosyadan {shown} tanesi gösteriliyor · {size}",
+      "some_failed": "Değişmedi: {n} — ilki: {path}: {reason}",
+      "subfolder": "Alt klasör",
+      "temp_trash_note": "çöpe atılan temp/ dosyaları ComfyUI yeniden başlayınca silinir",
+      "to": "Bitiş",
+      "today": "Bugün",
+      "top_level": "(en üst düzey)",
+      "trash": "Çöp",
+      "trash_is_empty": "Çöp boş.",
+      "undo": "Geri al",
+      "videos": "Videolar"
     }
   }
 }
