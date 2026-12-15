@@ -9,7 +9,7 @@
 // THE PROOF. The comfyui-mcp the user runs holds a pairing key K per pod origin. The user
 // carries K to this origin once — by opening the pairing link `<origin>/#cmcp-pair=<K>`
 // that comfyui-mcp prints (a URL FRAGMENT, which the browser never sends to any server),
-// or by pasting the code into Settings → Advanced → Pairing code. Every advertisement now
+// or by pasting the code into the Connect menu's pairing card. Every advertisement now
 // carries sig = HMAC-SHA256(K, "cmcp-bridge-v1\n" + url) (K used as its UTF-8 bytes). The
 // pack cannot check it (it has no K); this file does, before the panel dials the URL and
 // before any secret leaves the page. Mirrors comfyui-mcp src/services/bridge-pairing.ts.
@@ -134,6 +134,24 @@ export async function classifyAdvertisedBridge({ url, sig, refused, key, subtle 
     return { secure: null, reason: "no_crypto" };
   }
   return constantTimeEqual(expected, sig) ? { secure: url, reason: null } : { secure: null, reason: "bad_sig" };
+}
+
+/**
+ * What the Connect menu's pairing card shows.
+ *
+ * Pairing only matters on an https page (a remote pod): that is the only place an
+ * advertised wss:// bridge is used. There the card is PROMINENT exactly when the user has
+ * to act — a signed bridge is being advertised and this browser cannot verify it:
+ *   "needed"   — refusal "unpaired": no pairing code in this browser yet;
+ *   "mismatch" — refusal "bad_sig": a code is saved, but not the advertiser's.
+ * Otherwise it is one quiet line: "paired" (a code is saved) or "idle" (none, and nothing
+ * is waiting on one). `refusal` is the reason from the LATEST classifyAdvertisedBridge.
+ */
+export function pairingCardView({ protocol, hasKey, refusal } = {}) {
+  if (protocol !== "https:") return { show: false, prominent: false, state: "off" };
+  if (refusal === "bad_sig") return { show: true, prominent: true, state: "mismatch" };
+  if (refusal === "unpaired") return { show: true, prominent: true, state: "needed" };
+  return { show: true, prominent: false, state: hasKey ? "paired" : "idle" };
 }
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);

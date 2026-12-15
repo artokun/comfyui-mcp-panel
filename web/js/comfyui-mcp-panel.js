@@ -344,6 +344,8 @@ import {
   classifyAdvertisedBridge,
   consoleUrlAllowed,
   consumePairingFragment,
+  normalizePairingCode,
+  pairingCardView,
   savePairingKey,
   storedPairingKey,
   trustChosenBridgeUrl,
@@ -32898,6 +32900,32 @@ const PANEL_CSS = `
 .cmcp-status-btn:hover { background: var(--p-surface-800, #27272a); }
 .cmcp-status-btn .pi { color: var(--p-text-muted-color, #a1a1aa); }
 .cmcp-conn-pop { padding: 0.625rem; max-height: none; }
+/* Pairing card (Connect menu, https pages only). Quiet line by default; a filled, bordered
+   card when a signed bridge is waiting on the user's pairing code. The base rules set
+   display, which beats the UA [hidden] rule, so re-assert it. */
+.cmcp-pair-card { display: flex; flex-direction: column; gap: 0.375rem; }
+.cmcp-pair-card[hidden], .cmcp-pair-row[hidden] { display: none; }
+.cmcp-pair-title { font-weight: 600; font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.2); }
+.cmcp-pair-body { font-size: 0.8em; opacity: 0.7; line-height: 1.4; }
+.cmcp-pair-row { display: flex; gap: 0.4rem; align-items: stretch; }
+.cmcp-pair-row .cmcp-input { flex: 1; min-width: 0; }
+.cmcp-pair-error { font-size: 0.8em; line-height: 1.4; color: var(--p-red-400, #f87171); }
+.cmcp-pair-card--prominent {
+  padding: 0.75rem; gap: 0.5rem;
+  border: 1px solid var(--p-primary-color, #2563eb);
+  border-radius: var(--p-border-radius-md, 8px);
+  background: color-mix(in srgb, var(--p-primary-color, #2563eb) 14%, transparent);
+}
+.cmcp-pair-card--prominent .cmcp-pair-body { font-size: inherit; opacity: 0.9; }
+/* Stacked, so the field keeps the full width of a narrow sidebar: side by side, the
+   button left room for one word of the placeholder. */
+.cmcp-pair-card--prominent .cmcp-pair-row { flex-direction: column; }
+.cmcp-pair-card--prominent .cmcp-input { font-size: 1rem; padding: 0.5rem 0.625rem; width: 100%; box-sizing: border-box; }
+.cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn {
+  font-size: 1rem; padding: 0.5rem 0.875rem; width: 100%; justify-content: center;
+  background: var(--p-primary-color, #2563eb); color: var(--p-primary-contrast-color, #fff);
+  border-color: transparent;
+}
 
 /* History v2: searchable, workflow-grouped, multi-conversation manager. */
 .cmcp-history-pop { max-height: min(70vh, 34rem); overflow: hidden; padding: 0; }
@@ -34589,48 +34617,132 @@ function buildPanel() {
   sbText.textContent = tr("panel.show_the_agent_a_storyboard_of_generated", "Show the agent a storyboard of generated videos");
   sbWrap.append(sbToggle, sbText);
 
-  // Pairing code (fallback for the pairing link): the code comfyui-mcp prints for this pod.
-  // Proves an advertised wss:// bridge comes from the comfyui-mcp the user paired with —
-  // see lib/bridge-pairing.js. Stored per origin in this browser; never sent anywhere.
+  // Pairing card: where the code comfyui-mcp prints for this pod is pasted when the pod was
+  // not opened via the pairing link. It proves an advertised wss:// bridge comes from the
+  // comfyui-mcp the user paired with (lib/bridge-pairing.js); stored per origin in this
+  // browser, never sent anywhere. It sits at the TOP of the Connect menu, not under
+  // Advanced: on a remote pod an unpaired panel cannot connect at all, so the one thing the
+  // user must do has to be the first thing they see. pairingCardView decides its weight —
+  // a filled card (and the menu opened for them) while a signed bridge waits on the code,
+  // one quiet line otherwise, and nothing on a non-https page where no advertised bridge
+  // is ever used.
   // Last refusal reason shown in chat (notePairingRefusal); reset when a code is saved.
   let lastPairingRefusal = null;
-  const pairLabel = document.createElement("label");
-  pairLabel.className = "cmcp-label";
-  pairLabel.textContent = tr("panel.pairing_code", "Pairing code");
+  // Refusal reason from the LATEST advertisement read (null when it verified or none).
+  let pairRefusal = null;
+  let pairFormOpen = false;
+  let pairWasProminent = false;
+  const pairCard = document.createElement("div");
+  pairCard.className = "cmcp-pair-card";
+  const pairTitle = document.createElement("div");
+  pairTitle.className = "cmcp-pair-title";
+  pairTitle.textContent = tr("panel.pairing_card_title", "Pair this ComfyUI with your comfyui-mcp");
+  const pairBody = document.createElement("div");
+  pairBody.className = "cmcp-pair-body";
   const pairRow = document.createElement("div");
-  pairRow.style.cssText = "display:flex;gap:0.4rem;align-items:center;";
+  pairRow.className = "cmcp-pair-row";
   const pairInput = document.createElement("input");
   pairInput.className = "cmcp-input";
   pairInput.type = "password";
   pairInput.autocomplete = "off";
+  pairInput.spellcheck = false;
   pairInput.placeholder = tr("panel.pairing_code_placeholder", "Paste the code or link comfyui-mcp printed");
-  pairInput.style.flex = "1";
+  pairInput.setAttribute("aria-label", tr("panel.pairing_code", "Pairing code"));
   const pairSave = document.createElement("button");
   pairSave.className = "cmcp-btn";
   pairSave.type = "button";
-  pairSave.textContent = tr("panel.save", "Save");
   pairRow.append(pairInput, pairSave);
-  const pairHint = document.createElement("div");
-  pairHint.style.cssText = "font-size:0.8em;opacity:0.7;line-height:1.4;";
-  const paintPairHint = () => {
-    pairHint.textContent = storedPairingKey(globalThis.localStorage)
-      ? tr("panel.pairing_code_paired", "Paired: this pod's panel only uses a bridge advertised by your comfyui-mcp.")
-      : tr("panel.pairing_code_hint", "Only needed for a remote pod you didn't open via comfyui-mcp's pairing link. Without it, an advertised bridge is refused so no one else can redirect your API keys.");
+  const pairError = document.createElement("div");
+  pairError.className = "cmcp-pair-error";
+  pairError.setAttribute("role", "alert");
+  pairError.hidden = true;
+  const pairToggle = document.createElement("button");
+  pairToggle.type = "button";
+  pairToggle.className = "cmcp-link";
+  pairToggle.textContent = tr("panel.pairing_card_toggle", "Enter a pairing code");
+  pairToggle.style.cssText =
+    "background:none;border:none;padding:0;cursor:pointer;color:var(--p-text-muted-color,#888);font-size:0.8em;text-align:left;";
+  pairCard.append(pairTitle, pairBody, pairRow, pairError, pairToggle);
+  const paintPairCard = () => {
+    const view = pairingCardView({
+      protocol: location.protocol,
+      hasKey: !!storedPairingKey(globalThis.localStorage),
+      refusal: pairRefusal,
+    });
+    pairCard.hidden = !view.show;
+    pairCard.classList.toggle("cmcp-pair-card--prominent", view.prominent);
+    pairTitle.hidden = !view.prominent;
+    pairRow.hidden = !(view.prominent || pairFormOpen);
+    pairToggle.hidden = view.prominent || pairFormOpen;
+    if (pairRow.hidden) pairError.hidden = true;
+    pairSave.textContent = view.prominent
+      ? tr("panel.pairing_card_button", "Pair and connect")
+      : tr("panel.save", "Save");
+    pairBody.textContent = {
+      needed: tr("panel.pairing_card_body", "Paste the pairing code or link that comfyui-mcp printed when it started. It stays in this browser and is never sent to this server."),
+      mismatch: tr("panel.pairing_card_mismatch", "This browser's pairing code doesn't match the comfyui-mcp now advertising to this ComfyUI. Paste the code or link it printed most recently."),
+      paired: tr("panel.pairing_code_paired", "Paired: this pod's panel only uses a bridge advertised by your comfyui-mcp."),
+      idle: tr("panel.pairing_code_hint", "Only needed for a remote pod you didn't open via comfyui-mcp's pairing link. Without it, an advertised bridge is refused so no one else can redirect your API keys."),
+    }[view.state] ?? "";
+    return view;
   };
-  paintPairHint();
-  pairSave.addEventListener("click", () => {
+  paintPairCard();
+  // Called with the reason from every advertisement read (null when it verified, or when
+  // nothing was advertised). The first time the card turns prominent, open the Connect
+  // menu so the field is in front of the user instead of behind a chat line telling them
+  // where to click — but never while connected, and never by stealing focus from a field
+  // they are typing in.
+  function notePairingVerdict(reason) {
+    pairRefusal = reason || null;
+    const view = paintPairCard();
+    const becameProminent = view.prominent && !pairWasProminent;
+    pairWasProminent = view.prominent;
+    if (!becameProminent || client.isConnected()) return;
+    histPop.hidden = true;
+    settingsBox.hidden = false;
+    const active = document.activeElement;
+    const typing = !!active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+    if (!typing) pairInput.focus({ preventScroll: true });
+  }
+  const submitPairingCode = () => {
     const saved = savePairingKey(globalThis.localStorage, pairInput.value);
     if (!saved) {
-      pairHint.textContent = tr("panel.pairing_code_invalid", "That isn't a pairing code. Copy the code (or the whole link) that comfyui-mcp printed for this pod.");
+      pairError.textContent = tr("panel.pairing_code_invalid", "That isn't a pairing code. Copy the code (or the whole link) that comfyui-mcp printed for this pod.");
+      pairError.hidden = false;
       return;
     }
     pairInput.value = "";
+    pairError.hidden = true;
+    pairFormOpen = false;
     lastPairingRefusal = null;
-    paintPairHint();
-    appendSystem(tr("panel.pairing_code_saved", "Pairing code saved for this pod. Click Connect to use its bridge."));
+    // Optimistic: the next advertisement read re-judges the new code, and a wrong one
+    // comes straight back as "mismatch".
+    pairRefusal = null;
+    pairWasProminent = false;
+    paintPairCard();
+    appendSystem(tr("panel.pairing_code_saved", "Pairing code saved for this pod."));
+    // The same path the Connect button takes, so pairing is the only step.
+    if (!client.isConnected()) void startMcpThenConnect();
+  };
+  pairSave.addEventListener("click", submitPairingCode);
+  pairInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitPairingCode();
+    }
+  });
+  // A pasted code or link that is already valid needs no second click.
+  pairInput.addEventListener("input", (e) => {
+    pairError.hidden = true;
+    if (e.inputType === "insertFromPaste" && normalizePairingCode(pairInput.value)) submitPairingCode();
+  });
+  pairToggle.addEventListener("click", () => {
+    pairFormOpen = true;
+    paintPairCard();
+    pairInput.focus({ preventScroll: true });
   });
 
-  advWrap.append(urlLabel, urlInput, pairLabel, pairRow, pairHint, sbWrap);
+  advWrap.append(urlLabel, urlInput, sbWrap);
   advWrap.hidden = true;
   const advToggle = document.createElement("button");
   advToggle.type = "button";
@@ -34653,7 +34765,7 @@ function buildPanel() {
   // popup's PROVIDER section — see buildModelPop. The elements stay defined (so
   // renderBackendChips/loadBackends keep working as the data source) but are no
   // longer shown in settings.
-  settingsBody.append(autostartWrap, btnRow, advToggle, advWrap, helpDiv);
+  settingsBody.append(pairCard, autostartWrap, btnRow, advToggle, advWrap, helpDiv);
   settingsBox.appendChild(settingsBody);
   // Lives in the header as a dropdown anchored under the status pill.
   header.appendChild(settingsBox);
@@ -44574,6 +44686,7 @@ function buildPanel() {
       });
       if (verdict.secure) bridgeSecretGate.markVerified(verdict.secure);
       else if (verdict.reason) notePairingRefusal(verdict.reason);
+      notePairingVerdict(verdict.secure ? null : verdict.reason);
       return {
         secure: verdict.secure,
         local: acceptableLoopbackBridgeUrl(local),
@@ -44593,7 +44706,7 @@ function buildPanel() {
     lastPairingRefusal = reason;
     const text = {
       unsigned: tr("panel.bridge_pairing_unsigned", "Refused the bridge advertised to this pod: it has no pairing proof, so it may not come from your comfyui-mcp. Update comfyui-mcp and open the pod via its pairing link."),
-      unpaired: tr("panel.bridge_pairing_unpaired", "This pod's panel isn't paired with your comfyui-mcp yet, so its advertised bridge isn't used. Open the pod via the pairing link comfyui-mcp printed, or paste the pairing code under Settings → Advanced → Pairing code."),
+      unpaired: tr("panel.bridge_pairing_unpaired", "This pod's panel isn't paired with your comfyui-mcp yet, so its advertised bridge isn't used. Open the pod via the pairing link comfyui-mcp printed, or paste the pairing code in the Connect menu (the status pill at the top of this panel)."),
       bad_sig: tr("panel.bridge_pairing_bad_sig", "Refused the bridge advertised to this pod: its pairing proof doesn't match this browser's pairing code. Your API keys were not sent. Re-open the pod via the pairing link comfyui-mcp printed."),
       no_crypto: tr("panel.bridge_pairing_no_crypto", "Can't verify the bridge advertised to this pod in this browser context, so it isn't used. Open the pod over https."),
     }[reason];

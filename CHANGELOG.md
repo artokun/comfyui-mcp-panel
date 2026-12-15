@@ -9,6 +9,9 @@ All notable changes to this project are documented here. This project adheres to
 ### Added
 - Media Manager: a **Media** button in the panel toolbar opens a thumbnail browser for ComfyUI's output folder (with subfolders and unsaved temp videos) and input folder. Filter by filename, folder, kind and date (last hour, today or a custom range), select with click, Shift-click and Ctrl/Cmd-click, and see the count and size of the selection. "Move to trash" moves the files into the folder's `.cmcp-trash` instead of deleting them, and the Trash tab restores them; "Empty trash" is the only permanent delete and works only from the ComfyUI page. Double-click a file for a large preview with arrow-key browsing, where Delete moves it to the trash with an Undo. The same server routes let comfyui-mcp list, trash and restore outputs, and when ComfyUI runs with `--enable-assets` a moved file's asset record is removed too (#2360)
 
+### Changed
+- Pairing a remote pod no longer means digging through Settings → Advanced. On an https pod the pairing code field now sits at the top of the Connect menu. When your comfyui-mcp is advertising a bridge this browser can't verify yet, the menu opens by itself with a large **Pair this ComfyUI with your comfyui-mcp** card. Paste the code or the whole pairing link and the panel pairs and connects in one step; Enter or the **Pair and connect** button does the same. If the saved code belongs to a different comfyui-mcp, the card says so and asks for the current one. Once paired it shrinks to one line, and it does not appear at all on local (non-https) pages, where pairing is never used.
+
 ## [0.15.188] - 2026-12-15
 
 ### Fixed
