@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+- The panel no longer opens, checks for or mentions other tools' login files (Claude, Codex, Gemini). The Comfy Registry flagged 0.15.184 as credential-exfiltration for those reads. Before it connects, the panel now treats sign-in for those three as unknown. The connected comfyui-mcp orchestrator reports whether you are signed in, and tells you how to sign in if a session can't authenticate (#2356).
+
 ## [0.15.187] - 2026-12-12
 
 ### Fixed
