@@ -6,6 +6,8 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.189] - 2026-12-15
+
 ### Fixed
 - When Grok creates a workflow during a turn, the tool result stays in the chat that requested it. The panel switches conversations when the turn finishes.
 
@@ -17,6 +19,9 @@ All notable changes to this project are documented here. This project adheres to
 ### Changed
 - The sidebar follows ComfyUI’s light and dark palette and adapts to the width of the dock. Tool calls show compact summaries with expandable details, and failures open automatically.
 - Search the model list from the keyboard, switch providers or effort levels in the same picker, and find conversation and connection controls in the header.
+
+- Redesign the ComfyUI Agent Panel and preview saved workflows (#2351)
+
 
 ## [0.15.188] - 2026-12-15
 
