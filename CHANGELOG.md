@@ -6,12 +6,15 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.188] - 2026-12-15
+
 ### Fixed
 - Keyword image search in the CivitAI browser works again. It used a MeiliSearch key, hard-coded in the panel's browser code, that CivitAI had revoked, so every keyword search failed; that key is also what got 0.15.184 flagged by the Comfy Registry scanner. Search now goes through the panel's CivitAI proxy to CivitAI's own keyless gallery search, and no search key ships with the pack. Signed out, CivitAI limits results to PG; signed in, your CivitAI browsing level applies. Keyword search on the Videos tab returns no results, because CivitAI's search does not index videos. The proxy also stops forwarding browser-supplied headers other than `Accept`, `Accept-Language` and `Content-Type`, so the browser can no longer attach credentials to proxied requests (#2357).
 
 ### Security
 - The panel no longer opens, checks for or mentions other tools' login files (Claude, Codex, Gemini). The Comfy Registry flagged 0.15.184 as credential-exfiltration for those reads. Before it connects, the panel now treats sign-in for those three as unknown. The connected comfyui-mcp orchestrator reports whether you are signed in, and tells you how to sign in if a session can't authenticate (#2356).
 - A remote pod's panel now uses an advertised `wss://` bridge only when it carries a pairing proof from the comfyui-mcp you paired with, and never sends your API keys over one that doesn't. Before, anyone who could reach the pod's ComfyUI could post their own bridge URL and receive the keys typed into the panel. Pair once per pod by opening the link `connect` prints (`https://<pod>/#cmcp-pair=<code>`; the code is removed from the address bar) or by pasting the code into Settings → Advanced → Pairing code. A bridge advertised by an older comfyui-mcp is refused with a message to update it. The credentials console is used only on this machine or the bridge's own host. Local bridges and a hand-typed Bridge URL are unchanged. Requires comfyui-mcp with artokun/comfyui-mcp#3070 (#2358)
+
 
 ## [0.15.187] - 2026-12-12
 
