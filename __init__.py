@@ -533,50 +533,18 @@ def _provider_cli(provider):
 
 
 def _provider_auth(provider):
-    """Whether a usable login/credential for the provider exists on disk.
+    """Advisory sign-in status for the panel's onboarding card.
 
-    Returns True/False, or None ("unknown") for Claude on macOS, whose token
-    lives in the login Keychain rather than a file we can cheaply read — callers
-    treat unknown as 'don't block' so a logged-in mac user isn't told to sign in.
-    Package-presence is NOT a signal: the only thing that distinguishes a usable
-    backend is an actual login."""
-    home = os.path.expanduser("~")
-    if provider == "claude":
-        # File-presence alone is NOT a login (#378): after `claude` signs out, or
-        # on a stale install, ~/.claude/.credentials.json can remain with an empty
-        # claudeAiOauth (accessToken/refreshToken both ""), and `claude auth
-        # status` reports loggedIn:false. Treating the bare file as ready made the
-        # panel offer Claude sessions that then failed authentication. Require a
-        # genuinely-present OAuth token.
-        credentials_path = os.path.join(home, ".claude", ".credentials.json")
-        if os.path.isfile(credentials_path):
-            try:
-                with open(credentials_path, encoding="utf-8") as credentials_file:
-                    oauth = json.load(credentials_file).get("claudeAiOauth", {})
-                # A usable token is a non-blank STRING; a whitespace-only value or
-                # a non-string (true / [..] / number) is not a real OAuth token and
-                # must not read as ready.
-                def _token(value):
-                    return isinstance(value, str) and value.strip() != ""
-
-                return _token(oauth.get("accessToken")) or _token(oauth.get("refreshToken"))
-            except (OSError, AttributeError, TypeError, ValueError):
-                # Unreadable / malformed / not-an-object → treat as not-signed-in
-                # rather than falsely ready.
-                return False
-        # macOS stores the OAuth token in Keychain — unreadable from here. Report
-        # unknown so a CLI-present mac user is taken as ready rather than nagged.
-        if sys.platform == "darwin":
-            return None
-        return False
-    if provider == "codex":
-        return os.path.isfile(os.path.join(home, ".codex", "auth.json"))
-    if provider == "gemini":
-        # The gemini CLI caches its Google OAuth (Code Assist) login at
-        # <home>/.gemini/oauth_creds.json (or GEMINI_CLI_HOME when set). A present
-        # creds file is the on-disk signal that a Google login exists.
-        gemini_home = environ.get("GEMINI_CLI_HOME") or home
-        return os.path.isfile(os.path.join(gemini_home, ".gemini", "oauth_creds.json"))
+    Returns True/False, or None ("unknown — don't block"). The pack never opens,
+    stats or names another tool's login/token files: sign-in status is the
+    orchestrator's to report. It runs on the machine that hosts the agents and
+    pushes per-backend readiness over the bridge, which the panel prefers over
+    this probe; a signed-out session is also caught there at connect time (the
+    model probe answers with a degraded ack that tells the user how to sign in).
+    So Claude, Codex and Gemini are always unknown here, and the CLI check alone
+    decides whether the panel offers them before the orchestrator has spoken."""
+    if provider in ("claude", "codex", "gemini"):
+        return None
     if provider == "antigravity":
         # The agy CLI keeps its Google login in the OS keyring — never read
         # keyring/token files from here. Report unknown when the CLI is
@@ -584,9 +552,10 @@ def _provider_auth(provider):
         # without the CLI there is nothing to be signed in to.
         return None if _antigravity_installed() else False
     if provider == "pi":
-        # Do not infer a credential from auth.json: it can be empty, malformed,
-        # stale, or name a provider that cannot run. The MCP's pi probe is the
-        # sole positive readiness authority; this local check is only advisory.
+        # Do not infer a credential from pi's own store: it can be empty,
+        # malformed, stale, or name a provider that cannot run. The MCP's pi
+        # probe is the sole positive readiness authority; this local check is
+        # only advisory.
         return None if _pi_installed() else False
     if provider == "ollama":
         # No login concept — a local daemon. Installed = usable; a stopped daemon
@@ -597,11 +566,12 @@ def _provider_auth(provider):
 
 def _provider_state(provider):
     """Per-provider readiness for the panel onboarding flow. `ready` = CLI on
-    PATH AND a login exists; `cli`/`auth` are reported separately so the panel
-    can tell 'install the CLI' apart from 'sign in'; `auth` is null when unknown
-    (macOS Keychain). Unknown-with-cli normally counts as ready, except pi: its
-    multi-provider credential sources are ready only after the orchestrator's
-    authoritative probe."""
+    PATH AND a login is not known to be missing; `cli`/`auth` are reported
+    separately so the panel can tell 'install the CLI' apart from 'sign in';
+    `auth` is null when unknown (always, for the login-based CLIs — sign-in is
+    the orchestrator's to report). Unknown-with-cli normally counts as ready,
+    except pi: its multi-provider credential sources are ready only after the
+    orchestrator's authoritative probe."""
     if provider == "ollama":
         cli = _ollama_installed()
     elif provider == "antigravity":
