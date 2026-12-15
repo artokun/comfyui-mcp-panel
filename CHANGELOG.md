@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+- Media Manager: video tiles now show a real frame instead of a camera icon, with the clip's length in the corner. Move the pointer left to right across a video tile to scrub through it, with a progress bar and a position readout; move away and it returns to the thumbnail. Both are made in your browser on demand from the file ComfyUI already serves, so nothing is generated or stored on the server. Thumbnails load for the tiles on screen first, at most four at a time, and are kept in memory while the Media Manager is open so scrolling back does not download them again. A video the browser cannot decode (ProRes `.mov`, for example) keeps the icon.
+
 ## [0.15.189] - 2026-12-15
 
 ### Fixed
