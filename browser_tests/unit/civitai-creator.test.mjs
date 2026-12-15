@@ -1,5 +1,5 @@
 // Unit tests for the CivitAI creator filter plumbing (cmcp-civitai.js):
-// Meili escaping order, the /v1/models query×username API quirk, leaderboard
+// semantic-search username threading, the /v1/models query×username API quirk, leaderboard
 // parsing, /v1/creators search shaping, and username threading into every
 // query the explorer makes.
 import { test } from "node:test";
@@ -28,15 +28,6 @@ const modelItem = (name) => ({
   modelVersions: [{ baseModel: "SDXL 1.0", images: [{ url: "u1", nsfwLevel: 1 }], files: [] }],
 });
 
-test("escapeMeili escapes backslashes FIRST, then quotes", () => {
-  // the other order would re-escape the quote escaping and let a trailing
-  // backslash break out of the quoted filter string
-  assert.equal(CivitaiClient.escapeMeili('a\\b"c'), 'a\\\\b\\"c');
-  assert.equal(CivitaiClient.escapeMeili('end\\'), "end\\\\");
-  assert.equal(CivitaiClient.escapeMeili('"'), '\\"');
-  assert.equal(CivitaiClient.escapeMeili("plain"), "plain");
-});
-
 test("filters: username participates in defaults + dirtiness", () => {
   assert.equal(DEFAULT_FILTERS.username, null);
   assert.equal(filtersDirty({ ...DEFAULT_FILTERS }), false);
@@ -54,15 +45,45 @@ test("fetchFeed threads username into /v1/images", async () => {
   assert.equal(new URL(calls[0].url).searchParams.has("username"), false);
 });
 
-test("searchMedia adds an escaped user.username Meili filter", async () => {
-  const { client, calls } = stub({ results: [{ hits: [] }] });
+test("searchMedia threads username into the semantic search usernames filter", async () => {
+  const { client, calls } = stub({ result: { data: { json: { items: [], nextCursor: null } } } });
   await client.searchMedia("cat", { username: 'we"ird\\name' });
-  const filter = calls[0].body.queries[0].filter;
-  assert.ok(filter.includes('user.username = "we\\"ird\\\\name"'),
-    JSON.stringify(filter));
+  const url = new URL(calls[0].url);
+  assert.equal(url.pathname, "/api/trpc/semanticImageSearch.search");
+  const input = JSON.parse(url.searchParams.get("input")).json;
+  // Sent as a JSON value, not spliced into a filter string — no escaping to get wrong.
+  assert.deepEqual(input.usernames, ['we"ird\\name']);
+  assert.equal(input.query, "cat");
   calls.length = 0;
   await client.searchMedia("cat", {});
-  assert.ok(!calls[0].body.queries[0].filter.some((f) => f.startsWith("user.username")));
+  assert.equal("usernames" in JSON.parse(new URL(calls[0].url).searchParams.get("input")).json, false);
+});
+
+test("searchMedia maps type/levels/cursor and returns the server cursor", async () => {
+  const { client, calls } = stub({
+    result: { data: { json: { items: [{ id: 7, url: "c8f0b4d6-056b-4115-9698-2964d2c54b89", type: "video", nsfwLevel: 1, user: { username: "u" } }], nextCursor: 104 } } },
+  });
+  const page = await client.searchMedia("dance", { type: "video", levels: [1, 2], cursor: 3 });
+  const spec = calls[0];
+  assert.equal(spec.method, "GET");
+  assert.equal(spec.auth, true, "signed-in browsing level must apply");
+  const input = JSON.parse(new URL(spec.url).searchParams.get("input")).json;
+  assert.deepEqual(input.types, ["video"]);
+  assert.equal(input.browsingLevel, 3);
+  assert.equal(input.cursor, 3);
+  assert.equal(page.nextCursor, 104);
+  assert.equal(page.items[0].id, 7);
+  assert.equal(page.items[0].author, "u");
+  assert.equal(page.items[0].uuid, "c8f0b4d6-056b-4115-9698-2964d2c54b89");
+});
+
+test("_uuid finds the uuid segment of a CDN url without a hard-coded account path", () => {
+  const { client } = stub({});
+  const id = "c8f0b4d6-056b-4115-9698-2964d2c54b89";
+  assert.equal(client._uuid(`https://image.civitai.com/someAccount/${id}/width=450/x.jpeg`), id);
+  assert.equal(client._uuid(id), id);
+  // non-uuid layout: segment before the file name, as before
+  assert.equal(client._uuid("https://cdn/a/b/name.jpeg"), "b");
 });
 
 test("fetchModels QUIRK: query+username sends only username, filters keyword client-side", async () => {

@@ -28,42 +28,43 @@ import { test, expect } from './fixtures/panelTest'
 // selects which ids come back so a later "page" can carry a target that the
 // first page didn't (the scroll/append-highlight case).
 //
-// panel#793 — this used to emit the REST `/v1/images` shape,
-// `{ items, metadata: { nextCursor } }`. The panel does not call that endpoint
-// for a keyword search; it POSTs CivitAI's Meilisearch:
+// panel#793 — the envelope must match what the panel's keyword search reads.
+// Keyword media search calls CivitAI's keyless tRPC endpoint
 //
-//     https://search-new.civitai.com/multi-search
+//     https://civitai.red/api/trpc/semanticImageSearch.search
 //
-// and reads `data.results[0].hits` (cmcp-civitai.js:925 → `_fromMeili`). The
-// stub therefore answered every search with a body the reader found no hits in,
-// so the grid stayed on its spinner with zero cards and all five specs here
-// failed waiting for a card that could never render. The ITEM fields were right
-// all along — only the envelope was stale.
+// and reads `result.data.json.{items,nextCursor}` (cmcp-civitai.js searchMedia →
+// `_fromMeili`). (It used to POST MeiliSearch's multi-search with a hard-coded
+// key and read `results[0].hits`; that key was revoked upstream and the literal
+// got the pack flagged by the registry scanner.) A body in any other envelope
+// leaves the grid on its spinner with zero cards.
 function imagesPage(ids: number[]) {
   return {
-    results: [
-      {
-        hits: ids.map((id) => ({
-          id,
-          url: `https://cdn/${id}.jpeg`,
-          type: 'image',
-          width: 512,
-          height: 512,
-          nsfwLevel: 1,
-          username: `user${id}`,
-          stats: { likeCount: id },
-          meta: { prompt: `prompt for ${id}` }
-        }))
+    result: {
+      data: {
+        json: {
+          items: ids.map((id) => ({
+            id,
+            url: `https://cdn/${id}.jpeg`,
+            type: 'image',
+            width: 512,
+            height: 512,
+            nsfwLevel: 1,
+            username: `user${id}`,
+            stats: { likeCount: id },
+            meta: { prompt: `prompt for ${id}` }
+          })),
+          nextCursor: ids[ids.length - 1]
+        }
       }
-    ]
+    }
   }
 }
 
-/** An exhausted feed. Meili carries no cursor, so "no more results" is an empty
- *  hit list — the job `metadata.nextCursor: null` used to do. Without it the
- *  stub replays its last page forever and the grid fills with duplicates of the
- *  same id, which makes a `[data-id=N]` locator ambiguous. */
-const EXHAUSTED = { results: [{ hits: [] as unknown[] }] }
+/** An exhausted feed: no items and a null cursor. Without it the stub replays
+ *  its last page forever and the grid fills with duplicates of the same id,
+ *  which makes a `[data-id=N]` locator ambiguous. */
+const EXHAUSTED = { result: { data: { json: { items: [] as unknown[], nextCursor: null } } } }
 
 async function stubCivitai(page: import('@playwright/test').Page, pages: Record<string, unknown>[]) {
   let call = 0

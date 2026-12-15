@@ -110,6 +110,16 @@ jobs:
           python -m py_compile py/model_download.py
           python browser_tests/unit/test_model_download_route.py
 
+      # The CivitAI proxy's guards: the /api host + browser-header allow-lists
+      # (no browser-supplied credential reaches upstream), the /media URL shape,
+      # and the /download redirect SSRF guard. Same aiohttp-only harness.
+      - name: CivitAI proxy route tests (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python browser_tests/unit/test_civitai_proxy.py
+          python browser_tests/unit/test_civitai_api_route.py
+          python browser_tests/unit/test_civitai_download_route.py
+
       # comfy-cli parity: publishing already WARNS that "we will soon disable
       # exec and eval, and multiple statements in a single line" — when that
       # becomes a hard error it breaks `Publish to Comfy Registry`, i.e. we

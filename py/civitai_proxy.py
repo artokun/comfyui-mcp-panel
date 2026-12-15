@@ -40,8 +40,10 @@ _API_HEADERS = {
     ),
     "Referer": "https://civitai.red/",
 }
-_CDN_BASE = "https://image.civitai.com"
-_CDN_KEY = "xG1nkqKTMzGDvpLrqFT7WA"
+# CivitAI's public image location — the same base its own site publishes as
+# NEXT_PUBLIC_IMAGE_LOCATION and that appears in every image URL it serves. The
+# path segment is the image host's public account path, not a credential.
+_CDN_BASE = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA"
 # Model-version file download endpoint. A module constant (not an inline literal)
 # so the aiohttp-level integration test can point it at a local mock server.
 _DOWNLOAD_BASE = "https://civitai.red/api/download/models/"
@@ -88,11 +90,30 @@ def _proxy_error(web, message, status, retryable=False):
 _ALLOWED_HOSTS = frozenset(
     {
         "civitai.red",
-        "search-new.civitai.com",
         "image.civitai.com",
         "auth.civitai.com",
     }
 )
+
+# Request headers the BROWSER may contribute to a proxied /api call. Everything
+# else in the spec's ``headers`` is dropped: the browser must never be able to
+# supply a credential (Authorization, Cookie, an API-key header) or retarget the
+# request (Host), and it must never override the bot-gate headers this module
+# sets. The OAuth bearer is attached server-side by _authed_headers alone.
+_BROWSER_HEADER_ALLOWLIST = frozenset({"accept", "accept-language", "content-type"})
+
+
+def _browser_headers(extra):
+    """The subset of browser-supplied headers that may be forwarded upstream."""
+    if not isinstance(extra, dict):
+        return {}
+    return {
+        k: v
+        for k, v in extra.items()
+        if isinstance(k, str)
+        and isinstance(v, str)
+        and k.lower() in _BROWSER_HEADER_ALLOWLIST
+    }
 
 _OAUTH_CLIENT_ID = "1913e640-a9f7-4a4e-ae14-844d3b347555"  # public native client, no secret
 # UserRead(1) | MediaRead(32) | CollectionsRead(131072) | CollectionsWrite(262144)
@@ -303,7 +324,7 @@ def register(routes, web):
         if not isinstance(url, str) or not _host_ok(url):
             return _proxy_error(web, "that URL host is not on the CivitAI allow-list", 400)
         method = (spec.get("method") or "GET").upper()
-        extra = spec.get("headers") if isinstance(spec.get("headers"), dict) else {}
+        extra = _browser_headers(spec.get("headers"))
         body = spec.get("body")
 
         async with _session() as session:
@@ -375,7 +396,7 @@ def register(routes, web):
         ext = request.query.get("ext", "jpeg")
         if not uuid:
             return web.Response(status=400, text="uuid required")
-        url = "{}/{}/{}/{}/x.{}".format(_CDN_BASE, _CDN_KEY, uuid, transform, ext)
+        url = "{}/{}/{}/x.{}".format(_CDN_BASE, uuid, transform, ext)
         async with _session() as session:
             try:
                 async with session.get(url, headers=_API_HEADERS) as resp:
