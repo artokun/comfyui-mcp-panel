@@ -59,6 +59,7 @@ test('a ready Kimi K3 (moonshot) backend renders a "Kimi K3" provider chip with 
     // in a single pass before any reconnect can detach it.
     await panel.page.waitForTimeout(400)
     await panel.root.locator('.cmcp-chip').first().click()
+    await panel.root.locator('.cmcp-model-nav [data-view="provider"]').click()
     const kimiK3 = panel.root
       .locator('.cmcp-popover-item.cmcp-provider')
       .filter({ hasText: 'Kimi K3' })

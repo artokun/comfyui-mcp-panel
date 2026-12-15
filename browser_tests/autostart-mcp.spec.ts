@@ -1,39 +1,27 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-
 import { expect, test } from './fixtures/panelTest'
+import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 test.use({ panelAutostartMcp: true })
 
-const REVIEWED_SOURCES = new Map([
-  ['js/comfyui-mcp-panel.js', readFileSync(resolve('web/js/comfyui-mcp-panel.js'), 'utf8')],
-  ['js/cmcp-modal.js', readFileSync(resolve('web/js/cmcp-modal.js'), 'utf8')],
-  ['js/lib/mcp-autostart-policy.js', readFileSync(resolve('web/js/lib/mcp-autostart-policy.js'), 'utf8')],
-  ['js/lib/provider-autoselect.js', readFileSync(resolve('web/js/lib/provider-autoselect.js'), 'utf8')],
-])
-
 test.beforeEach(async ({ context }) => {
-  // The running ComfyUI may point at the main checkout. Serve every changed
-  // module from this worktree so this gate cannot accidentally exercise stale JS.
-  for (const [suffix, body] of REVIEWED_SOURCES) {
-    const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    await context.route(new RegExp(`/extensions/[^/]+/${escaped}(?:\\?.*)?$`), (route) =>
-      route.fulfill({ contentType: 'text/javascript', body })
-    )
-  }
+  // Serve the panel and its imported modules from the same checkout.
+  await routeWorktreeSource(context)
 })
 
 test('panel-open autostart asks the companion once and connects after MCP appears', async ({
   page,
   panel,
+  mockBridge,
 }) => {
   let bridgeRunning = false
   let startCalls = 0
 
   // These handlers are registered after the fixture's hermetic defaults and
   // therefore narrow this one spec to the autostart behavior under test.
+  // A pinned custom URL bypasses launcher startup. Advertise this test's
+  // ephemeral bridge only once the mock launcher has actually started it.
   await page.route('**/comfyui_mcp_panel/status*', (route) =>
-    route.fulfill({ json: { running: bridgeRunning } })
+    route.fulfill({ json: { running: bridgeRunning, bridge_url: bridgeRunning ? mockBridge.url : undefined } })
   )
   await page.route('**/comfyui_mcp_panel/launcher/start*', (route) => {
     startCalls += 1

@@ -59,6 +59,7 @@ test('a ready GLM (z.ai) backend renders a "GLM (z.ai)" provider chip with its h
     // single pass before any reconnect can detach it.
     await panel.page.waitForTimeout(400)
     await panel.root.locator('.cmcp-chip').first().click()
+    await panel.root.locator('.cmcp-model-nav [data-view="provider"]').click()
     const glm = panel.root
       .locator('.cmcp-popover-item.cmcp-provider')
       .filter({ hasText: 'GLM (z.ai)' })

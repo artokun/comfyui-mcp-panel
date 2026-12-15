@@ -7,7 +7,7 @@
  * web/js/comfyui-mcp-panel.js only needs fixing in one place.
  *
  * Selector reference (from web/js/comfyui-mcp-panel.js):
- *   - sidebar tab id .............. "comfyui-mcp.agent"  (button class
+ *   - sidebar tab id .............. "comfyui-mcp.agent"  (data-testid or class
  *                                    "comfyui-mcp.agent-tab-button")
  *   - panel root .................. .cmcp-root
  *   - status pill (button) ........ .cmcp-status   (state word as text)
@@ -114,7 +114,7 @@ export class PanelPage {
     if (await this.root.isVisible().catch(() => false)) return
     // The tab registers a beat after window.app is ready — wait for the button.
     const tabButton = this.page.locator(
-      `[class~="${SIDEBAR_TAB_ID}-tab-button"]`
+      `[data-testid="${SIDEBAR_TAB_ID}-tab-button"], [class~="${SIDEBAR_TAB_ID}-tab-button"]`
     )
     await tabButton
       .first()
@@ -250,7 +250,8 @@ export class PanelPage {
   }
 
   async waitForStatus(state: PanelStatus, timeout = 20_000): Promise<void> {
-    await expect(this.statusPill).toContainText(state, { timeout })
+    // A substring match for 'connected' also accepts 'disconnected'.
+    await expect(this.statusPill).toHaveText(state, { timeout })
   }
 
   /** Type a message into the composer and submit it (Enter). */

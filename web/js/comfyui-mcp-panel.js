@@ -555,6 +555,8 @@ import { managerRequestInit } from "./lib/manager-request-init.js";
 import { composerOwnsKey } from "./lib/composer-keys.js";
 import { awaitAdvertisedRoute } from "./lib/route-settle.js";
 import { THEME_BRIDGE_CSS } from "./lib/theme-bridge.js";
+import { PANEL_CONTROLS_CSS } from "./lib/panel-styles.js";
+import { canPreviewWorkflow, drawWorkflowPreview } from "./lib/workflow-preview.js";
 import {
   createServerDownloadQueue,
   installMissingModelDownloads,
@@ -3296,7 +3298,7 @@ const DOCS_URL = "https://comfyui-mcp.artokun.io/docs";
 // could never catch the real failure, that set-version.mjs was not run at all,
 // since one script writes them together. That is how 0.15.86..0.15.96 shipped
 // still announcing 0.15.85.
-const PANEL_VERSION = "0.15.188";
+const PANEL_VERSION = "0.15.189";
 
 // #1269 — ONE panel bundle per page, arbitrated AT MODULE SCOPE, before either
 // copy's registration polling can run. Two installs of this pack (a git clone at
@@ -32034,102 +32036,10 @@ const PANEL_CSS = `
   color: var(--p-text-color, #fff);
   background: var(--p-content-background, #18181b);
 }
-.cmcp-header {
-  display: flex; align-items: center; gap: 0.5rem;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--p-content-border-color, #3f3f46);
-}
-/* The wordmark is ~4.9:1, so pin the HEIGHT and let width follow — the old
-   square 20x20 rule would squash it. max-width keeps it from crowding the
-   header actions on a narrow sidebar. */
-.cmcp-logo { height: 20px; width: auto; max-width: 148px; flex: none; object-fit: contain; display: block; }
-.cmcp-status { display: flex; align-items: center; gap: 0.375rem; margin-left: auto;
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); color: var(--p-text-muted-color, #a1a1aa); }
-.cmcp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--p-red-400, #f87171); flex: none; }
-.cmcp-dot.connected { background: var(--p-green-400, #4ade80); }
-.cmcp-dot.connecting { background: var(--p-yellow-400, #facc15); animation: cmcp-pulse 1.2s ease-in-out infinite; }
 @keyframes cmcp-pulse { 50% { opacity: 0.3; } }
 .cmcp-spin i { animation: cmcp-spin 0.8s linear infinite; }
 @keyframes cmcp-spin { to { transform: rotate(360deg); } }
 
-/* ---- second header row: agent-feed gates + (soon) explorers ---- */
-/* Slightly tinted vs the header so it reads as a distinct utility strip. */
-.cmcp-toolbar {
-  display: flex; align-items: center; gap: 0.375rem;
-  padding: 0.3125rem 0.75rem;
-  background: color-mix(in srgb, var(--p-surface-800, #27272a) 55%, transparent);
-  border-bottom: 1px solid var(--p-content-border-color, #3f3f46);
-}
-.cmcp-toolbtn {
-  display: inline-flex; align-items: center; gap: 0.3125rem;
-  background: transparent; border: none; cursor: pointer;
-  border-radius: var(--p-border-radius-sm, 4px);
-  padding: 0.25rem 0.5rem;
-  font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462);
-  color: var(--p-text-muted-color, #a1a1aa);
-  transition: background 0.15s, color 0.15s;
-}
-.cmcp-toolbtn:hover { background: var(--p-surface-700, #3f3f46); color: var(--p-text-color, #fff); }
-.cmcp-toolbtn .pi { font-size: var(--cmcp-fs, 0.8125rem); }
-.cmcp-toolbtn svg { width: 13px; height: 13px; display: block; }
-/* Icon-only variant (Deafen/Blind): the label span stays in the DOM — state
-   copy still flows into it for screen readers / the find-icon logic — but is
-   visually hidden; tooltips + the ear-slash / eye-slash glyphs and the tint
-   below carry the state for sighted users. */
-.cmcp-toolbtn.cmcp-toolbtn-iconic { padding: 0.25rem 0.375rem; }
-.cmcp-toolbtn.cmcp-toolbtn-iconic span {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
-}
-.cmcp-toolbtn.cmcp-toolbtn-iconic .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.1538); }
-.cmcp-toolbtn.cmcp-toolbtn-iconic svg { width: 15px; height: 15px; }
-/* Active tab: the four surface buttons ARE the tab bar (issue #124) — the open
-   one gets the themed toggled state (inverts light/dark via the primary tokens). */
-.cmcp-toolbtn.cmcp-toolbtn-active {
-  background: var(--p-primary-color, #3a7bd5);
-  color: var(--p-primary-contrast-color, #fff);
-}
-.cmcp-toolbtn.cmcp-toolbtn-active:hover { background: var(--p-primary-color, #3a7bd5); color: var(--p-primary-contrast-color, #fff); }
-/* Responsive tab bar: under 400px the toolbar collapses its labels to icons only
-   (container query on the bar's OWN width, so a narrow docked/sidebar pane
-   collapses even on a wide screen). Mirrors the iconic Deafen/Blind hide. */
-.cmcp-toolbar { container-type: inline-size; }
-@container (max-width: 400px) {
-  .cmcp-toolbar .cmcp-toolbtn span {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-    clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
-  }
-  .cmcp-toolbar .cmcp-toolbtn { padding: 0.25rem 0.375rem; }
-}
-/* Engaged gates get a colored tint so their state is readable at a glance. */
-.cmcp-toolbtn.gate-on-deafen { color: var(--p-red-400, #f87171); }
-.cmcp-toolbtn.gate-on-deafen svg { animation: cmcp-pulse 1s ease-in-out infinite; }
-.cmcp-toolbtn.gate-on-blind { color: var(--p-amber-400, #fbbf24); }
-.cmcp-toolbtn:disabled, .cmcp-toolbtn[data-soon] {
-  opacity: 0.38; cursor: default;
-}
-.cmcp-toolbtn[data-soon]:hover { background: transparent; color: var(--p-text-muted-color, #a1a1aa); }
-
-.cmcp-settings {
-  margin: 0.625rem 0.75rem 0;
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-radius: var(--p-border-radius-lg, 8px);
-  background: var(--p-surface-800, #27272a);
-}
-.cmcp-settings > summary {
-  padding: 0.5rem 0.75rem; cursor: pointer; user-select: none;
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); font-weight: 600; color: var(--p-text-muted-color, #a1a1aa);
-  list-style: none; display: flex; align-items: center; gap: 0.375rem;
-}
-.cmcp-settings > summary::before { content: "▸"; transition: transform 0.15s; }
-.cmcp-settings[open] > summary::before { transform: rotate(90deg); }
-/* A collapsed disclosure caret points AT the text it would reveal, which is leftwards in
-   Arabic and Persian; CSS content cannot go through tr(), so mirror it here. The open state
-   points down in both directions, so it keeps the plain rotation. */
-[dir="rtl"] .cmcp-settings > summary::before { transform: scaleX(-1); }
-[dir="rtl"] .cmcp-settings[open] > summary::before { transform: rotate(90deg); }
-.cmcp-settings-body { padding: 0 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; }
-.cmcp-label { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); color: var(--p-text-muted-color, #a1a1aa); }
 .cmcp-input {
   width: 100%; box-sizing: border-box;
   padding: var(--p-form-field-padding-y, 0.5rem) var(--p-form-field-padding-x, 0.75rem);
@@ -32167,8 +32077,9 @@ const PANEL_CSS = `
   overflow: hidden;
 }
 .cmcp-log {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.75rem;
-  display: flex; flex-direction: column; gap: 0.5rem;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem var(--cmcp-gutter);
+  line-height: 1.55;
 }
 /* #1801 — keep the long-lived transcript out of canvas-adjacent reflow/paint.
    The feed's direct children are one message each (bubbles, tool/question cards,
@@ -32180,26 +32091,8 @@ const PANEL_CSS = `
 .cmcp-log > :not(.cmcp-empty) {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
+  flex-shrink: 0; min-width: 0;
 }
-.cmcp-empty {
-  margin: auto; text-align: center; max-width: 230px;
-  color: var(--p-text-muted-color, #a1a1aa);
-}
-.cmcp-empty .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 2.1538); display: block; margin-bottom: 0.5rem; opacity: 0.5; }
-.cmcp-empty-title { font-weight: 600; color: var(--p-text-color, #fff); margin-bottom: 0.25rem; }
-.cmcp-examples { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.875rem; text-align: left; }
-.cmcp-example {
-  display: flex; align-items: center; gap: 0.5rem; width: 100%; box-sizing: border-box;
-  padding: 0.4375rem 0.625rem; cursor: pointer; font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231);
-  color: var(--p-text-color, #fff); text-align: left;
-  background: var(--p-surface-800, #27272a);
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-radius: var(--p-border-radius-md, 6px);
-  transition: border-color 0.15s, background 0.15s;
-}
-.cmcp-example:hover { border-color: var(--p-primary-color, #60a5fa); background: var(--p-surface-700, #3f3f46); }
-.cmcp-example .pi { font-size: var(--cmcp-fs, 0.8125rem); margin: 0; opacity: 1; color: var(--p-primary-color, #60a5fa); flex: none; }
-
 /* Provider onboarding card — shown only when NEITHER provider is signed in. */
 .cmcp-onboard {
   margin: 0.75rem; padding: 0.75rem 0.875rem;
@@ -32228,29 +32121,47 @@ const PANEL_CSS = `
 .cmcp-onboard-step { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); color: var(--p-text-muted-color, #a1a1aa); }
 
 .cmcp-bubble {
-  padding: 0.5rem 0.75rem; max-width: 92%;
-  border-radius: var(--p-border-radius-lg, 8px);
-  white-space: pre-wrap; word-wrap: break-word;
-  animation: cmcp-in 0.18s ease-out;
+  white-space: pre-wrap; overflow-wrap: anywhere; animation: cmcp-in 0.15s ease-out;
 }
-@keyframes cmcp-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes cmcp-in { from { opacity: 0; transform: translateY(3px); } }
 .cmcp-bubble.user {
-  align-self: flex-end;
-  position: relative; /* anchor for the absolute hover edit button (no reflow) */
-  background: var(--p-highlight-background, rgba(96,165,250,0.16));
-  border: 1px solid color-mix(in srgb, var(--p-primary-color, #60a5fa), transparent 70%);
+  position: relative; align-self: flex-end; max-width: 90%;
+  padding: 0.5625rem 0.75rem; border-radius: var(--cmcp-radius-lg);
+  background: var(--cmcp-tint); color: var(--cmcp-ink);
 }
-/* Hover edit/rollback button — absolute to the LEFT so it never reflows text. */
+.cmcp-bubble.user:has(.cmcp-workflow-version[open]) { width: 100%; }
+.cmcp-bubble.user:has(.cmcp-edit-btn) { padding-inline-end: 2rem; }
+/* Paint containment clips actions outside a bubble, so reserve a small inset
+   for the edit button. The target stays reachable on touch and by keyboard. */
 .cmcp-edit-btn {
-  position: absolute; left: -1.75rem; top: 0.1rem;
-  width: 1.4rem; height: 1.4rem; padding: 0; border-radius: 5px;
-  display: flex; align-items: center; justify-content: center;
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  background: var(--p-surface-800, #27272a); color: var(--p-text-muted-color, #a1a1aa);
-  cursor: pointer; opacity: 0; transition: opacity 0.12s, color 0.12s; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615);
+  position: absolute; inset-inline-end: 0.25rem; top: 0.375rem;
+  width: 1.5rem; height: 1.5rem; padding: 0; border-radius: var(--cmcp-radius);
+  display: flex; align-items: center; justify-content: center; border: 0;
+  background: none; color: var(--cmcp-muted); cursor: pointer; font-size: var(--cmcp-label);
 }
-.cmcp-bubble.user:hover .cmcp-edit-btn { opacity: 1; }
-.cmcp-edit-btn:hover { color: var(--p-primary-color, #60a5fa); border-color: var(--p-primary-color, #60a5fa); }
+.cmcp-edit-btn:hover { color: var(--cmcp-ink); background: var(--cmcp-hover); }
+.cmcp-workflow-version { display: block; margin-top: 0.4375rem; white-space: normal; }
+.cmcp-workflow-label {
+  color: var(--cmcp-muted); display: flex; align-items: center; gap: 0.375rem;
+  font-size: var(--cmcp-caption); line-height: 1.55; list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+summary.cmcp-workflow-label { cursor: pointer; }
+summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
+.cmcp-workflow-label .pi { font-size: var(--cmcp-label); }
+.cmcp-workflow-label .pi-angle-down { margin-inline-start: auto; }
+.cmcp-workflow-version[open] .pi-angle-down { transform: rotate(180deg); }
+.cmcp-workflow-map {
+  display: block; width: 100%; height: 8rem; margin-block: 0.5rem 0.25rem;
+  border-radius: var(--cmcp-radius); background: var(--cmcp-base);
+  background-image: radial-gradient(var(--cmcp-line) 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+.cmcp-workflow-map path { stroke: var(--cmcp-accent); fill: none; vector-effect: non-scaling-stroke; stroke-width: 1.25; }
+.cmcp-workflow-map rect { stroke: var(--p-surface-600, #555); fill: var(--cmcp-hover); vector-effect: non-scaling-stroke; }
+.cmcp-workflow-map .cmcp-node-bar { fill: var(--cmcp-accent); stroke: none; }
+.cmcp-workflow-map text { fill: var(--cmcp-ink); text-anchor: middle; dominant-baseline: central; }
+.cmcp-workflow-version small { display: block; color: var(--cmcp-muted); font-size: var(--cmcp-caption); }
 /* Rollback modal */
 .cmcp-modal-overlay {
   position: absolute; inset: 0; z-index: 50; display: flex; align-items: center;
@@ -32331,8 +32242,26 @@ const PANEL_CSS = `
    (#818). Images open the lightbox on click, but a video's own surface is owned
    by its native controls, so only videos carry the ⛶ button. */
 .cmcp-imgcard { position: relative; }
+.cmcp-bubble.agent:is(.cmcp-imgcard, .cmcp-audiocard, .cmcp-filecard) {
+  border: 1px solid var(--cmcp-line); border-radius: var(--cmcp-radius-lg);
+  background: var(--cmcp-surface); overflow: hidden;
+}
+.cmcp-bubble.cmcp-imgcard > img {
+  margin-inline: auto; max-height: min(30rem, 55cqh); object-fit: contain; border-radius: 0;
+}
+.cmcp-media-caption, .cmcp-audio-caption {
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.4375rem 0.625rem;
+  font-size: var(--cmcp-caption); color: var(--cmcp-muted); overflow-wrap: anywhere;
+}
+.cmcp-media-caption .pi { font-size: var(--cmcp-fs); color: var(--cmcp-accent); }
+.cmcp-media-caption small { flex: none; margin-inline-start: auto; font: inherit; font-variant-numeric: tabular-nums; }
+.cmcp-media-caption small:empty { display: none; }
+@container cmcp (max-width: 18rem) {
+  .cmcp-media-caption { flex-wrap: wrap; }
+  .cmcp-media-caption small { margin-inline-start: 0; }
+}
 .cmcp-media-tools {
-  position: absolute; top: 0.4rem; right: 0.4rem; z-index: 2;
+  position: absolute; top: 0.4rem; inset-inline-end: 0.4rem; z-index: 2;
   display: flex; gap: 0.25rem;
 }
 .cmcp-media-expand, .cmcp-media-collapse {
@@ -32343,7 +32272,10 @@ const PANEL_CSS = `
 }
 .cmcp-imgcard:hover .cmcp-media-expand, .cmcp-media-expand:focus-visible,
 .cmcp-imgcard:hover .cmcp-media-collapse, .cmcp-media-collapse:focus-visible { opacity: 1; }
-.cmcp-media-expand:hover, .cmcp-media-collapse:hover { background: var(--p-primary-color, #3a7bd5); }
+.cmcp-media-expand:hover, .cmcp-media-collapse:hover { background: #2563d9; }
+@media (hover: none) {
+  .cmcp-media-expand, .cmcp-media-collapse { opacity: 1; }
+}
 /* The cluster is a hover target over the top-right corner of every card, and an
    image card is click-to-zoom — so the box itself must not take clicks meant for
    the picture. Only the buttons in it do. */
@@ -32369,10 +32301,8 @@ const PANEL_CSS = `
 .cmcp-imgcard.cmcp-media-collapsed .cmcp-media-collapse { opacity: 1; }
 .cmcp-media-stub {
   display: none; align-items: center; gap: 0.4rem; cursor: pointer;
-  min-height: 1.8rem; padding: 0.35rem 2.6rem 0.35rem 0.55rem; border-radius: 6px;
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); color: var(--p-text-muted-color, #a1a1aa);
-  background: var(--p-content-hover-background, #2a2a2e);
-  border: 1px dashed var(--p-content-border-color, #3f3f46);
+  min-height: 2.625rem; padding-inline: 0.625rem 2.625rem;
+  font-size: var(--cmcp-caption); color: var(--cmcp-muted);
 }
 .cmcp-imgcard.cmcp-media-collapsed .cmcp-media-stub { display: flex; }
 /* The stub already names the file — a caption under it would say it twice. */
@@ -32383,10 +32313,8 @@ const PANEL_CSS = `
    kind the panel can neither draw nor play. Neither is a .cmcp-imgcard: the
    lightbox gallery collects those and renders every member as image/video. */
 .cmcp-audiocard audio { width: 100%; display: block; }
-.cmcp-filecard {
-  border: 1px solid var(--p-content-border-color, #3f3f46); border-radius: 6px;
-  padding: 0.5rem 0.6rem; background: var(--p-surface-800, #27272a);
-}
+.cmcp-bubble.agent.cmcp-filecard { padding: 0.625rem; }
+.cmcp-file-hint { font-size: var(--cmcp-caption); color: var(--cmcp-muted); margin-top: 0.25rem; }
 .cmcp-file-open {
   color: var(--p-primary-color, #60a5fa); text-decoration: none; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9846);
   word-break: break-all;
@@ -32402,6 +32330,15 @@ const PANEL_CSS = `
      margins below handle the rhythm. */
   white-space: normal;
 }
+/* Speaker labels are presentation only. Keep the original transcript text
+   intact for selection, command replay and legacy chat exports. */
+.cmcp-agent-copy:not(.cmcp-agent-copy + .cmcp-agent-copy)::before {
+  content: attr(data-speaker); display: block; margin-bottom: 0.25rem; color: var(--cmcp-accent);
+  font-size: var(--cmcp-label); font-weight: 600;
+}
+.cmcp-agent-copy + .cmcp-agent-copy { margin-top: -0.35rem; }
+.cmcp-reply > :first-child { margin-top: 0; }
+.cmcp-reply > :last-child { margin-bottom: 0; }
 /* While a reply is still STREAMING it's plain text (not yet markdown), so it
    needs pre-wrap to honor its newlines; the commit drops the .streaming class
    and it reverts to normal markdown flow. */
@@ -32442,7 +32379,7 @@ const PANEL_CSS = `
 .cmcp-bubble > :first-child { margin-top: 0; }
 .cmcp-bubble > :last-child { margin-bottom: 0; }
 .cmcp-bubble p { margin: 0 0 0.5rem; }
-.cmcp-bubble ul, .cmcp-bubble ol { margin: 0 0 0.5rem; padding-left: 1.25rem; }
+.cmcp-bubble ul, .cmcp-bubble ol { margin: 0 0 0.5rem; padding-inline-start: 1.25rem; }
 .cmcp-bubble li { margin: 0.125rem 0; }
 .cmcp-bubble li > p { margin: 0; }
 .cmcp-bubble h1, .cmcp-bubble h2, .cmcp-bubble h3,
@@ -32453,10 +32390,10 @@ const PANEL_CSS = `
 .cmcp-bubble h2 { font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.2308); }
 .cmcp-bubble h3 { font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.1538); }
 .cmcp-bubble h4, .cmcp-bubble h5, .cmcp-bubble h6 { font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.0769); }
-.cmcp-bubble a { color: var(--p-primary-color, #60a5fa); text-decoration: underline; }
+.cmcp-bubble a { color: var(--cmcp-accent); text-decoration: underline; }
 .cmcp-bubble blockquote {
-  margin: 0.5rem 0; padding: 0.125rem 0 0.125rem 0.75rem;
-  border-left: 3px solid var(--p-content-border-color, #3f3f46);
+  margin: 0.5rem 0; padding-block: 0.125rem; padding-inline-start: 0.75rem;
+  border-inline-start: 3px solid var(--cmcp-line);
   color: var(--p-text-muted-color, #a1a1aa);
 }
 .cmcp-bubble hr { border: none; border-top: 1px solid var(--p-content-border-color, #3f3f46); margin: 0.75rem 0; }
@@ -32539,15 +32476,15 @@ const PANEL_CSS = `
    it or "newMsgBtn.hidden = true" won't actually hide the pill. */
 .cmcp-newmsg[hidden] { display: none; }
 .cmcp-tray {
-  flex: none; margin: 0 0.5rem 0.25rem; padding: 0.4rem 0.55rem;
-  background: var(--p-surface-800, #27272a); border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-radius: 8px; max-height: 9rem; overflow-y: auto; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615);
+  flex: none; margin: 0 var(--cmcp-gutter); padding: 0.5rem 0.625rem;
+  background: var(--cmcp-surface); border-radius: var(--cmcp-radius-lg);
+  max-height: min(9rem, 23cqh); overflow-y: auto; font-size: var(--cmcp-label); overflow-wrap: anywhere;
 }
 .cmcp-tray[hidden] { display: none; }
-.cmcp-tray-head { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7385); text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.55; margin-bottom: 0.3rem; }
+.cmcp-tray-head { font-size: var(--cmcp-caption); font-weight: 600; color: var(--cmcp-muted); margin-bottom: 0.25rem; }
 .cmcp-todo-toggle {
   display: flex; align-items: center; gap: 0.35rem; width: 100%;
-  background: transparent; border: none; color: inherit; font: inherit;
+  background: transparent; border: none; font-family: inherit;
   text-align: inherit; cursor: pointer; padding: 0; user-select: none;
 }
 .cmcp-todo-toggle:focus-visible {
@@ -32558,11 +32495,11 @@ const PANEL_CSS = `
 .cmcp-todo.cmcp-todo-collapsed .cmcp-todo-toggle { margin-bottom: 0; }
 .cmcp-todo-item { display: flex; align-items: flex-start; gap: 0.4rem; padding: 0.12rem 0; line-height: 1.3; }
 .cmcp-todo-item .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); margin-top: 0.1rem; flex: none; }
-.cmcp-todo-item.done { opacity: 0.55; }
+.cmcp-todo-item.done { color: var(--cmcp-muted); }
 .cmcp-todo-item.done span { text-decoration: line-through; }
-.cmcp-todo-item.done .pi { color: var(--p-green-400, #4ade80); }
+.cmcp-todo-item.done .pi { color: var(--cmcp-ok); }
 .cmcp-todo-item.active { font-weight: 600; }
-.cmcp-todo-item.active .pi { color: var(--p-primary-color, #60a5fa); }
+.cmcp-todo-item.active .pi { color: var(--cmcp-accent); }
 /* Pending messages live in the tray (not the chat flow). The inline bubble + its
    status line stay hidden while queued/failed; on "read" the classes drop and the
    bubble materializes in place — right before the agent's reply. */
@@ -32570,8 +32507,8 @@ const PANEL_CSS = `
 .cmcp-msg-status.queued, .cmcp-msg-status.failed { display: none; }
 .cmcp-pending-item { display: flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0; line-height: 1.3; }
 .cmcp-pending-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-pending-item.failed .cmcp-pending-text { color: var(--p-red-300, #fca5a5); }
-.cmcp-pending-act { flex: none; width: 1.2rem; height: 1.2rem; padding: 0; border: none; background: transparent;
+.cmcp-pending-item.failed .cmcp-pending-text { color: var(--cmcp-error); }
+.cmcp-pending-act { flex: none; width: 1.5rem; height: 1.5rem; padding: 0; border: none; background: transparent;
   color: var(--p-text-muted-color, #a1a1aa); cursor: pointer; border-radius: 4px; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); }
 .cmcp-pending-act:hover { color: var(--p-primary-color, #60a5fa); background: var(--p-surface-700, #3f3f46); }
 .cmcp-pending-act.danger:hover { color: var(--p-red-300, #fca5a5); }
@@ -32586,16 +32523,15 @@ const PANEL_CSS = `
 .cmcp-dl-item { padding: 0.18rem 0; }
 .cmcp-dl-top { display: flex; justify-content: space-between; gap: 0.5rem; align-items: baseline; }
 .cmcp-dl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-dl-meta { flex: none; opacity: 0.7; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7631); }
+.cmcp-dl-meta { flex: none; color: var(--cmcp-muted); font-variant-numeric: tabular-nums; font-size: var(--cmcp-caption); }
 .cmcp-dl-bar { height: 4px; border-radius: 999px; background: var(--p-surface-700, #3f3f46); overflow: hidden; margin-top: 0.2rem; }
 .cmcp-dl-fill { height: 100%; background: var(--p-primary-color, #3a7bd5); transition: width 0.3s ease; }
-.cmcp-dl-item.done .cmcp-dl-fill { background: var(--p-green-400, #4ade80); }
-.cmcp-dl-item.error .cmcp-dl-fill { background: var(--p-red-400, #f87171); }
+.cmcp-dl-item.done .cmcp-dl-fill { background: var(--cmcp-ok); }
+.cmcp-dl-item.error .cmcp-dl-fill { background: var(--cmcp-error); }
 .cmcp-dl-bar.indet .cmcp-dl-fill { width: 30%; animation: cmcp-indet 1.1s ease-in-out infinite; }
 @keyframes cmcp-indet { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
 .cmcp-sys {
-  align-self: center; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); font-style: italic;
-  color: var(--p-text-muted-color, #a1a1aa);
+  align-self: center; font-size: var(--cmcp-caption); color: var(--cmcp-muted);
   animation: cmcp-in 0.18s ease-out;
   /* Status lines quote URLs, paths and ids — strings with no spaces to break
      at. Without this, a single long token is one unbreakable word that widens
@@ -32605,25 +32541,40 @@ const PANEL_CSS = `
   max-width: 100%; overflow-wrap: anywhere; text-align: center;
 }
 .cmcp-card {
-  align-self: flex-start; max-width: 92%; width: 100%; box-sizing: border-box;
-  padding: 0.5rem 0.625rem;
-  background: var(--p-surface-800, #27272a);
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-left: 3px solid var(--p-primary-color, #60a5fa);
-  border-radius: var(--p-border-radius-md, 6px);
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231);
-  animation: cmcp-in 0.18s ease-out;
+  width: 100%; box-sizing: border-box; padding: 0.625rem;
+  background: var(--cmcp-surface); border: 1px solid var(--cmcp-line);
+  border-radius: var(--cmcp-radius-lg); font-size: var(--cmcp-label);
+  animation: cmcp-in 0.15s ease-out;
 }
-.cmcp-card.error { border-left-color: var(--p-red-400, #f87171); }
-.cmcp-card-head { display: flex; align-items: center; gap: 0.375rem; font-weight: 600; min-width: 0; }
-.cmcp-card-head .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); color: var(--p-primary-color, #60a5fa); flex: none; }
-.cmcp-card-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-card.error .cmcp-card-head .pi { color: var(--p-red-400, #f87171); }
+.cmcp-card-head { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; min-width: 0; }
+.cmcp-card-head .pi { font-size: var(--cmcp-label); color: var(--cmcp-accent); flex: none; }
+.cmcp-card-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cmcp-activity { padding: 0; border: none; }
+.cmcp-activity .cmcp-card-head { padding: 0.4375rem 0.625rem; font-weight: 500; list-style: none; }
+.cmcp-activity summary { cursor: pointer; }
+.cmcp-activity summary:hover { background: var(--cmcp-hover); }
+.cmcp-activity summary::-webkit-details-marker, .cmcp-workflow-label::-webkit-details-marker { display: none; }
+.cmcp-activity .pi-angle-down { color: var(--cmcp-muted); }
+.cmcp-activity[open] .pi-angle-down { transform: rotate(180deg); }
+.cmcp-activity .pi-angle-down { order: 1; }
+.cmcp-activity:not(details):has(.cmcp-activity-state) .cmcp-card-head::after {
+  content: ""; width: var(--cmcp-label); flex: none;
+}
+.cmcp-activity .cmcp-activity-state { color: var(--cmcp-ok); }
+.cmcp-activity.error { background: color-mix(in srgb, var(--cmcp-error) 9%, var(--cmcp-base)); }
+.cmcp-activity.error .cmcp-card-head > .pi:first-child { color: var(--cmcp-error); }
+.cmcp-activity.warning .cmcp-card-head > .pi:first-child { color: var(--cmcp-warn); }
 .cmcp-card-detail {
-  margin-top: 0.25rem; color: var(--p-text-muted-color, #a1a1aa);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462);
-  overflow-x: auto; white-space: pre-wrap; word-break: break-word;
-  max-height: 7.5rem; overflow-y: auto;
+  padding: 0.125rem 0.625rem 0.625rem; padding-inline-start: 1.875rem; color: var(--cmcp-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--cmcp-caption);
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem;
+}
+/* Join adjacent activity rows visually, without grouping the actual message
+   elements. Scroll containment and ordered replay stay per message. */
+.cmcp-activity:has(+ .cmcp-activity) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.cmcp-activity + .cmcp-activity {
+  margin-top: -0.75rem; border-top: 1px solid var(--cmcp-line);
+  border-top-left-radius: 0; border-top-right-radius: 0;
 }
 
 .cmcp-dropzone {
@@ -32641,18 +32592,24 @@ const PANEL_CSS = `
 .cmcp-dropzone.cmcp-show { display: flex; }
 .cmcp-dropzone span { display: inline-flex; align-items: center; gap: 0.4rem; }
 .cmcp-thinking {
-  align-self: flex-start; display: flex; align-items: center; gap: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  background: var(--p-surface-800, #27272a);
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-radius: var(--p-border-radius-lg, 8px);
-  color: var(--p-text-muted-color, #a1a1aa); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231);
-  animation: cmcp-in 0.18s ease-out;
+  display: flex; align-items: center; gap: 0.625rem; padding-inline-start: 0.25rem;
+  color: var(--cmcp-accent); font-size: var(--cmcp-label); font-weight: 500;
 }
+.cmcp-thinking.reconnecting { color: var(--cmcp-warn); }
+.cmcp-thinking [role="status"] { overflow-wrap: anywhere; }
+.cmcp-stop {
+  margin-inline-start: auto; display: flex; align-items: center; gap: 0.375rem;
+  padding: 0.3125rem 0.5rem; cursor: pointer; border-radius: var(--cmcp-radius);
+  color: var(--cmcp-ink); background: var(--cmcp-surface); border: 1px solid var(--cmcp-line);
+  font: inherit; font-size: var(--cmcp-caption);
+}
+.cmcp-stop:hover:enabled { background: var(--cmcp-hover); color: var(--cmcp-error); }
+.cmcp-stop:disabled { opacity: 0.5; cursor: default; }
+.cmcp-stop .pi { font-size: var(--cmcp-fs); }
 .cmcp-thinking-dots { display: inline-flex; gap: 3px; }
 .cmcp-thinking-dots span {
   width: 5px; height: 5px; border-radius: 50%;
-  background: var(--p-primary-color, #60a5fa);
+  background: currentColor;
   animation: cmcp-dotbounce 1.2s ease-in-out infinite;
 }
 .cmcp-thinking-dots span:nth-child(2) { animation-delay: 0.15s; }
@@ -32690,7 +32647,7 @@ const PANEL_CSS = `
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
 /* While open & streaming, a soft pulse on the summary so it reads as "live". */
-.cmcp-think[open] > summary { color: var(--p-primary-color, #60a5fa); }
+.cmcp-think[open] > summary { color: var(--cmcp-accent); }
 /* Blinking caret on the reply preview while it streams in. */
 .cmcp-reply.streaming-cursor::after {
   content: "\\258b"; margin-left: 1px; color: var(--p-primary-color, #60a5fa);
@@ -32698,38 +32655,6 @@ const PANEL_CSS = `
 }
 @keyframes cmcp-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 
-.cmcp-composer {
-  position: relative; margin: 0.625rem 0.75rem 0.75rem; flex: none;
-  display: flex; flex-direction: column;
-  background: var(--p-form-field-background, #09090b);
-  border: 1px solid var(--p-form-field-border-color, #52525b);
-  border-radius: var(--p-border-radius-xl, 12px);
-  transition: border-color 0.15s;
-}
-.cmcp-composer:focus-within { border-color: var(--p-focus-ring-color, #60a5fa); }
-.cmcp-composer-input {
-  width: 100%; box-sizing: border-box; resize: none; border: none; outline: none;
-  background: transparent; color: var(--p-form-field-color, #fff);
-  font: inherit; padding: 0.625rem 0.75rem 0.25rem;
-  min-height: 2.25rem; max-height: 7.5rem;
-}
-.cmcp-composer-row { display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.5rem 0.5rem; }
-.cmcp-spacer { flex: 1; }
-/* "Why is this red?" — only rendered while the canvas has flagged nodes, so it
-   reads as a live alert rather than permanent chrome. Amber (not red) so it
-   doesn't imitate ComfyUI's own error toast. */
-.cmcp-iconbtn {
-  width: 1.75rem; height: 1.75rem; flex: none;
-  display: flex; align-items: center; justify-content: center;
-  background: transparent; border: none; cursor: pointer;
-  border-radius: var(--p-border-radius-sm, 4px);
-  color: var(--p-text-muted-color, #a1a1aa);
-  transition: background 0.15s, color 0.15s;
-}
-.cmcp-iconbtn:hover { background: var(--p-surface-700, #3f3f46); color: var(--p-text-color, #fff); }
-.cmcp-iconbtn:disabled { opacity: 0.35; cursor: default; }
-.cmcp-iconbtn.active { color: var(--p-red-400, #f87171); }
-.cmcp-iconbtn .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.0769); }
 /* #758 — the update notice. Sits in the transcript as a system line, so it inherits
    the panel's scale and scroll rather than becoming a modal the user must dismiss. */
 .cmcp-whatsnew { border-left: 2px solid var(--p-primary-color, #3b82f6); padding-left: 0.55rem; }
@@ -32781,9 +32706,6 @@ const PANEL_CSS = `
 .cmcp-whatsnew-tag { display: inline-block; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7138); text-transform: uppercase;
   letter-spacing: 0.04em; opacity: 0.75; border: 1px solid currentColor; border-radius: 3px;
   padding: 0 0.22rem; margin-right: 0.15rem; vertical-align: baseline; }
-.cmcp-workflow-version { margin-top: 0.35rem; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7138); opacity: 0.62;
-  display: flex; gap: 0.3rem; align-items: center; }
-.cmcp-workflow-version .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7138); }
 /* ---- sidebar tab badge (these live OUTSIDE .cmcp-root, on the toolbar) ---- */
 /* (.cmcp-tab-logo — the logo-mark tab glyph — is NOT here: it must exist the
    moment registerSidebarTab() paints the toolbar, before the panel ever
@@ -32804,25 +32726,8 @@ const PANEL_CSS = `
    ate the canvas. The model NAME truncates with an ellipsis instead; the
    effort suffix and caret never shrink, so "which model + which effort" stays
    readable even when the name is clipped, and the full value is in the title. */
-.cmcp-chip {
-  display: flex; align-items: center; gap: 0.25rem;
-  border: none; background: transparent; cursor: pointer;
-  color: var(--p-text-muted-color, #a1a1aa); font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462);
-  padding: 0.125rem 0.375rem; border-radius: var(--p-border-radius-sm, 4px);
-  white-space: nowrap; min-width: 0; overflow: hidden; flex: 0 1 auto;
-}
-/* The NAME keeps a floor so it never truncates to nothing — at very narrow
-   widths an unfloored ellipsis ate the whole model name and left a bare
-   "· medium", which tells you the least useful half. The effort suffix yields
-   first instead: "which model" matters more than "which effort", and the full
-   value is on the chip's title either way. The caret never shrinks, so the
-   dropdown affordance survives at any width. */
-.cmcp-chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 4.5ch; }
-.cmcp-chip .dim { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.cmcp-chip .pi-angle-down { flex: 0 0 auto; }
-.cmcp-chip:hover { background: var(--p-surface-700, #3f3f46); }
 /* Attachment chip strip (composer): viewable/expandable pasted text + files. */
-.cmcp-attachbar { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.25rem 0; }
+.cmcp-attachbar:not([hidden]) { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.25rem 0.25rem 0; }
 .cmcp-chipstrip { display: flex; flex-wrap: wrap; gap: 0.25rem; max-height: 4.75rem; overflow-y: auto; }
 .cmcp-attach-chip {
   display: inline-flex; align-items: center; gap: 0.3125rem; max-width: 15rem;
@@ -32858,167 +32763,6 @@ const PANEL_CSS = `
   font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); line-height: 1.45; color: var(--p-text-color, #e4e4e7);
 }
 .cmcp-attach-preview img { max-width: 100%; max-height: 12rem; border-radius: 4px; display: block; }
-.cmcp-ctx { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692); color: var(--p-text-muted-color, #a1a1aa); min-width: 1.75rem; }
-.cmcp-ring { flex: none; margin: 0 0.125rem; transform: rotate(-90deg); }
-.cmcp-ring .bg { stroke: var(--p-surface-600, #52525b); }
-.cmcp-ring .fg { stroke: var(--p-primary-color, #60a5fa); transition: stroke-dashoffset 0.3s; }
-.cmcp-popover {
-  position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 40;
-  background: var(--p-surface-800, #27272a);
-  border: 1px solid var(--p-content-border-color, #3f3f46);
-  border-radius: var(--p-border-radius-lg, 8px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  max-height: 14rem; overflow-y: auto; padding: 0.25rem;
-}
-.cmcp-popover--down { bottom: auto; top: calc(100% + 4px); left: 0.5rem; right: 0.5rem; }
-.cmcp-popover-item {
-  display: flex; align-items: center; gap: 0.5rem; width: 100%; box-sizing: border-box;
-  padding: 0.375rem 0.5rem; border: none; background: transparent; cursor: pointer;
-  text-align: left; color: var(--p-text-color, #fff); font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231);
-  border-radius: var(--p-border-radius-sm, 4px);
-}
-.cmcp-popover-item.sel, .cmcp-popover-item:hover { background: var(--p-surface-700, #3f3f46); }
-.cmcp-popover-item .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); color: var(--p-text-muted-color, #a1a1aa); flex: none; }
-.cmcp-popover-item small { margin-left: auto; color: var(--p-text-muted-color, #a1a1aa); flex: none; padding-left: 0.5rem; }
-.cmcp-popover-item .lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Hover-to-read: while revealing, drop the ellipsis so the tail is legible, and
-   hide the scrollbar the programmatic scroll would otherwise expose. */
-.cmcp-revealing { text-overflow: clip !important; scrollbar-width: none; }
-.cmcp-revealing::-webkit-scrollbar { display: none; }
-/* Slash commands: keep the short /command always visible and let the (often
-   long) hint truncate instead — otherwise a long hint collapsed the label. */
-.cmcp-popover-item.cmcp-slash .lbl { flex: 0 0 auto; }
-.cmcp-popover-item.cmcp-slash small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Provider rows: same rule — the provider NAME stays, the hint truncates. */
-.cmcp-popover-item.cmcp-provider .lbl { flex: 0 0 auto; }
-.cmcp-popover-item.cmcp-provider small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-status-btn {
-  display: inline-flex; align-items: center; gap: 0.3125rem;
-  background: none; border: none; cursor: pointer; font: inherit; color: inherit;
-  padding: 0.125rem 0.375rem; border-radius: var(--p-border-radius-sm, 4px);
-}
-.cmcp-status-btn:hover { background: var(--p-surface-800, #27272a); }
-.cmcp-status-btn .pi { color: var(--p-text-muted-color, #a1a1aa); }
-.cmcp-conn-pop { padding: 0.625rem; max-height: none; }
-/* Pairing card (Connect menu, https pages only). Quiet line by default; a filled, bordered
-   card when a signed bridge is waiting on the user's pairing code. The base rules set
-   display, which beats the UA [hidden] rule, so re-assert it. */
-.cmcp-pair-card { display: flex; flex-direction: column; gap: 0.375rem; }
-.cmcp-pair-card[hidden], .cmcp-pair-row[hidden] { display: none; }
-.cmcp-pair-title { font-weight: 600; font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.2); }
-.cmcp-pair-body { font-size: 0.8em; opacity: 0.7; line-height: 1.4; }
-.cmcp-pair-row { display: flex; gap: 0.4rem; align-items: stretch; }
-.cmcp-pair-row .cmcp-input { flex: 1; min-width: 0; }
-.cmcp-pair-error { font-size: 0.8em; line-height: 1.4; color: var(--p-red-400, #f87171); }
-.cmcp-pair-card--prominent {
-  padding: 0.75rem; gap: 0.5rem;
-  border: 1px solid var(--p-primary-color, #2563eb);
-  border-radius: var(--p-border-radius-md, 8px);
-  background: color-mix(in srgb, var(--p-primary-color, #2563eb) 14%, transparent);
-}
-.cmcp-pair-card--prominent .cmcp-pair-body { font-size: inherit; opacity: 0.9; }
-/* Stacked, so the field keeps the full width of a narrow sidebar: side by side, the
-   button left room for one word of the placeholder. */
-.cmcp-pair-card--prominent .cmcp-pair-row { flex-direction: column; }
-.cmcp-pair-card--prominent .cmcp-input { font-size: 1rem; padding: 0.5rem 0.625rem; width: 100%; box-sizing: border-box; }
-.cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn {
-  font-size: 1rem; padding: 0.5rem 0.875rem; width: 100%; justify-content: center;
-  background: var(--p-primary-color, #2563eb); color: var(--p-primary-contrast-color, #fff);
-  border-color: transparent;
-}
-
-/* History v2: searchable, workflow-grouped, multi-conversation manager. */
-.cmcp-history-pop { max-height: min(70vh, 34rem); overflow: hidden; padding: 0; }
-.cmcp-hist-tools {
-  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr auto auto;
-  gap: 0.25rem; padding: 0.5rem; background: var(--p-surface-800, #27272a);
-  border-bottom: 1px solid var(--p-content-border-color, #3f3f46);
-}
-.cmcp-hist-search {
-  min-width: 0; border: 1px solid var(--p-form-field-border-color, #52525b);
-  border-radius: var(--p-border-radius-sm, 4px); background: var(--p-form-field-background, #09090b);
-  color: var(--p-form-field-color, #fff); font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); padding: 0.35rem 0.45rem;
-}
-.cmcp-hist-filter { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.375rem;
-  color: var(--p-text-muted-color, #a1a1aa); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); }
-.cmcp-hist-list { max-height: min(58vh, 28rem); overflow-y: auto; padding: 0.25rem; }
-.cmcp-hist-group { padding: 0.35rem 0.5rem 0.2rem; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692); font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.04em; color: var(--p-text-muted-color, #a1a1aa); }
-.cmcp-hist-row { display: flex; align-items: stretch; gap: 0.125rem; }
-.cmcp-hist-row.active { background: color-mix(in srgb, var(--p-primary-color, #60a5fa) 13%, transparent); border-radius: 4px; }
-.cmcp-hist-row .cmcp-hist-open { flex: 1 1 auto; min-width: 0; }
-.cmcp-hist-row.foreign-workflow { opacity: 0.48; }
-.cmcp-hist-row.foreign-workflow .cmcp-hist-open { cursor: not-allowed; }
-.cmcp-hist-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.cmcp-hist-meta .lbl { font-weight: 550; }
-.cmcp-hist-sub { color: var(--p-text-muted-color, #a1a1aa); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-hist-action {
-  flex: none; width: 1.75rem; border: none; background: transparent; cursor: pointer;
-  color: var(--p-text-muted-color, #a1a1aa); border-radius: var(--p-border-radius-sm, 4px);
-  opacity: 0; transition: opacity 0.12s, background 0.12s, color 0.12s;
-}
-.cmcp-hist-row:hover .cmcp-hist-action, .cmcp-hist-action.on { opacity: 1; }
-.cmcp-hist-action:focus-visible { opacity: 1; }
-.cmcp-hist-action:hover { background: var(--p-surface-700, #3f3f46); color: var(--p-text-color, #fff); }
-.cmcp-hist-action.danger:hover { color: var(--p-red-400, #f87171); }
-.cmcp-hist-action .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); }
-.cmcp-hist-footer {
-  margin-top: 0.25rem; padding: 0.5rem 0.375rem 0.125rem;
-  border-top: 1px solid var(--p-content-border-color, #3f3f46);
-}
-.cmcp-hist-note {
-  margin: 0 0 0.375rem; color: var(--p-text-muted-color, #a1a1aa);
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692); line-height: 1.35;
-}
-.cmcp-hist-clear {
-  display: flex; align-items: center; justify-content: center; gap: 0.375rem;
-  width: 100%; padding: 0.3125rem 0.5rem; border-radius: var(--p-border-radius-sm, 4px);
-  border: 1px solid color-mix(in srgb, var(--p-red-400, #f87171) 45%, transparent);
-  background: transparent; color: var(--p-red-400, #f87171); cursor: pointer;
-  font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462);
-}
-.cmcp-hist-clear:hover:not(:disabled) { background: color-mix(in srgb, var(--p-red-400, #f87171) 12%, transparent); }
-.cmcp-hist-clear:disabled { opacity: 0.4; cursor: not-allowed; }
-
-/* Model/effort picker popover (anchored above the composer). */
-.cmcp-pop-section { padding: 0.25rem 0.5rem 0.125rem; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692); font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.04em; color: var(--p-text-muted-color, #a1a1aa); }
-.cmcp-pop-section:not(:first-child) { margin-top: 0.25rem; border-top: 1px solid var(--p-content-border-color, #3f3f46); padding-top: 0.375rem; }
-.cmcp-popover-item .check { flex: none; width: 1rem; text-align: center; margin-left: 0.375rem; color: var(--p-primary-color, #60a5fa); visibility: hidden; }
-.cmcp-popover-item .check.on { visibility: visible; }
-.cmcp-chip .pi-angle-down { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.6923); opacity: 0.7; }
-.cmcp-chip .dim { opacity: 0.65; }
-/* Omni-search model picker (aggregates every connected provider's catalog into
-   one virtualized, keyboard-navigable list). Row height is FIXED at 30px so the
-   windowing math (MODEL_ROW_H) can position rows absolutely without measuring. */
-.cmcp-modelsearch { display: flex; flex-direction: column; }
-.cmcp-modelsearch-input { margin: 0.25rem 0.5rem; padding: 0.3rem 0.5rem; border-radius: 6px;
-  border: 1px solid var(--p-content-border-color, #3f3f46); background: var(--p-surface-900, #18181b);
-  color: var(--p-text-color, #e4e4e7); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9846); }
-.cmcp-modelsearch-input:focus { outline: none; border-color: var(--p-focus-ring-color, #60a5fa); }
-.cmcp-modelsearch-cap { padding: 0.125rem 0.5rem 0.25rem; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7692); color: var(--p-text-muted-color, #a1a1aa); }
-.cmcp-modelresults { position: relative; overflow-y: auto; max-height: 15rem; }
-.cmcp-modelsizer { position: relative; width: 100%; }
-.cmcp-modelrow { position: absolute; left: 0; right: 0; height: 30px; display: flex; align-items: center;
-  gap: 0.375rem; padding: 0 0.5rem; background: none; border: none; color: inherit; font: inherit;
-  text-align: left; cursor: pointer; box-sizing: border-box; }
-.cmcp-modelrow:hover, .cmcp-modelrow.active { background: var(--p-surface-700, #3f3f46); }
-.cmcp-modelrow .lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmcp-modelrow .sub { flex: none; color: var(--p-text-muted-color, #a1a1aa); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
-.cmcp-provtag { flex: none; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.6923); text-transform: uppercase; letter-spacing: 0.03em;
-  padding: 0.05rem 0.35rem; border-radius: 999px; background: var(--p-surface-800, #27272a);
-  color: var(--p-text-muted-color, #a1a1aa); border: 1px solid var(--p-content-border-color, #3f3f46); }
-.cmcp-modelrow .check { flex: none; width: 1rem; text-align: center; color: var(--p-primary-color, #60a5fa); visibility: hidden; }
-.cmcp-modelrow .check.on { visibility: visible; }
-.cmcp-modelempty { padding: 0.5rem; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231); color: var(--p-text-muted-color, #a1a1aa); }
-/* Recently-used section (non-virtualized; bounded to the last few picks). Rows
-   flow normally (override the absolute positioning the virtualized list uses). */
-.cmcp-modelrecents .cmcp-modelrow { position: static; }
-.cmcp-modelrecent-x { flex: none; margin-left: 0.15rem; padding: 0 0.2rem; background: none; border: none;
-  color: var(--p-text-muted-color, #a1a1aa); cursor: pointer; opacity: 0.55; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); line-height: 1; }
-.cmcp-modelrecent-x:hover { opacity: 1; color: var(--p-text-color, #e4e4e7); }
 `;
 
 let styleInjected = false;
@@ -33030,6 +32774,7 @@ function ensureStyles() {
   // (order does not change the cascade here; it keeps the sheet readable).
   tag.textContent = THEME_BRIDGE_CSS;
   tag.textContent += PANEL_CSS;
+  tag.textContent += PANEL_CONTROLS_CSS;
   tag.textContent += A2UI_CSS;
   document.head.appendChild(tag);
   styleInjected = true;
@@ -33737,6 +33482,8 @@ function describeCommand(cmd, msg, reply) {
           ),
         };
       return { icon: "pi-bolt", text: tr("panel.unloaded_models_freed_vram", "Unloaded models — freed VRAM") };
+    case "workflow_list":
+      return { icon: "pi-list", text: tr("panel.workflow_listing", "List workflows") };
     case "workflow_save":
       return { icon: "pi-save", text: tr("panel.workflow_saved", "Saved “{workflow}”", { workflow: r.workflow }) };
     case "workflow_save_as":
@@ -34088,10 +33835,15 @@ function buildPanel() {
   // it works regardless of where the extension is mounted.
   const logo = document.createElement("img");
   logo.className = "cmcp-logo";
-  // The wordmark carries the product name, so it IS the header's label — the
-  // separate "Agent" text that used to sit beside it was redundant and is gone.
-  // Keep it announced for screen readers rather than aria-hidden.
-  logo.alt = "comfyui-mcp";
+  // Keep the mark and let the wordmark text inherit the live palette.
+  logo.alt = "";
+  const brand = document.createElement("div");
+  brand.className = "cmcp-brand";
+  brand.setAttribute("role", "img");
+  brand.setAttribute("aria-label", "comfyui-mcp");
+  const wordmark = document.createElement("span");
+  wordmark.innerHTML = "comfyui<b>-mcp</b>";
+  brand.append(logo, wordmark);
   const LOGO_SERVED_PATH = "/extensions/comfyui-mcp-panel/img/comfyui-mcp-wordmark.svg";
   // A 404 on the module-resolved URL must also recover — not just a URL()
   // construction failure. Fall back to the served path once (a flag prevents an
@@ -34131,13 +33883,12 @@ function buildPanel() {
   const dot = document.createElement("span");
   dot.className = "cmcp-dot";
   const statusText = document.createElement("span");
+  statusText.className = "cmcp-status-text";
   statusText.textContent = tr("panel.status_disconnected", "disconnected");
-  const caret = document.createElement("i");
-  caret.className = "pi pi-angle-down";
-  // #753 — assigned through style.fontSize rather than a `font-size:` declaration, so the
-  // conversion sweep could not see it (codex). 0.625/0.8125, same as every other value.
-  caret.style.fontSize = "calc(var(--cmcp-fs, 0.8125rem) * 0.7692)";
-  status.append(dot, statusText, caret);
+  const gear = document.createElement("i");
+  gear.className = "pi pi-cog";
+  gear.setAttribute("aria-hidden", "true");
+  status.append(dot, statusText, gear);
 
   function iconBtn(icon, titleText) {
     const b = document.createElement("button");
@@ -34152,7 +33903,7 @@ function buildPanel() {
   }
 
   const actions = document.createElement("span");
-  actions.style.cssText = "margin-left:auto;display:flex;gap:0.125rem;align-items:center;";
+  actions.className = "cmcp-header-actions";
   const newChatBtn = iconBtn("pi-plus", tr("panel.new_chat", "New chat"));
   const historyBtn = iconBtn("pi-history", tr("panel.chat_history", "Chat history"));
   const remoteBtn = iconBtn("pi-qrcode", tr("panel.remote_control_pair_a_phone", "Remote control — pair a phone"));
@@ -34170,11 +33921,52 @@ function buildPanel() {
   // header buttons for them.
   actions.append(newChatBtn, historyBtn, remoteBtn);
 
-  header.style.position = "relative";
+  function popoverHeading(label, close, ...actions) {
+    const head = document.createElement("div");
+    head.className = "cmcp-panel-heading";
+    const title = document.createElement("span");
+    title.textContent = label;
+    const dismiss = iconBtn("pi-times", tr("sidepanel_ui.close", "Close"));
+    dismiss.addEventListener("click", close);
+    head.append(title, ...actions, dismiss);
+    return head;
+  }
+
+  function searchField(field) {
+    const wrap = document.createElement("label");
+    wrap.className = "cmcp-search";
+    const icon = document.createElement("i");
+    icon.className = "pi pi-search";
+    icon.setAttribute("aria-hidden", "true");
+    wrap.append(icon, field);
+    return wrap;
+  }
+
+  // Include programmatic opens (e.g. a failed connection) in mutual
+  // exclusion. A hidden trigger must never announce that it is expanded.
+  let closePopover = null;
+  function linkPopover(trigger, popup, name, label) {
+    popup.id = `cmcp-${name}-${mountOwner.generation}`;
+    popup.setAttribute("role", "region");
+    popup.setAttribute("aria-label", label);
+    trigger.setAttribute("aria-controls", popup.id);
+    trigger.setAttribute("aria-expanded", "false");
+    popup.hidden = true;
+    function setOpen(open, restoreFocus = false) {
+      if (open && closePopover && closePopover !== setOpen) closePopover(false);
+      if (open) closePopover = setOpen;
+      else if (closePopover === setOpen) closePopover = null;
+      popup.hidden = !open;
+      trigger.setAttribute("aria-expanded", String(open));
+      if (restoreFocus) trigger.focus({ preventScroll: true });
+    }
+    return setOpen;
+  }
+
   const histPop = document.createElement("div");
   histPop.className = "cmcp-popover cmcp-popover--down cmcp-history-pop";
-  histPop.hidden = true;
-  header.append(logo, updateBadge, actions, status, histPop);
+  const showHistory = linkPopover(historyBtn, histPop, "history", historyBtn.title);
+  header.append(brand, updateBadge, actions, status, histPop);
   root.appendChild(header);
 
   // ── Utility strip (row 2): agent-feed gates now live here instead of
@@ -34194,7 +33986,7 @@ function buildPanel() {
   // ---- Connection settings ----
   const settingsBox = document.createElement("div");
   settingsBox.className = "cmcp-popover cmcp-popover--down cmcp-conn-pop";
-  settingsBox.hidden = true;
+  const showSettings = linkPopover(status, settingsBox, "settings", status.title);
   const settingsBody = document.createElement("div");
   settingsBody.className = "cmcp-settings-body";
 
@@ -34444,20 +34236,19 @@ function buildPanel() {
   const urlInput = document.createElement("input");
   urlInput.className = "cmcp-input";
   urlInput.type = "text";
+  urlInput.id = `${settingsBox.id}-url`;
+  urlLabel.htmlFor = urlInput.id;
   urlInput.value = loadBridgeUrl();
   urlInput.placeholder = DEFAULT_BRIDGE_URL;
 
   // Primary action: asks the explicitly installed companion to start MCP when
   // needed, then connects. Panel-open autostart uses this same bounded path.
   const connectBtn = document.createElement("button");
-  connectBtn.className = "cmcp-btn";
+  connectBtn.className = "cmcp-btn cmcp-connect";
   connectBtn.type = "button";
   connectBtn.textContent = tr("panel.connect", "Connect");
-  connectBtn.style.cssText =
-    "background:var(--p-primary-color,#2563eb);color:var(--p-primary-contrast-color,#fff);border-color:transparent;";
-
   const disconnectBtn = document.createElement("button");
-  disconnectBtn.className = "cmcp-btn";
+  disconnectBtn.className = "cmcp-btn cmcp-disconnect";
   disconnectBtn.type = "button";
   disconnectBtn.textContent = tr("panel.disconnect", "Disconnect");
   disconnectBtn.hidden = true;
@@ -34467,7 +34258,6 @@ function buildPanel() {
   saveBtn.type = "button";
   saveBtn.textContent = tr("panel.reconnect", "Reconnect");
   saveBtn.title = tr("panel.re_open_the_bridge_connection_at_the", "Re-open the bridge connection at the URL above");
-  saveBtn.style.opacity = "0.8";
 
   // Opens the orchestrator's credentials console (API keys) in an in-panel
   // iframe overlay — see cmcpOpenCredentialsFrame. Same cmcp-btn idiom as
@@ -34477,9 +34267,8 @@ function buildPanel() {
   apiKeysBtn.type = "button";
   apiKeysBtn.textContent = tr("panel.api_keys", "API Keys");
   apiKeysBtn.title = tr("panel.open_the_credentials_console", "Open the credentials console");
-  apiKeysBtn.style.opacity = "0.8";
   apiKeysBtn.addEventListener("click", () => {
-    settingsBox.hidden = true;
+    showSettings(false);
     cmcpOpenCredentialsFrame(client);
   });
 
@@ -34491,7 +34280,6 @@ function buildPanel() {
   promptsBtn.type = "button";
   promptsBtn.textContent = tr("panel.prompts", "Prompts");
   promptsBtn.title = tr("panel.edit_the_agent_s_system_prompts_persona", "Edit the agent's system prompts (persona, per-backend, Ask-AI)");
-  promptsBtn.style.opacity = "0.8";
   promptsBtn.addEventListener("click", () => {
     if (!cmcpConsoleUrl || !cmcpConsoleToken) {
       alert("Connect the panel first — the prompt editor isn't available yet.");
@@ -34523,13 +34311,12 @@ function buildPanel() {
   }
 
   const btnRow = document.createElement("div");
-  btnRow.style.cssText = "display:flex;gap:0.375rem;align-items:center;flex-wrap:wrap;";
+  btnRow.className = "cmcp-connection-actions";
   btnRow.append(connectBtn, disconnectBtn, saveBtn, apiKeysBtn, promptsBtn);
 
   const helpDiv = document.createElement("div");
   helpDiv.className = "cmcp-help";
   const autostartWrap = document.createElement("label");
-  autostartWrap.style.cssText = "display:flex;align-items:flex-start;gap:0.5rem;cursor:pointer;";
   const autostartToggle = document.createElement("input");
   autostartToggle.type = "checkbox";
   autostartToggle.checked = getSetting(SETTING_AUTOSTART_MCP) !== false;
@@ -34605,7 +34392,6 @@ function buildPanel() {
   // output and deliver it to the agent as an inline image (so it can "see" the
   // video it made). Default ON; persisted in prefs.
   const sbWrap = document.createElement("label");
-  sbWrap.style.cssText = "display:flex;align-items:center;gap:0.4rem;cursor:pointer;font-size:0.85em;";
   const sbToggle = document.createElement("input");
   sbToggle.type = "checkbox";
   sbToggle.checked = prefs.videoStoryboard !== false; // default on
@@ -34698,8 +34484,7 @@ function buildPanel() {
     const becameProminent = view.prominent && !pairWasProminent;
     pairWasProminent = view.prominent;
     if (!becameProminent || client.isConnected()) return;
-    histPop.hidden = true;
-    settingsBox.hidden = false;
+    showSettings(true);
     const active = document.activeElement;
     const typing = !!active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
     if (!typing) pairInput.focus({ preventScroll: true });
@@ -34748,10 +34533,12 @@ function buildPanel() {
   advToggle.type = "button";
   advToggle.className = "cmcp-link";
   advToggle.textContent = tr("panel.advanced", "Advanced ▸");
-  advToggle.style.cssText =
-    "background:none;border:none;padding:0;cursor:pointer;color:var(--p-text-muted-color,#888);font-size:0.8em;text-align:left;";
+  advWrap.id = `${settingsBox.id}-advanced`;
+  advToggle.setAttribute("aria-controls", advWrap.id);
+  advToggle.setAttribute("aria-expanded", "false");
   advToggle.addEventListener("click", () => {
     advWrap.hidden = !advWrap.hidden;
+    advToggle.setAttribute("aria-expanded", String(!advWrap.hidden));
     // Both arrow states need a key of their own. The FIRST render went through tr(), but
     // this handler rewrote the label from a literal — so one click reverted the control to
     // English and nothing ever put it back. A coverage check cannot see this: the key
@@ -34766,13 +34553,12 @@ function buildPanel() {
   // renderBackendChips/loadBackends keep working as the data source) but are no
   // longer shown in settings.
   settingsBody.append(pairCard, autostartWrap, btnRow, advToggle, advWrap, helpDiv);
-  settingsBox.appendChild(settingsBody);
+  settingsBox.append(popoverHeading(status.title, () => showSettings(false, true)), settingsBody);
   // Lives in the header as a dropdown anchored under the status pill.
   header.appendChild(settingsBox);
   status.addEventListener("click", (e) => {
     e.stopPropagation();
-    histPop.hidden = true;
-    settingsBox.hidden = !settingsBox.hidden;
+    showSettings(settingsBox.hidden);
     // Refresh the backend chips (running status) each time settings open.
     if (!settingsBox.hidden) {
       void loadBackends();
@@ -34786,7 +34572,7 @@ function buildPanel() {
   const empty = document.createElement("div");
   empty.className = "cmcp-empty";
   const emptyIcon = document.createElement("i");
-  emptyIcon.className = "pi pi-comments";
+  emptyIcon.className = "pi pi-sparkles";
   const emptyTitle = document.createElement("div");
   emptyTitle.className = "cmcp-empty-title";
   emptyTitle.textContent = tr("panel.your_agent_is_at_your_canvas", "Your agent is at your canvas");
@@ -34824,7 +34610,10 @@ function buildPanel() {
     i.className = `pi ${ex.icon}`;
     const t = document.createElement("span");
     t.textContent = ex.text;
-    chip.append(i, t);
+    const arrow = document.createElement("i");
+    arrow.className = "pi pi-arrow-up-right";
+    arrow.setAttribute("aria-hidden", "true");
+    chip.append(i, t, arrow);
     chip.addEventListener("click", () => {
       input.value = ex.text;
       input.focus();
@@ -35116,7 +34905,7 @@ function buildPanel() {
   function requestProviderSetup(id) {
     const meta = PROVIDER_SETUP[id];
     if (!meta) return;
-    modelPop.hidden = true;
+    showModel(false);
     // OpenRouter is a hosted API — there is nothing to install and nothing an
     // agent chat adds. Show the two setup paths inline and stop; no chat.
     if (id === "openrouter") {
@@ -35419,6 +35208,11 @@ function buildPanel() {
         row.appendChild(top);
         const barWrap = document.createElement("div");
         barWrap.className = "cmcp-dl-bar" + (pct == null && !done && !failed ? " indet" : "");
+        if (!failed) {
+          barWrap.setAttribute("role", "progressbar");
+          barWrap.setAttribute("aria-label", name.textContent);
+          if (done || pct !== null) barWrap.setAttribute("aria-valuenow", String(done ? 100 : pct));
+        }
         const fill = document.createElement("div");
         fill.className = "cmcp-dl-fill";
         fill.style.width = `${done ? 100 : (pct ?? (failed ? 100 : 30))}%`;
@@ -35493,6 +35287,7 @@ function buildPanel() {
     input.placeholder = tr("panel.ask_label_for_commands_context", "Ask {label}… / for commands, @ for context", {
       label: label || tr("panel.your_agent_inline", "your agent"),
     });
+    input.setAttribute("aria-label", input.placeholder);
     // This runs on every backend switch and on first mount, so it is what the hero
     // ACTUALLY ends up showing — the tr() at the empty-state construction above is
     // overwritten here. Reuse that same key for the no-backend case so both paths land on
@@ -35878,8 +35673,9 @@ function buildPanel() {
   refreshModelChip();
 
   const modelPop = document.createElement("div");
-  modelPop.className = "cmcp-popover";
-  modelPop.hidden = true;
+  modelPop.className = "cmcp-popover cmcp-model-pop";
+  const showModel = linkPopover(modelChip, modelPop, "model", tr("panel.model", "Model"));
+  let modelView = "model";
 
   // ---- Omni-search model picker -------------------------------------------
   // Replaces the flat per-provider model list with a single searchable, keyboard-
@@ -35887,7 +35683,8 @@ function buildPanel() {
   // aggregation source is the same per-backend catalog cache the Settings dialog
   // reads (settingsBackendState.modelsByBackend) plus the live modelCatalog for the
   // active backend, so it stays fully client-side over already-received data.
-  const MODEL_ROW_H = 30; // must match .cmcp-modelrow height in PANEL_CSS
+  const MODEL_ROW_H = 44; // two lines, shared by virtual positioning and CSS
+  modelPop.style.setProperty("--cmcp-model-row", MODEL_ROW_H + "px");
   const MODEL_ROW_BUF = 4; // rows rendered above/below the viewport
   let modelQuery = "";
   let modelActiveIdx = 0;
@@ -35919,7 +35716,15 @@ function buildPanel() {
   const modelEmpty = document.createElement("div");
   modelEmpty.className = "cmcp-modelempty";
   modelEmpty.hidden = true;
-  modelSearchWrap.append(modelSearchInput, modelRecents, modelSearchCap, modelResults, modelEmpty);
+  modelResults.id = `${modelPop.id}-results`;
+  modelResults.setAttribute("role", "listbox");
+  modelResults.setAttribute("aria-label", tr("panel.model", "Model"));
+  modelSearchInput.setAttribute("role", "combobox");
+  modelSearchInput.setAttribute("aria-autocomplete", "list");
+  modelSearchInput.setAttribute("aria-controls", modelResults.id);
+  modelSearchCap.setAttribute("role", "status");
+  modelEmpty.setAttribute("role", "status");
+  modelSearchWrap.append(searchField(modelSearchInput), modelRecents, modelSearchCap, modelResults, modelEmpty);
 
   // ---- Recently-used models (persisted across sessions) --------------------
   // Keyed per provider+id (same dedupe key as aggregatedModels) so identical model
@@ -36055,7 +35860,7 @@ function buildPanel() {
    *  that provider's Settings group, so the post-handshake push adopts it — never a
    *  silent cross-provider state swap. A same-provider pick mirrors the old handler. */
   function pickModelRow(m) {
-    modelPop.hidden = true;
+    showModel(false, true);
     pushRecent(m); // an actual selection — record it for the "Recently used" section
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider && m.provider !== activeBk) {
@@ -36114,6 +35919,10 @@ function buildPanel() {
     tag.className = "cmcp-provtag";
     tag.textContent = m.providerLabel;
     el.appendChild(tag);
+    const check = document.createElement("i");
+    check.className = "pi pi-check check" + (isModelRowSelected(m) ? " on" : "");
+    check.setAttribute("aria-hidden", "true");
+    el.appendChild(check);
     el.title = `${m.label}${m.small ? " — " + m.small : ""} · ${m.providerLabel}`;
   }
 
@@ -36123,49 +35932,37 @@ function buildPanel() {
     el.type = "button";
     el.className = "cmcp-modelrow" + (idx === modelActiveIdx ? " active" : "");
     el.style.top = idx * MODEL_ROW_H + "px";
+    el.id = `${modelResults.id}-${idx}`;
+    el.tabIndex = -1; // the combobox owns arrow-key navigation
+    el.setAttribute("role", "option");
+    el.setAttribute("aria-selected", String(isModelRowSelected(m)));
+    el.setAttribute("aria-posinset", String(idx + 1));
+    el.setAttribute("aria-setsize", String(modelCurrentRows.length));
     modelRowInner(el, m);
-    const c = document.createElement("i");
-    c.className = "pi pi-check check" + (isModelRowSelected(m) ? " on" : "");
-    el.appendChild(c);
-    el.addEventListener("mousedown", (mev) => {
-      mev.preventDefault();
-      pickModelRow(m);
-    });
+    el.addEventListener("click", () => pickModelRow(m));
     return el;
   }
 
-  /** Build one recently-used row (normal flow) with a secondary × remove control.
-   *  The row is a <div> (role button) so the real <button> × can nest legally; the
-   *  × is NOT in the ↑/↓ selection path — clicking it removes the entry and repaints
-   *  without selecting the model or closing the picker. */
+  // Secondary actions are sibling buttons. Both work with Enter and Space,
+  // and removing a recent cannot also select it.
   function buildRecentRow(m) {
-    const el = document.createElement("div");
+    const row = document.createElement("div");
+    row.className = "cmcp-option-row";
+    const el = document.createElement("button");
     el.className = "cmcp-modelrow";
-    el.setAttribute("role", "button");
+    el.type = "button";
+    el.setAttribute("aria-pressed", String(isModelRowSelected(m)));
     modelRowInner(el, m);
-    const c = document.createElement("i");
-    c.className = "pi pi-check check" + (isModelRowSelected(m) ? " on" : "");
-    el.appendChild(c);
-    const x = document.createElement("button");
-    x.type = "button";
+    el.addEventListener("click", () => pickModelRow(m));
+    const x = iconBtn("pi-times", tr("panel.remove_from_recently_used", "Remove from recently used"));
     x.className = "cmcp-modelrecent-x";
-    x.title = tr("panel.remove_from_recently_used", "Remove from recently used");
-    x.setAttribute("aria-label", tr("panel.remove_from_recently_used", "Remove from recently used"));
-    const xi = document.createElement("i");
-    xi.className = "pi pi-times";
-    x.appendChild(xi);
-    x.addEventListener("mousedown", (mev) => {
-      mev.preventDefault();
-      mev.stopPropagation(); // must NOT select the model or close the picker
+    x.addEventListener("click", () => {
       removeRecent(m.provider, m.id);
       renderModelResults();
+      modelSearchInput.focus();
     });
-    el.appendChild(x);
-    el.addEventListener("mousedown", (mev) => {
-      mev.preventDefault();
-      pickModelRow(m);
-    });
-    return el;
+    row.append(el, x);
+    return row;
   }
 
   /** (Re)render the Recently-used section for the empty-query view. Returns the
@@ -36203,6 +36000,12 @@ function buildPanel() {
     const end = Math.min(rows.length, Math.ceil((scrollTop + h) / MODEL_ROW_H) + MODEL_ROW_BUF);
     for (const el of Array.from(modelResults.querySelectorAll(".cmcp-modelrow"))) el.remove();
     for (let i = start; i < end; i++) modelResults.appendChild(buildModelRow(rows[i], i));
+    modelSearchInput.setAttribute("aria-expanded", String(rows.length > 0));
+    if (modelActiveIdx >= start && modelActiveIdx < end) {
+      modelSearchInput.setAttribute("aria-activedescendant", `${modelResults.id}-${modelActiveIdx}`);
+    } else {
+      modelSearchInput.removeAttribute("aria-activedescendant");
+    }
   }
 
   /** Recompute the ordered row set for the current query and repaint the window. */
@@ -36289,6 +36092,10 @@ function buildPanel() {
     const bottom = top + MODEL_ROW_H;
     const viewTop = modelResults.scrollTop;
     const viewBottom = viewTop + (modelResults.clientHeight || 240);
+    // Recents can push the virtual list partly outside a short popover.
+    // Reveal the list within that popover without moving the host page.
+    const clipped = modelResults.offsetTop + modelResults.clientHeight - modelPop.clientHeight;
+    if (clipped > 0) modelPop.scrollTop = clipped;
     if (top < viewTop) modelResults.scrollTop = top;
     else if (bottom > viewBottom) modelResults.scrollTop = bottom - (modelResults.clientHeight || 240);
   }
@@ -36299,6 +36106,7 @@ function buildPanel() {
   });
   modelSearchInput.addEventListener("input", () => {
     modelQuery = modelSearchInput.value;
+    modelPop.scrollTop = 0;
     modelActiveIdx = 0;
     modelResults.scrollTop = 0;
     renderModelResults();
@@ -36321,25 +36129,51 @@ function buildPanel() {
       ev.preventDefault();
       const m = modelCurrentRows[modelActiveIdx];
       if (m) pickModelRow(m);
-    } else if (ev.key === "Escape") {
-      ev.preventDefault();
-      modelPop.hidden = true;
-      modelChip.focus();
     }
   });
 
   function buildModelPop() {
-    modelPop.textContent = "";
-    const section = (label) => {
-      const h = document.createElement("div");
-      h.className = "cmcp-pop-section";
-      h.textContent = label;
-      modelPop.appendChild(h);
-    };
-    const item = ({ label, small, cls }, selected, onPick) => {
+    const refocus = modelPop.contains(document.activeElement);
+    const views = new Map();
+    const nav = document.createElement("div");
+    nav.className = "cmcp-model-nav";
+    modelPop.replaceChildren(nav);
+    function selectView(key, focusSearch) {
+      modelView = key;
+      for (const [id, { button, pane }] of views) {
+        pane.hidden = id !== key;
+        button.setAttribute("aria-pressed", String(id === key));
+      }
+      modelPop.scrollTop = 0;
+      if (key === "model") {
+        renderModelResults();
+        if (focusSearch) modelSearchInput.focus({ preventScroll: true });
+      }
+    }
+    function addView(key, label, pane = document.createElement("div")) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.view = key;
+      button.textContent = label;
+      pane.id = `${modelPop.id}-${key}`;
+      pane.setAttribute("role", "group");
+      pane.setAttribute("aria-label", label);
+      button.setAttribute("aria-controls", pane.id);
+      button.addEventListener("click", () => selectView(key, true));
+      nav.appendChild(button);
+      modelPop.appendChild(pane);
+      views.set(key, { button, pane });
+      return pane;
+    }
+    // Make search the first view regardless of the number of providers.
+    modelSearchInput.value = modelQuery;
+    addView("model", tr("panel.model", "Model"), modelSearchWrap);
+    const item = (pane, { label, small, cls }, selected, onPick) => {
       const el = document.createElement("button");
       el.type = "button";
-      el.className = "cmcp-popover-item" + (cls ? ` ${cls}` : "") + (selected ? " sel" : "");
+      el.className = "cmcp-popover-item cmcp-model-option" + (cls ? ` ${cls}` : "") + (selected ? " sel" : "");
+      el.setAttribute("aria-pressed", String(selected));
+      el.title = small ? `${label} — ${small}` : label;
       const lbl = document.createElement("span");
       lbl.className = "lbl";
       lbl.textContent = label;
@@ -36362,12 +36196,8 @@ function buildPanel() {
       const c = document.createElement("i");
       c.className = "pi pi-check check" + (selected ? " on" : "");
       el.appendChild(c);
-      el.addEventListener("mousedown", (mev) => {
-        mev.preventDefault();
-        onPick();
-      });
-      modelPop.appendChild(el);
-      // Return the row so callers can decorate it (e.g. the experimental tint).
+      el.addEventListener("click", onPick);
+      pane.appendChild(el);
       return el;
     };
 
@@ -36376,7 +36206,7 @@ function buildPanel() {
     // orchestrator on that backend's port → handshake repopulates Model + Effort).
     // Only shown when more than one provider is actually available.
     if (knownBackends.length > 1) {
-      section(tr("panel.provider", "Provider"));
+      const providers = addView("provider", tr("panel.provider", "Provider"));
       const activeBackend = connectedBackend || selectedBackend;
       for (const b of knownBackends) {
         const id = b.backend;
@@ -36391,13 +36221,16 @@ function buildPanel() {
         const small = notReady
           ? tr("panel.tap_to_set_up_hint", "Tap to set up — {hint}", { hint })
           : BACKEND_HINTS[id] || (id === activeBackend ? tr("panel.connected_lowercase", "connected") : b.running ? tr("panel.running_lowercase", "running") : "");
-        // cmcp-provider: the NAME never shrinks; a long hint truncates instead
-        // (a long hint used to collapse "Ollama" to nothing). backendDisplayLabel
+        // Put recovery hints on a separate line so long instructions do
+        // not collapse the provider name. backendDisplayLabel
         // appends "(experimental)" for ToS-risk backends (e.g. Copilot) so picking
         // one from this — the main provider picker — is always an informed act,
         // not just in the sign-in credentials card.
-        const row = item({ label: backendDisplayLabel(id, b), small, cls: "cmcp-provider" }, id === activeBackend, () => {
-          modelPop.hidden = true;
+        const pair = document.createElement("div");
+        pair.className = "cmcp-option-row";
+        providers.appendChild(pair);
+        const row = item(pair, { label: backendDisplayLabel(id, b), small, cls: "cmcp-provider" }, id === activeBackend, () => {
+          showModel(false, true);
           if (notReady) {
             requestProviderSetup(id);
           } else if (id !== activeBackend) {
@@ -36405,32 +36238,28 @@ function buildPanel() {
           }
         });
         // Experimental backends render tinted so the risk reads at a glance.
-        if (b.experimental && row) row.style.color = "var(--p-orange-500,#f59e0b)";
+        if (b.experimental) row.classList.add("experimental");
         // Provider on/off: a small always-visible ✕ that hides this provider from
         // the panel (list + fallback). Not shown on the active provider.
-        if (id !== activeBackend && row) {
-          const off = document.createElement("i");
-          off.className = "pi pi-times";
-          off.title = tr(
+        if (id !== activeBackend) {
+          const off = iconBtn("pi-times", tr(
             "panel.hide_provider_you_dont_use_it",
             'Hide {provider} — you don\'t use it. Restore it from the "hidden" row below.',
             { provider: BACKEND_LABELS[id] || id },
-          );
-          off.style.cssText = "margin-left:0.4rem;opacity:0.4;cursor:pointer;font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.8615);flex:none;";
-          off.addEventListener("mousedown", (mev) => {
-            // Swallow the row's pick handler — this gesture only hides.
-            mev.preventDefault();
-            mev.stopPropagation();
+          ));
+          off.className = "cmcp-hide-provider";
+          off.addEventListener("click", () => {
             setBackendDisabled(id, true);
             buildModelPop(); // repaint in place so the row vanishes immediately
           });
-          row.appendChild(off);
+          pair.appendChild(off);
         }
       }
       // Restore row: lists how many providers are hidden; one tap shows them all.
       const hiddenIds = knownBackends.map((b) => b.backend).filter((id) => !backendEnabled(id) && id !== activeBackend);
       if (hiddenIds.length) {
         item(
+          providers,
           {
             label: tr(
               "panel.count_providers_hidden",
@@ -36451,28 +36280,19 @@ function buildPanel() {
       }
     }
 
-    // Omni-search across every connected provider's catalog (virtualized). The
-    // search widget is a persistent node re-parented here; renderModelResults()
-    // repaints its rows for the current query. Picking a row selects the model AND
-    // its provider (a cross-provider pick routes through the switch flow).
-    section(tr("panel.model", "Model"));
-    modelSearchInput.value = modelQuery;
-    modelPop.appendChild(modelSearchWrap);
-    renderModelResults();
-
     const efforts = effortsForModel(prefs.model);
     if (efforts.length) {
-      section(tr("panel.effort", "Effort"));
+      const effortPane = addView("effort", tr("panel.effort", "Effort"));
       for (const id of efforts) {
         const meta = effortMeta(id);
-        item(meta, id === prefs.effort, () => {
+        item(effortPane, meta, id === prefs.effort, () => {
           prefs.effort = id;
           prefs.userSet = true;
           savePrefs(prefs);
           // keep the ACTIVE backend's Settings group in sync
           setSetting(SETTING_EFFORT[connectedBackend || selectedBackend], id);
           refreshModelChip();
-          modelPop.hidden = true;
+          showModel(false, true);
           client?.sendFrame?.({ type: "set_options", effort: id });
           appendSystem(
             tr("panel.effort_arrow_continuing_this_chat", "Effort → {effort}. Continuing this chat at the new effort…", {
@@ -36482,6 +36302,10 @@ function buildPanel() {
         });
       }
     }
+    if (!views.has(modelView)) modelView = "model";
+    nav.hidden = views.size === 1;
+    selectView(modelView, refocus);
+    if (refocus && modelView !== "model") views.get(modelView).button.focus({ preventScroll: true });
   }
 
   /** Replace the catalog when the orchestrator reports the real model list. */
@@ -36573,24 +36397,16 @@ function buildPanel() {
     if (modelPop.hidden) {
       modelQuery = "";
       modelActiveIdx = 0;
+      modelView = "model";
+      modelResults.scrollTop = 0;
+      showModel(true);
       buildModelPop();
-      modelPop.hidden = false;
-      // Now that the results container is measurable, repaint the window at the
-      // real height and focus the search input (keyboard-first).
-      renderModelResults();
-      setTimeout(() => modelSearchInput.focus(), 0);
-      // Refresh provider discovery (running status) in the background; rebuild the
-      // popup if it's still open and the list changed, so the PROVIDER section is
-      // current without blocking the open. Preserve search focus across the repaint.
+      modelSearchInput.focus({ preventScroll: true });
       void loadBackends().then(() => {
-        if (!modelPop.hidden) {
-          const refocus = document.activeElement === modelSearchInput;
-          buildModelPop();
-          if (refocus) modelSearchInput.focus();
-        }
+        if (!modelPop.hidden) buildModelPop();
       });
     } else {
-      modelPop.hidden = true;
+      showModel(false);
     }
   });
 
@@ -36601,6 +36417,7 @@ function buildPanel() {
   const micBtn = iconBtn("pi-microphone", tr("panel.dictate_browser_speech_recognition", "Dictate (browser speech recognition)"));
   const sendBtn = iconBtn("pi-send", tr("panel.send_enter", "Send (Enter)"));
   sendBtn.type = "submit";
+  sendBtn.classList.add("cmcp-send");
 
   const fileInput = document.createElement("input");
   fileInput.type = "file";
@@ -36658,6 +36475,8 @@ function buildPanel() {
     deafenBtn.prepend(svg);
   }
   function reflectFeedGates() {
+    deafenBtn.setAttribute("aria-pressed", String(AGENT_MUTED));
+    blindBtn.setAttribute("aria-pressed", String(AGENT_BLIND));
     deafenSlash.style.display = AGENT_MUTED ? "" : "none";
     deafenBtn.classList.toggle("gate-on-deafen", AGENT_MUTED);
     deafenBtn.querySelector("span").textContent = AGENT_MUTED
@@ -36695,6 +36514,8 @@ function buildPanel() {
             "results but never the images — for content you'd rather no cloud model ever sees.",
         );
     try {
+      ring.setAttribute("aria-pressed", String(AGENT_MUTED));
+      ring.setAttribute("aria-label", deafenBtn.title);
       const fg = ring.querySelector(".fg");
       if (fg) fg.style.stroke = AGENT_MUTED ? "#e5484d" : "";
       ring.style.animation = AGENT_MUTED ? "cmcp-pulse 1s ease-in-out infinite" : "none";
@@ -36737,6 +36558,13 @@ function buildPanel() {
       }, 6000);
     }
   };
+  ring.setAttribute("role", "button");
+  ring.setAttribute("tabindex", "0");
+  ring.addEventListener("keydown", (ev) => {
+    if (isImeComposing(ev) || (ev.key !== "Enter" && ev.key !== " ")) return;
+    ev.preventDefault();
+    deafenBtn.click();
+  });
   ring.style.cursor = "pointer"; ring.onclick = deafenBtn.onclick; // clicking the ring toggles deafen
   reflectFeedGates();
 
@@ -36809,7 +36637,9 @@ function buildPanel() {
   function setActiveToolbarTab(key) {
     const map = { civitai: civitaiBtn, apps: appsBtn, training: trainingBtn, local: runpodBtn, media: mediaBtn };
     for (const [k, btn] of Object.entries(map)) {
-      if (btn) btn.classList.toggle("cmcp-toolbtn-active", k === key);
+      if (!btn) continue;
+      btn.classList.toggle("cmcp-toolbtn-active", k === key);
+      btn.setAttribute("aria-pressed", String(k === key));
     }
   }
   /** Open the unified side panel on `tab`, or switch to it if already open. */
@@ -37037,7 +36867,8 @@ function buildPanel() {
 
   const toolbarSpacer = document.createElement("span");
   toolbarSpacer.className = "cmcp-spacer";
-  toolbar.append(deafenBtn, blindBtn, toolbarSpacer, mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn);
+  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
+  setActiveToolbarTab(null);
 
   // Feature-flag the newer toolbar surfaces (Apps / Training / RunPod). Hidden by
   // default; opt in via Settings › Features. Inline display (not the `hidden`
@@ -37045,7 +36876,7 @@ function buildPanel() {
   // `display` rule outranks `[hidden]`. The flag state is also relayed to a
   // connected mobile app on connect (see the flags push below), so its nav bar
   // matches — with Chat kept centered regardless of how many are hidden.
-  const flagVisibility = (btn) => (on) => { btn.style.display = on ? "" : "none"; };
+  const flagVisibility = (btn) => (on) => { btn.hidden = !on; };
   panelHooks.applyFlagApps = flagVisibility(appsBtn);
   panelHooks.applyFlagTraining = flagVisibility(trainingBtn);
   panelHooks.applyFlagRunpod = flagVisibility(runpodBtn);
@@ -37508,7 +37339,14 @@ function buildPanel() {
     // keeps the stable workflow UUID as provenance for archive grouping. Panel
     // mode does not embed it into the graph; workflow mode does on first record.
     // Strict UUID scope checks are intentionally exclusive to per-workflow mode.
-    const desiredWorkflowKey = workflowStorageKey({ embed: !followsPanel });
+    // A workflow-changing tool can finish before the 600 ms workflow poll.
+    // Its result still belongs to the running turn. Rebinding here would send
+    // new_session while the agent is working, before the deferred swap on done.
+    // Only the already displayed, same-provider owner may retain that output.
+    const keepTurnOwner = !followsPanel && entry.role !== "user" && agentWorking &&
+      liveTurnThreadId && thread?.id === liveTurnThreadId && thread.provider === connectedBackend &&
+      (pendingDedicatedWorkflowSwap || currentWorkflowId !== workflowTabId());
+    const desiredWorkflowKey = keepTurnOwner ? thread.workflowKey : workflowStorageKey({ embed: !followsPanel });
     // Settings can hydrate after a greeting was painted. Never append a real
     // workflow-scoped message to a thread carrying another scope.
     if (thread && !followsPanel && !isThreadInScope(thread, desiredWorkflowKey)) {
@@ -37599,7 +37437,7 @@ function buildPanel() {
     thread.updatedAt = now;
     thread.ts = thread.updatedAt;
     historyStore.reviseThread(thread, {
-      workflowTitle: getWorkflowTitle(),
+      workflowTitle: keepTurnOwner ? thread.workflowTitle : getWorkflowTitle(),
       provider: connectedBackend || selectedBackend,
       model: prefs.model || orchestratorCurrentModel || pickDefaultModel(modelCatalog),
       effort: prefs.effort || null,
@@ -37711,17 +37549,34 @@ function buildPanel() {
     renderUserText(b, text, opts.attachments);
     if (opts.workflowVersion) {
       const version = thread?.workflowVersions?.[opts.workflowVersion];
-      const badge = document.createElement("span");
+      const preview = canPreviewWorkflow(version?.snapshot);
+      const badge = document.createElement(preview ? "details" : "span");
       badge.className = "cmcp-workflow-version";
       badge.title = version?.path || version?.title || tr("panel.workflow_snapshot", "Workflow snapshot");
-      badge.innerHTML = '<i class="pi pi-sitemap"></i>';
-      badge.appendChild(
+      const label = document.createElement(preview ? "summary" : "span");
+      label.className = "cmcp-workflow-label";
+      label.innerHTML = '<i class="pi pi-sitemap" aria-hidden="true"></i>';
+      label.appendChild(
         document.createTextNode(
           version
             ? `${nodeCountLabel(version.nodeCount)} · ${version.hash}`
             : tr("panel.workflow", "workflow · {version}", { version: opts.workflowVersion }),
         ),
       );
+      badge.appendChild(label);
+      if (preview) {
+        const caret = document.createElement("i");
+        caret.className = "pi pi-angle-down";
+        caret.setAttribute("aria-hidden", "true");
+        label.appendChild(caret);
+        badge.addEventListener("toggle", () => {
+          if (!badge.open || badge.querySelector("svg")) return;
+          const name = document.createElement("small");
+          name.textContent = badge.title;
+          const map = drawWorkflowPreview(version.snapshot, badge.title);
+          if (map) badge.append(map, name);
+        });
+      }
       b.appendChild(badge);
     }
     if (opts.mid) b.dataset.mid = opts.mid;
@@ -37734,13 +37589,13 @@ function buildPanel() {
     // to the send queue rather than every replayed bubble in history.
     if (opts.mid) b.dataset.raw = typeof text === "string" ? text : String(text ?? "");
     // Hover edit/rollback button — only on live messages (those with a mid).
-    // Absolute-positioned to the LEFT of the bubble so it never causes reflow.
     if (opts.mid) {
       const edit = document.createElement("button");
       edit.type = "button";
       edit.className = "cmcp-edit-btn";
       edit.title = tr("panel.edit_roll_back_from_this_message", "Edit & roll back from this message");
-      edit.innerHTML = '<i class="pi pi-pencil"></i>';
+      edit.setAttribute("aria-label", edit.title);
+      edit.innerHTML = '<i class="pi pi-pencil" aria-hidden="true"></i>';
       const rewindAnchor = opts.rewindAnchor ?? null;
       edit.addEventListener("click", () => openRollbackModal({ mid: opts.mid, text, anchor: rewindAnchor }));
       b.appendChild(edit);
@@ -37773,6 +37628,8 @@ function buildPanel() {
     clearEmpty();
     const b = document.createElement("div");
     b.className = "cmcp-bubble agent";
+    b.classList.add("cmcp-agent-copy");
+    b.dataset.speaker = tr("panel.agent", "Agent");
     renderRichText(b, safeText);
     log.appendChild(b);
     scrollLog();
@@ -37784,23 +37641,37 @@ function buildPanel() {
     text = stripAgentDirectedBlocks(coerceMessageText(text));
     detail = detail == null ? detail : stripAgentDirectedBlocks(coerceMessageText(detail));
     clearEmpty();
-    const card = document.createElement("div");
-    card.className = "cmcp-card" + (error ? " error" : "");
-    const head = document.createElement("div");
+    // Unconfirmed outcomes and disclosures must stay visible. A queued
+    // command's check indicates the command result, not that a render finished.
+    const warning = !error && (icon === "pi-exclamation-triangle" || icon === "pi-question-circle");
+    const card = document.createElement(detail ? "details" : "div");
+    card.className = "cmcp-card cmcp-activity" + (error ? " error" : warning ? " warning" : "");
+    const head = document.createElement(detail ? "summary" : "div");
     head.className = "cmcp-card-head";
     const i = document.createElement("i");
     i.className = `pi ${icon}`;
+    i.setAttribute("aria-hidden", "true");
     const t = document.createElement("span");
     t.className = "cmcp-card-text";
     t.textContent = text;
-    t.title = text; // full value on hover (the line is ellipsized)
     head.append(i, t);
+    if (!warning && !error) {
+      const check = document.createElement("i");
+      check.className = "pi pi-check cmcp-activity-state";
+      check.title = tr("panel.done", "Done");
+      head.appendChild(check);
+    }
     card.appendChild(head);
     if (detail) {
+      const caret = document.createElement("i");
+      caret.className = "pi pi-angle-down";
+      caret.setAttribute("aria-hidden", "true");
+      head.appendChild(caret);
       const d = document.createElement("div");
       d.className = "cmcp-card-detail";
       d.textContent = detail;
       card.appendChild(d);
+      card.open = !!error || warning;
     }
     log.appendChild(card);
     scrollLog();
@@ -37841,6 +37712,9 @@ function buildPanel() {
 
     const overlay = document.createElement("div");
     overlay.className = "cmcp-lightbox";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", tr("panel.view_full_size", "View full size"));
+    const previousFocus = document.activeElement;
     overlay.tabIndex = -1; // focusable → receives key events immediately
     const stage = document.createElement("div");
     stage.className = "cmcp-lightbox-stage";
@@ -37848,7 +37722,9 @@ function buildPanel() {
     mediaWrap.className = "cmcp-lightbox-media";
     const mkBtn = (cls, html, title) => {
       const b = document.createElement("button");
-      b.type = "button"; b.className = cls; b.innerHTML = html; if (title) b.title = title;
+      b.type = "button"; b.className = cls; b.innerHTML = html;
+      b.title = title;
+      b.setAttribute("aria-label", title);
       return b;
     };
     // The glyphs are punctuation, not words — only the tooltips are translated.
@@ -37878,6 +37754,7 @@ function buildPanel() {
       overlay.remove();
       window.removeEventListener("keydown", onKey, true);
       if (_activeLightboxClose === closeLb) _activeLightboxClose = null;
+      if (previousFocus?.isConnected) previousFocus.focus?.({ preventScroll: true });
     };
     _activeLightboxClose = closeLb;
 
@@ -38041,7 +37918,7 @@ function buildPanel() {
     stub.title = showHideTitle(true);
     const icon = document.createElement("span");
     icon.setAttribute("aria-hidden", "true");
-    icon.textContent = kind === "video" ? "🎬" : "🖼";
+    icon.className = kind === "video" ? "pi pi-video" : "pi pi-image";
     const label = document.createElement("span");
     label.className = "cmcp-media-stub-name";
     // `name` is the agent's own caption/filename and stays exactly as it arrived; only
@@ -38122,7 +37999,16 @@ function buildPanel() {
     img.loading = "lazy";
     // NO inline `display` — it would outrank the collapsed rule in the stylesheet
     // and the card would never actually hide (#818). `.cmcp-imgcard > img` sets it.
-    img.style.cssText = "max-width:100%;border-radius:6px;cursor:zoom-in;";
+    img.style.cssText = "max-width:100%;cursor:zoom-in;";
+    img.tabIndex = 0;
+    img.setAttribute("role", "button");
+    img.setAttribute("aria-label", `${tr("panel.view_full_size", "View full size")} · ${img.alt}`);
+    img.addEventListener("keydown", (e) => {
+      if (isImeComposing(e) || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openLightboxFromCard(card);
+    });
     img.addEventListener("click", (e) => { e.stopPropagation(); openLightboxFromCard(card); });
     // #1417 — SAY SO when the browser cannot load or decode it. `panel_show_media`
     // answers for the DOM dispatch, not the browser's fetch/decode, so an 18 MB 16-bit
@@ -38134,17 +38020,23 @@ function buildPanel() {
     // cached failure cannot slip past them.
     const onFail = () => paintImageFailure(img, url);
     img.addEventListener("error", onFail);
-    img.addEventListener("load", () => { if (img.naturalWidth === 0) onFail(); });
+    const dimensions = document.createElement("small");
+    img.addEventListener("load", () => {
+      if (img.naturalWidth === 0) onFail();
+      else dimensions.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
+    });
     img.src = url;
     card.appendChild(img);
     attachMediaCollapse(card, { url, kind: "image", name, tools });
-    if (name) {
-      const cap = document.createElement("div");
-      cap.className = "cmcp-media-caption";
-      cap.style.cssText = "font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.7692);color:var(--p-text-muted-color,#a1a1aa);margin-top:0.25rem;";
-      cap.textContent = name;
-      card.appendChild(cap);
-    }
+    const cap = document.createElement("div");
+    cap.className = "cmcp-media-caption";
+    const icon = document.createElement("i");
+    icon.className = "pi pi-image";
+    icon.setAttribute("aria-hidden", "true");
+    const caption = document.createElement("span");
+    caption.textContent = name || tr("panel.image", "Image");
+    cap.append(icon, caption, dimensions);
+    card.appendChild(cap);
     log.appendChild(card);
     scrollLog();
     // Persist servable images so they survive reload / thread switch (#177).
@@ -38590,7 +38482,7 @@ function buildPanel() {
     expandBtn.className = "cmcp-media-expand";
     expandBtn.title = tr("panel.view_full_size", "View full size");
     expandBtn.setAttribute("aria-label", tr("panel.view_full_size", "View full size"));
-    expandBtn.innerHTML = "⛶";
+    expandBtn.innerHTML = '<i class="pi pi-window-maximize" aria-hidden="true"></i>';
     expandBtn.addEventListener("click", (e) => { e.stopPropagation(); openLightboxFromCard(card); });
     tools.appendChild(expandBtn);
     // Release the decoded <video> the moment it is hidden rather than waiting for
@@ -38605,8 +38497,10 @@ function buildPanel() {
     if (name) {
       const cap = document.createElement("div");
       cap.className = "cmcp-media-caption";
-      cap.style.cssText = "font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.7692);color:var(--p-text-muted-color,#a1a1aa);margin-top:0.25rem;";
-      cap.textContent = name;
+      const icon = document.createElement("i");
+      icon.className = "pi pi-video";
+      icon.setAttribute("aria-hidden", "true");
+      cap.append(icon, document.createTextNode(name));
       card.appendChild(cap);
     }
     log.appendChild(card);
@@ -38665,7 +38559,7 @@ function buildPanel() {
     card.appendChild(audio);
     if (name) {
       const cap = document.createElement("div");
-      cap.style.cssText = "font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.7692);color:var(--p-text-muted-color,#a1a1aa);margin-top:0.25rem;";
+      cap.className = "cmcp-audio-caption";
       cap.textContent = name;
       card.appendChild(cap);
     }
@@ -38700,7 +38594,7 @@ function buildPanel() {
     a.textContent = name || tr("panel.open_file", "Open file");
     card.appendChild(a);
     const hint = document.createElement("div");
-    hint.style.cssText = "font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.7692);color:var(--p-text-muted-color,#a1a1aa);margin-top:0.25rem;";
+    hint.className = "cmcp-file-hint";
     hint.textContent = tr("panel.the_panel_can_t_preview_this_file", "The panel can't preview this file type — open or download it.");
     card.appendChild(hint);
     log.appendChild(card);
@@ -39759,6 +39653,8 @@ function buildPanel() {
     clearEmpty();
     const el = document.createElement("div");
     el.className = "cmcp-bubble agent streaming";
+    el.classList.add("cmcp-agent-copy");
+    el.dataset.speaker = tr("panel.agent", "Agent");
     const replyEl = document.createElement("div");
     replyEl.className = "cmcp-reply";
     el.appendChild(replyEl);
@@ -40820,11 +40716,12 @@ function buildPanel() {
     currentOnly.checked = !historyScopeFollowsPanel();
     currentOnly.dataset.testid = "history-current-workflow";
     currentOnlyLabel.append(currentOnly, document.createTextNode(tr("panel.current_workflow_only", "Current workflow only")));
-    tools.append(search, exportBtn, importBtn, currentOnlyLabel);
+    tools.append(searchField(search), currentOnlyLabel);
+    const heading = popoverHeading(historyBtn.title, () => showHistory(false, true), exportBtn, importBtn);
 
     const listEl = document.createElement("div");
     listEl.className = "cmcp-hist-list";
-    histPop.append(tools, listEl);
+    histPop.append(heading, tools, listEl);
 
     function friendlyWorkflowName(t) {
       if (t.workflowKey === "panel:global") return tr("panel.wide_conversations", "Panel-wide conversations");
@@ -40842,7 +40739,16 @@ function buildPanel() {
       button.appendChild(glyph);
       button.addEventListener("click", (ev) => {
         ev.stopPropagation();
+        const row = button.closest(".cmcp-hist-row");
+        const index = Array.from(row.children).indexOf(button);
         onClick();
+        // Pin and rename rebuild and can reorder the list. Restore the
+        // corresponding control by thread id or fall back to search on delete.
+        if (ev.detail === 0 && !button.isConnected) {
+          const current = Array.from(listEl.querySelectorAll(".cmcp-hist-row"))
+            .find((el) => el.dataset.threadId === row.dataset.threadId);
+          (current?.children[index] || search).focus();
+        }
       });
       return button;
     }
@@ -40931,6 +40837,7 @@ function buildPanel() {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "cmcp-popover-item cmcp-hist-open";
+      if (thread?.id === t.id) item.setAttribute("aria-current", "true");
       const i = document.createElement("i");
       i.className = `pi ${t.pinned ? "pi-bookmark-fill" : "pi-comment"}`;
       const meta = document.createElement("span");
@@ -40947,13 +40854,17 @@ function buildPanel() {
       sub.textContent = [t.provider, t.model, latestVersion ? `${nodeCountLabel(latestVersion.nodeCount)} · ${latestVersion.hash}` : null]
         .filter(Boolean)
         .join(" · ");
-      meta.append(lbl, sub);
       const when = document.createElement("small");
       when.textContent = new Date(t.updatedAt || t.ts).toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
       });
-      item.append(i, meta, when);
+      const context = document.createElement("span");
+      context.className = "cmcp-hist-context";
+      context.append(when, sub);
+      meta.append(lbl, context);
+      item.append(i, meta);
+      item.title = [lbl.textContent, sub.textContent, when.textContent].filter(Boolean).join("\n");
       const foreignWorkflow = !historyScopeFollowsPanel() && !isThreadInScope(t, currentHistoryScopeKey());
       // legacyShadow threads are read-only in EVERY mode: fenced out of the
       // canonical, opening one for editing would build a conversation that can
@@ -40978,7 +40889,7 @@ function buildPanel() {
       }
       item.addEventListener("click", () => {
         if (foreignWorkflow || legacyReadonly) return;
-        histPop.hidden = true;
+        showHistory(false);
         loadThread(t);
       });
 
@@ -41171,7 +41082,7 @@ function buildPanel() {
       setContextPct(0);
       ctxLabel.textContent = "—";
       client?.sendFrame?.({ type: "new_session" });
-      histPop.hidden = true;
+      showHistory(false);
       appendSystem(tr("panel.chat_history_was_cleared_from_this_browser", "Chat history was cleared from this browser."));
     });
     footer.append(note, clear);
@@ -41179,45 +41090,23 @@ function buildPanel() {
   }
 
   newChatBtn.addEventListener("click", () => {
-    histPop.hidden = true;
+    showHistory(false);
     newChat();
   });
   historyBtn.addEventListener("click", () => {
     if (histPop.hidden) renderHistory();
-    histPop.hidden = !histPop.hidden;
+    showHistory(histPop.hidden);
+    if (!histPop.hidden) histPop.querySelector(".cmcp-hist-search")?.focus({ preventScroll: true });
   });
 
   // ---- "working" indicator ----
   // Driven by the turn lifecycle (turn:working / turn:done from the orchestrator,
   // plus the optimistic show on send). It stays up through the WHOLE turn —
   // including silent tool work where nothing posts to the chat — so it never
-  // looks idle right before a big reply lands. Whimsical status words cycle so
-  // it's clearly alive.
-  // DELIBERATELY NOT TRANSLATED. These are nonsense-word jokes ("Flibbertigibbeting",
-  // "Reticulating splines" — a SimCity gag), and a per-word key would ask a translator to
-  // render a pun they have no source for. A language that wants its own set of jokes needs
-  // its own LIST, not twelve translations of one; that is a bigger change than this pass.
-  const WORK_WORDS = [
-    "Flibbertigibbeting",
-    "Reticulating splines",
-    "Percolating",
-    "Noodling",
-    "Conjuring nodes",
-    "Wrangling tensors",
-    "Untangling the graph",
-    "Spelunking latent space",
-    "Frobnicating",
-    "Hammering pixels",
-    "Consulting the oracle",
-    "Herding samplers",
-    "Marinating",
-    "Tinkering",
-    "Vibing",
-  ];
+  // looks idle right before a big reply lands. Update the label on actual
+  // state changes only, so it is also useful as a live region.
   let thinkingEl = null;
   let thinkingLabel = null;
-  let workWordTimer = null;
-  let workWordIdx = 0;
   let thinkingSafety = null;
   let thinkingTokens = 0;
   let thinkingAction = null; // current tool/operation label (from `action` frames)
@@ -41298,12 +41187,9 @@ function buildPanel() {
   function fmtThinkTokens(n) {
     return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
   }
-  function cycleWord() {
+  function refreshThinkingLabel() {
     if (!thinkingLabel) return;
-    // Priority: a transient reconnect banner > the live token meter (active
-    // extended thinking) > the current tool/operation label > playful idle
-    // words. A running tool clears the token meter (setThinkingAction), so the
-    // action label wins during silent tool phases rather than a stale count.
+    // Reconnection takes precedence over the token meter and tool label.
     let base;
     if (thinkingReconnecting) base = tr("panel.reconnecting_turn_still_running", "Reconnecting… (turn still running)");
     else if (thinkingTokens > 0)
@@ -41311,16 +41197,18 @@ function buildPanel() {
       // number, so there is no count for Intl to categorise.
       base = tr("panel.thinking_tokens", "Thinking… ({tokens} tokens)", { tokens: fmtThinkTokens(thinkingTokens) });
     else if (thinkingAction) base = thinkingAction;
-    else base = `${WORK_WORDS[workWordIdx % WORK_WORDS.length]}…`;
-    thinkingLabel.textContent = tr("panel.esc_or_ctrl_c_to_stop", "{status} (Esc or Ctrl+C to stop)", { status: base });
-    workWordIdx += 1;
+    else base = tr("panel.working", "Working…");
+    if (thinkingLabel.textContent !== base) thinkingLabel.textContent = base;
+    thinkingEl.classList.toggle("reconnecting", thinkingReconnecting);
+    thinkingEl.title = tr("panel.esc_or_ctrl_c_to_stop", "{status} (Esc or Ctrl+C to stop)", { status: base });
+    stopBtn.disabled = thinkingReconnecting;
   }
   // Live extended-thinking token meter (from the orchestrator's thinking frame).
   function setThinkingTokens(n) {
     thinkingTokens = Number(n) || 0;
     thinkingAction = null; // live thinking supersedes the last tool's label
     if (!thinkingEl) showThinking();
-    cycleWord();
+    refreshThinkingLabel();
     noteActivity(); // a thinking frame is real turn activity → reset the clock
   }
 
@@ -41338,9 +41226,9 @@ function buildPanel() {
   function setThinkingAction(name) {
     thinkingAction = humanizeAction(name);
     thinkingTokens = 0; // a tool is running now, not extended thinking
-    if (!thinkingEl) showThinking(); // rebuilds; cycleWord shows the label
+    if (!thinkingEl) showThinking(); // rebuilds; refreshThinkingLabel shows the label
     else {
-      cycleWord();
+      refreshThinkingLabel();
       bumpThinking(); // re-pin below the newest activity
     }
     noteActivity(); // an action frame is real turn activity → reset the clock
@@ -41349,10 +41237,6 @@ function buildPanel() {
   function hideThinking() {
     // Working stopped — reflect it on the sidebar icon (red dot if unseen).
     setTabBadgeDone();
-    if (workWordTimer) {
-      clearInterval(workWordTimer);
-      workWordTimer = null;
-    }
     if (thinkingSafety) {
       clearTimeout(thinkingSafety);
       thinkingSafety = null;
@@ -41382,6 +41266,11 @@ function buildPanel() {
     hideThinking();
   }
 
+  const stopBtn = iconBtn("pi-stop-circle", tr("runpod_ui.stop", "Stop"));
+  stopBtn.className = "cmcp-stop";
+  stopBtn.append(document.createTextNode(stopBtn.title));
+  stopBtn.addEventListener("click", interruptCurrentTurn);
+
   function showThinking() {
     // Agent is working — spin the sidebar icon so activity is visible from any tab.
     setTabBadge("working");
@@ -41393,12 +41282,11 @@ function buildPanel() {
       dots.className = "cmcp-thinking-dots";
       for (let i = 0; i < 3; i += 1) dots.appendChild(document.createElement("span"));
       thinkingLabel = document.createElement("span");
-      thinkingEl.append(dots, thinkingLabel);
+      thinkingLabel.setAttribute("role", "status");
+      thinkingEl.append(dots, thinkingLabel, stopBtn);
       log.appendChild(thinkingEl);
     }
-    workWordIdx = 0;
-    cycleWord();
-    if (!workWordTimer) workWordTimer = setInterval(cycleWord, 2600);
+    refreshThinkingLabel();
     ensureSafety(); // DOM rebuild — don't postpone the budget check
     // #492: a turn is now live → let the plan tray's "active" step spin.
     renderTray();
@@ -41647,6 +41535,7 @@ function buildPanel() {
         // The drop may have let the backstop hide a still-live turn; repair the
         // indicator on reconnect so the resumed turn stays visible.
         if (agentWorking && !thinkingEl) showThinking();
+        else if (thinkingEl) refreshThinkingLabel();
         // #585: this mount has now seen a LIVE bridge, so a later non-connected
         // status is a genuine drop rather than a fresh client's opening `connecting`.
         rebootSeenConnected = true;
@@ -41679,7 +41568,7 @@ function buildPanel() {
           // runs out. Re-arming on every drop would let a flapping bridge push the
           // timer out forever and never reap a stale turn.
           if (!thinkingEl) showThinking();
-          else cycleWord();
+          else refreshThinkingLabel();
         } else {
           hideThinking();
         }
@@ -44839,7 +44728,7 @@ function buildPanel() {
     if (!start?.ok) {
       connectBtn.disabled = false;
       connectBtn.textContent = tr("panel.connect", "Connect");
-      settingsBox.hidden = false;
+      showSettings(true);
       appendSystem(
         start?.installed
           ? tr(
@@ -44872,7 +44761,7 @@ function buildPanel() {
     if (generation !== launcherStartGeneration) return;
     connectBtn.disabled = false;
     connectBtn.textContent = tr("panel.connect", "Connect");
-    settingsBox.hidden = false;
+    showSettings(true);
     appendSystem(
       tr(
         "panel.mcp_did_not_open_in_time",
@@ -45464,7 +45353,7 @@ function buildPanel() {
           connectBtn.textContent = tr("panel.connect", "Connect");
           statusText.textContent = tr("panel.status_disconnected", "disconnected");
           dot.className = "cmcp-dot";
-          settingsBox.hidden = false;
+          showSettings(true);
           return;
         }
         // Both markers are already retired at the top, on every exit rather than only this
@@ -45516,7 +45405,7 @@ function buildPanel() {
     connectBtn.textContent = tr("panel.connect", "Connect");
     statusText.textContent = tr("panel.status_disconnected", "disconnected");
     dot.className = "cmcp-dot";
-    settingsBox.hidden = false;
+    showSettings(true);
     try {
       await api.fetchApi("/comfyui_mcp_panel/disconnect", { method: "POST" });
     } catch {
@@ -47022,7 +46911,7 @@ function buildPanel() {
     }
     if (!client.isConnected()) {
       appendSystem(tr("panel.not_connected_click_connect_in_the_connection", "Not connected — click Connect (in the Connection panel) and try again."));
-      settingsBox.hidden = false;
+      showSettings(true);
       return;
     }
     const freshChat = !thread;
@@ -47333,12 +47222,18 @@ function buildPanel() {
     } else {
       // Esc keeps its composer meanings (close the completion menu, bail out
       // of message-history navigation) — the input handler owns those.
+      // Closing a panel menu must never also interrupt an active turn.
+      if (closePopover) return;
       if ((!menuPop.hidden && menuItems.length) || histIdx !== -1) return;
       // Esc while editing something OUTSIDE the panel (a node title/widget)
       // or with a dialog open means "cancel that", not "stop the agent".
       if (ae && !root.contains(ae) && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
       if (document.querySelector(".p-dialog-mask, dialog[open]")) return;
     }
+    interruptCurrentTurn(ev);
+  }
+  function interruptCurrentTurn(ev) {
+    if (!thinkingEl && !agentWorking) return;
     if (client.sendFrame({ type: "interrupt" })) {
       ev.preventDefault();
       endTurnLocally();
@@ -47385,7 +47280,8 @@ function buildPanel() {
     ".cmcp-dl-name",
     ".cmcp-attach-name",
     ".cmcp-pending-text",
-    ".cmcp-card-text",
+    ".cmcp-modelrow .lbl",
+    ".cmcp-hist-sub",
   ].join(", ");
   // Respect the OS setting — an animation that chases the cursor is exactly the
   // kind of motion people disable it for. They still get the reveal, instantly.
@@ -47473,25 +47369,23 @@ function buildPanel() {
   // own Escape (deselect / close dialogs) and we want ours to win while a panel
   // dropdown is open, without stealing the key when nothing is open.
   function onDocEscape(ev) {
-    if (ev.key !== "Escape") return;
-    if (!settingsBox.hidden) {
-      settingsBox.hidden = true;
-      ev.stopPropagation();
-      ev.preventDefault();
-    }
+    if (!closePopover || ev.key !== "Escape" || isImeComposing(ev)) return;
+    closePopover(false, true);
+    ev.stopPropagation();
+    ev.preventDefault();
   }
   document.addEventListener("keydown", onDocEscape, true);
 
   function onDocPointerDown(ev) {
     const t = ev.target;
     if (!settingsBox.hidden && !settingsBox.contains(t) && !status.contains(t)) {
-      settingsBox.hidden = true;
+      showSettings(false);
     }
     if (!histPop.hidden && !histPop.contains(t) && !historyBtn.contains(t)) {
-      histPop.hidden = true;
+      showHistory(false);
     }
     if (!modelPop.hidden && !modelPop.contains(t) && !modelChip.contains(t)) {
-      modelPop.hidden = true;
+      showModel(false);
     }
   }
   document.addEventListener("mousedown", onDocPointerDown, true);
@@ -47860,9 +47754,7 @@ function buildPanel() {
       root.removeEventListener("mouseover", onRootOver);
       root.removeEventListener("mouseout", onRootOut);
       clearTimeout(revealResetTimer);
-      // Stop the working-indicator timers so a torn-down panel leaves nothing
-      // running (a remount would otherwise stack a second word cycler / backstop).
-      if (workWordTimer) { clearInterval(workWordTimer); workWordTimer = null; }
+      // Retire the working-indicator backstop on unmount.
       if (thinkingSafety) { clearTimeout(thinkingSafety); thinkingSafety = null; }
       newMsgBtn.removeEventListener("click", onNewMessagesClick);
       disposeChatScrollListeners();
