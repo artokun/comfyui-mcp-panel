@@ -953,7 +953,8 @@
       "server_download_failed": "Échec du téléchargement sur le serveur",
       "server_download_failed_detail": "{name} : {reason}",
       "server_download_started": "Téléchargement sur le serveur ComfyUI",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "Gestionnaire de médias — parcourez sorties et entrées, mettez les rendus ratés dans une corbeille restaurable."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "la portée « exécuter jusqu'au nœud » n'a pas été appliquée ; rien n'a été mis en file d'attente"
@@ -1022,7 +1023,8 @@
       "close": "Fermer",
       "runpod": "RunPod",
       "search": "Rechercher…",
-      "training": "Entraînement"
+      "training": "Entraînement",
+      "media": "Médias"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "~1–2 h sur une 4090. Du sérieux.",
@@ -1191,6 +1193,59 @@
       "waiting_for_n_uploads_many": "En attente de {count} envois…",
       "waiting_for_n_uploads_one": "En attente de {count} envoi…",
       "waiting_for_n_uploads_other": "En attente de {count} envois…"
+    },
+    "media_ui": {
+      "action_failed": "Cela n'a pas fonctionné : {reason}",
+      "all_folders": "Tous les dossiers",
+      "all_kinds": "Tous les types",
+      "any_time": "N'importe quand",
+      "clear_selection": "Effacer la sélection",
+      "close": "Fermer",
+      "custom_range": "Période personnalisée…",
+      "date": "Date",
+      "delete_permanently": "Supprimer définitivement",
+      "deleted": "Supprimés définitivement : {n}",
+      "empty_trash": "Vider la corbeille",
+      "empty_trash_message": "Fichiers : {n} · {size}\n\nCela supprime définitivement tous les fichiers de la corbeille. Action irréversible.",
+      "empty_trash_title": "Vider la corbeille ?",
+      "filter_by_filename": "Filtrer par nom de fichier…",
+      "folder_is_empty": "Aucun fichier ici pour l'instant.",
+      "from": "Du",
+      "hint": "Clic pour sélectionner · Maj+clic pour une plage · Ctrl/Cmd+clic pour basculer · double-clic pour prévisualiser",
+      "images": "Images",
+      "inputs": "Entrées",
+      "kind": "Type",
+      "last_hour": "Dernière heure",
+      "load_failed": "Impossible de lister les fichiers : {reason}",
+      "loading": "Chargement…",
+      "move_to_trash": "Mettre à la corbeille",
+      "move_to_trash_message": "Fichiers : {n} · {size}\n\nIls sont déplacés dans le dossier .cmcp-trash et peuvent être restaurés depuis l'onglet Corbeille tant qu'elle n'est pas vidée.",
+      "move_to_trash_title": "Mettre à la corbeille ?",
+      "moved_to_trash": "Mis à la corbeille : {n}",
+      "next": "Suivant",
+      "no_matches": "Aucun fichier ne correspond à ces filtres.",
+      "other_files": "Autres fichiers",
+      "outputs": "Sorties",
+      "preview_hint": "← → pour parcourir · Suppr met à la corbeille (Annuler le restaure) · Échap pour fermer",
+      "preview_hint_trash": "← → pour parcourir · Échap pour fermer",
+      "previous": "Précédent",
+      "refresh": "Actualiser",
+      "restore": "Restaurer",
+      "restored": "Restaurés : {n}",
+      "routes_missing": "Le comfyui-mcp-panel de ce ComfyUI n'a pas les routes du Gestionnaire de médias. Redémarrez ComfyUI après avoir mis à jour le panneau.",
+      "select_all_shown": "Tout sélectionner (affichés)",
+      "selected_summary": "Sélection : {n} · {size}",
+      "shown_summary": "{shown} sur {total} fichiers affichés · {size}",
+      "some_failed": "Inchangés : {n} — premier : {path} : {reason}",
+      "subfolder": "Sous-dossier",
+      "temp_trash_note": "les fichiers de temp/ mis à la corbeille sont effacés au redémarrage de ComfyUI",
+      "to": "Au",
+      "today": "Aujourd'hui",
+      "top_level": "(racine)",
+      "trash": "Corbeille",
+      "trash_is_empty": "La corbeille est vide.",
+      "undo": "Annuler",
+      "videos": "Vidéos"
     }
   }
 }

@@ -953,7 +953,8 @@
       "server_download_failed": "Falha no download no servidor",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Baixando no servidor do ComfyUI",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "Gerenciador de mídia — navegue por saídas e entradas, mova renders ruins para uma lixeira restaurável."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "o escopo de executar até o nó não foi aplicado; nada foi enfileirado"
@@ -1022,7 +1023,8 @@
       "close": "Fechar",
       "runpod": "RunPod",
       "search": "Buscar…",
-      "training": "Treino"
+      "training": "Treino",
+      "media": "Mídia"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "~1–2 h em uma 4090. Pra valer.",
@@ -1191,6 +1193,59 @@
       "waiting_for_n_uploads_many": "Aguardando {count} envios…",
       "waiting_for_n_uploads_one": "Aguardando {count} envio…",
       "waiting_for_n_uploads_other": "Aguardando {count} envios…"
+    },
+    "media_ui": {
+      "action_failed": "Não funcionou: {reason}",
+      "all_folders": "Todas as pastas",
+      "all_kinds": "Todos os tipos",
+      "any_time": "Qualquer data",
+      "clear_selection": "Limpar seleção",
+      "close": "Fechar",
+      "custom_range": "Período personalizado…",
+      "date": "Data",
+      "delete_permanently": "Excluir permanentemente",
+      "deleted": "Excluídos permanentemente: {n}",
+      "empty_trash": "Esvaziar lixeira",
+      "empty_trash_message": "Arquivos: {n} · {size}\n\nIsto exclui permanentemente todos os arquivos da lixeira. Não pode ser desfeito.",
+      "empty_trash_title": "Esvaziar a lixeira?",
+      "filter_by_filename": "Filtrar por nome de arquivo…",
+      "folder_is_empty": "Ainda não há arquivos aqui.",
+      "from": "De",
+      "hint": "Clique para selecionar · Shift+clique para um intervalo · Ctrl/Cmd+clique para alternar · clique duplo para visualizar",
+      "images": "Imagens",
+      "inputs": "Entradas",
+      "kind": "Tipo",
+      "last_hour": "Última hora",
+      "load_failed": "Não foi possível listar os arquivos: {reason}",
+      "loading": "Carregando…",
+      "move_to_trash": "Mover para a lixeira",
+      "move_to_trash_message": "Arquivos: {n} · {size}\n\nEles são movidos para a pasta .cmcp-trash e podem ser restaurados pela aba Lixeira até que ela seja esvaziada.",
+      "move_to_trash_title": "Mover para a lixeira?",
+      "moved_to_trash": "Movidos para a lixeira: {n}",
+      "next": "Próximo",
+      "no_matches": "Nenhum arquivo corresponde a estes filtros.",
+      "other_files": "Outros arquivos",
+      "outputs": "Saídas",
+      "preview_hint": "← → para navegar · Delete move para a lixeira (Desfazer restaura) · Esc para fechar",
+      "preview_hint_trash": "← → para navegar · Esc para fechar",
+      "previous": "Anterior",
+      "refresh": "Atualizar",
+      "restore": "Restaurar",
+      "restored": "Restaurados: {n}",
+      "routes_missing": "O comfyui-mcp-panel deste ComfyUI não tem as rotas do Gerenciador de mídia. Reinicie o ComfyUI depois de atualizar o painel.",
+      "select_all_shown": "Selecionar todos os exibidos",
+      "selected_summary": "Selecionados: {n} · {size}",
+      "shown_summary": "Exibindo {shown} de {total} arquivos · {size}",
+      "some_failed": "Não alterados: {n} — primeiro: {path}: {reason}",
+      "subfolder": "Subpasta",
+      "temp_trash_note": "arquivos de temp/ na lixeira são apagados quando o ComfyUI reinicia",
+      "to": "Até",
+      "today": "Hoje",
+      "top_level": "(nível superior)",
+      "trash": "Lixeira",
+      "trash_is_empty": "A lixeira está vazia.",
+      "undo": "Desfazer",
+      "videos": "Vídeos"
     }
   }
 }

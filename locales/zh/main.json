@@ -873,7 +873,8 @@
       "server_download_failed": "服务器下载失败",
       "server_download_failed_detail": "{name}：{reason}",
       "server_download_started": "正在 ComfyUI 服务器上下载",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "媒体管理器 — 浏览输出和输入，把失败的渲染移到可恢复的回收站。"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未应用“运行到节点”的范围限制，因此没有任何任务入队"
@@ -934,7 +935,8 @@
       "close": "关闭",
       "runpod": "RunPod",
       "search": "搜索…",
-      "training": "训练"
+      "training": "训练",
+      "media": "媒体"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "在 4090 上约 1–2 小时。可实际使用的成品。",
@@ -1081,6 +1083,59 @@
       "video_action": "视频动作",
       "video_character": "视频角色",
       "waiting_for_n_uploads_other": "正在等待 {count} 个上传…"
+    },
+    "media_ui": {
+      "action_failed": "操作失败：{reason}",
+      "all_folders": "所有文件夹",
+      "all_kinds": "所有类型",
+      "any_time": "任意时间",
+      "clear_selection": "清除选择",
+      "close": "关闭",
+      "custom_range": "自定义范围…",
+      "date": "日期",
+      "delete_permanently": "永久删除",
+      "deleted": "已永久删除：{n}",
+      "empty_trash": "清空回收站",
+      "empty_trash_message": "文件：{n} · {size}\n\n这将永久删除回收站中的所有文件，且无法撤销。",
+      "empty_trash_title": "清空回收站？",
+      "filter_by_filename": "按文件名筛选…",
+      "folder_is_empty": "这里还没有文件。",
+      "from": "从",
+      "hint": "单击选择 · Shift+单击选择范围 · Ctrl/Cmd+单击切换 · 双击预览",
+      "images": "图片",
+      "inputs": "输入",
+      "kind": "类型",
+      "last_hour": "最近一小时",
+      "load_failed": "无法列出文件：{reason}",
+      "loading": "加载中…",
+      "move_to_trash": "移到回收站",
+      "move_to_trash_message": "文件：{n} · {size}\n\n它们会被移到该文件夹的 .cmcp-trash 中，在回收站清空之前都可以从“回收站”标签页恢复。",
+      "move_to_trash_title": "移到回收站？",
+      "moved_to_trash": "已移到回收站：{n}",
+      "next": "下一个",
+      "no_matches": "没有符合这些筛选条件的文件。",
+      "other_files": "其他文件",
+      "outputs": "输出",
+      "preview_hint": "← → 浏览 · Delete 移到回收站（撤销可恢复）· Esc 关闭",
+      "preview_hint_trash": "← → 浏览 · Esc 关闭",
+      "previous": "上一个",
+      "refresh": "刷新",
+      "restore": "恢复",
+      "restored": "已恢复：{n}",
+      "routes_missing": "此 ComfyUI 的 comfyui-mcp-panel 没有媒体管理器路由。请更新面板后重启 ComfyUI。",
+      "select_all_shown": "全选当前显示",
+      "selected_summary": "已选择：{n} · {size}",
+      "shown_summary": "显示 {total} 个文件中的 {shown} 个 · {size}",
+      "some_failed": "未更改：{n} — 第一个：{path}：{reason}",
+      "subfolder": "子文件夹",
+      "temp_trash_note": "回收站中的 temp/ 文件会在 ComfyUI 重启时被清除",
+      "to": "到",
+      "today": "今天",
+      "top_level": "（顶层）",
+      "trash": "回收站",
+      "trash_is_empty": "回收站是空的。",
+      "undo": "撤销",
+      "videos": "视频"
     }
   }
 }

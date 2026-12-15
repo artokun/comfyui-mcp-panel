@@ -24,6 +24,7 @@ import { createCivitaiContent } from "./cmcp-civitai-ui.js";
 import { createAppsContent } from "./cmcp-apps-ui.js";
 import { createTrainingContent } from "./cmcp-training-ui.js";
 import { createLocalContent } from "./cmcp-runpod-ui.js";
+import { createMediaContent } from "./cmcp-media-ui.js";
 import { tr } from "./lib/i18n.js";
 
 // key → content factory + tab presentation. Order = tab-bar order.
@@ -38,9 +39,10 @@ const TABS = [
   { key: "apps", get label() { return tr("sidepanel_ui.apps", "Apps"); }, icon: "pi-th-large", factory: createAppsContent },
   { key: "training", get label() { return tr("sidepanel_ui.training", "Training"); }, icon: "pi-bolt", factory: createTrainingContent },
   { key: "local", get label() { return tr("sidepanel_ui.runpod", "RunPod"); }, icon: "pi-server", factory: createLocalContent },
+  { key: "media", get label() { return tr("sidepanel_ui.media", "Media"); }, icon: "pi-images", factory: createMediaContent },
 ];
 // Legacy per-surface alias classes applied to the modal while that tab is active.
-const ALIAS = { civitai: "cmcp-civitai-modal", training: "cmcp-tr-modal", apps: "cmcp-apps-modal" };
+const ALIAS = { civitai: "cmcp-civitai-modal", training: "cmcp-tr-modal", apps: "cmcp-apps-modal", media: "cmcp-media-modal" };
 
 let _cssInjected = false;
 function injectCss() {
@@ -139,7 +141,7 @@ function slideOutThenRemove(overlay) {
  * active tab isn't that surface they throw the legacy "…not open" message the
  * bridge expects.
  *
- * opts = { tab, tabOpts:{civitai?,apps?,training?,local?}, dock, onClose }.
+ * opts = { tab, tabOpts:{civitai?,apps?,training?,local?,media?}, dock, onClose }.
  */
 export function openSidePanel(ctx = {}, opts = {}) {
   injectCss();

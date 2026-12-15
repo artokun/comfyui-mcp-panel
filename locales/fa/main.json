@@ -913,7 +913,8 @@
       "server_download_failed": "دانلود روی سرور ناموفق بود",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "در حال دانلود روی سرور ComfyUI",
-      "server_download_started_detail": "{name} ← {where}"
+      "server_download_started_detail": "{name} ← {where}",
+      "media_manager_browse_and_clean_up_outputs": "مدیر رسانه — خروجی‌ها و ورودی‌ها را مرور کنید و رندرهای خراب را به سطل زباله قابل بازیابی منتقل کنید."
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "محدودهٔ «اجرا تا این گره» اعمال نشد؛ چیزی به صف نرفت"
@@ -978,7 +979,8 @@
       "close": "بستن",
       "runpod": "RunPod",
       "search": "جست‌وجو…",
-      "training": "آموزش"
+      "training": "آموزش",
+      "media": "رسانه"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "حدود ۱ تا ۲ ساعت روی یک 4090. آموزش واقعی.",
@@ -1136,6 +1138,59 @@
       "video_character": "شخصیت ویدیویی",
       "waiting_for_n_uploads_one": "در انتظار {count} آپلود…",
       "waiting_for_n_uploads_other": "در انتظار {count} آپلود…"
+    },
+    "media_ui": {
+      "action_failed": "انجام نشد: {reason}",
+      "all_folders": "همه پوشه‌ها",
+      "all_kinds": "همه انواع",
+      "any_time": "هر زمان",
+      "clear_selection": "پاک کردن انتخاب",
+      "close": "بستن",
+      "custom_range": "بازه دلخواه…",
+      "date": "تاریخ",
+      "delete_permanently": "حذف دائمی",
+      "deleted": "برای همیشه حذف شد: {n}",
+      "empty_trash": "خالی کردن سطل زباله",
+      "empty_trash_message": "فایل‌ها: {n} · {size}\n\nاین کار همه فایل‌های سطل زباله را برای همیشه حذف می‌کند. قابل بازگشت نیست.",
+      "empty_trash_title": "سطل زباله خالی شود؟",
+      "filter_by_filename": "فیلتر بر اساس نام فایل…",
+      "folder_is_empty": "هنوز فایلی اینجا نیست.",
+      "from": "از",
+      "hint": "برای انتخاب کلیک کنید · Shift+کلیک برای بازه · Ctrl/Cmd+کلیک برای تغییر · دوبار کلیک برای پیش‌نمایش",
+      "images": "تصاویر",
+      "inputs": "ورودی‌ها",
+      "kind": "نوع",
+      "last_hour": "یک ساعت اخیر",
+      "load_failed": "فهرست فایل‌ها دریافت نشد: {reason}",
+      "loading": "در حال بارگذاری…",
+      "move_to_trash": "انتقال به سطل زباله",
+      "move_to_trash_message": "فایل‌ها: {n} · {size}\n\nبه پوشه .cmcp-trash منتقل می‌شوند و تا خالی شدن سطل زباله از زبانه سطل زباله قابل بازیابی‌اند.",
+      "move_to_trash_title": "به سطل زباله منتقل شود؟",
+      "moved_to_trash": "به سطل زباله منتقل شد: {n}",
+      "next": "بعدی",
+      "no_matches": "هیچ فایلی با این فیلترها مطابقت ندارد.",
+      "other_files": "فایل‌های دیگر",
+      "outputs": "خروجی‌ها",
+      "preview_hint": "← → برای مرور · Delete انتقال به سطل زباله (لغو آن را برمی‌گرداند) · Esc برای بستن",
+      "preview_hint_trash": "← → برای مرور · Esc برای بستن",
+      "previous": "قبلی",
+      "refresh": "تازه‌سازی",
+      "restore": "بازیابی",
+      "restored": "بازیابی شد: {n}",
+      "routes_missing": "comfyui-mcp-panel این ComfyUI مسیرهای مدیر رسانه را ندارد. پس از به‌روزرسانی پنل، ComfyUI را دوباره راه‌اندازی کنید.",
+      "select_all_shown": "انتخاب همه موارد نمایش‌داده‌شده",
+      "selected_summary": "انتخاب‌شده: {n} · {size}",
+      "shown_summary": "نمایش {shown} از {total} فایل · {size}",
+      "some_failed": "تغییر نکرد: {n} — اولین: {path}: {reason}",
+      "subfolder": "زیرپوشه",
+      "temp_trash_note": "فایل‌های temp/ در سطل زباله با راه‌اندازی دوباره ComfyUI پاک می‌شوند",
+      "to": "تا",
+      "today": "امروز",
+      "top_level": "(سطح بالا)",
+      "trash": "سطل زباله",
+      "trash_is_empty": "سطل زباله خالی است.",
+      "undo": "لغو",
+      "videos": "ویدیوها"
     }
   }
 }

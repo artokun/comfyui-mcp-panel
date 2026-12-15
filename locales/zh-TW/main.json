@@ -873,7 +873,8 @@
       "server_download_failed": "伺服器下載失敗",
       "server_download_failed_detail": "{name}：{reason}",
       "server_download_started": "正在 ComfyUI 伺服器上下載",
-      "server_download_started_detail": "{name} → {where}"
+      "server_download_started_detail": "{name} → {where}",
+      "media_manager_browse_and_clean_up_outputs": "媒體管理員 — 瀏覽輸出與輸入，將失敗的算圖移至可還原的垃圾桶。"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未套用「執行到指定節點」的範圍，因此沒有任何工作加入佇列"
@@ -934,7 +935,8 @@
       "close": "關閉",
       "runpod": "RunPod",
       "search": "搜尋…",
-      "training": "訓練"
+      "training": "訓練",
+      "media": "媒體"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "在 4090 上約 1–2 小時。這才是正式的訓練。",
@@ -1081,6 +1083,59 @@
       "video_action": "影片動作",
       "video_character": "影片角色",
       "waiting_for_n_uploads_other": "正在等待 {count} 個檔案上傳…"
+    },
+    "media_ui": {
+      "action_failed": "操作失敗：{reason}",
+      "all_folders": "所有資料夾",
+      "all_kinds": "所有類型",
+      "any_time": "任何時間",
+      "clear_selection": "清除選取",
+      "close": "關閉",
+      "custom_range": "自訂範圍…",
+      "date": "日期",
+      "delete_permanently": "永久刪除",
+      "deleted": "已永久刪除：{n}",
+      "empty_trash": "清空垃圾桶",
+      "empty_trash_message": "檔案：{n} · {size}\n\n這會永久刪除垃圾桶中的所有檔案，且無法復原。",
+      "empty_trash_title": "要清空垃圾桶嗎？",
+      "filter_by_filename": "依檔名篩選…",
+      "folder_is_empty": "這裡還沒有檔案。",
+      "from": "從",
+      "hint": "按一下選取 · Shift+按一下選取範圍 · Ctrl/Cmd+按一下切換 · 按兩下預覽",
+      "images": "圖片",
+      "inputs": "輸入",
+      "kind": "類型",
+      "last_hour": "最近一小時",
+      "load_failed": "無法列出檔案：{reason}",
+      "loading": "載入中…",
+      "move_to_trash": "移至垃圾桶",
+      "move_to_trash_message": "檔案：{n} · {size}\n\n它們會被移至該資料夾的 .cmcp-trash，在垃圾桶清空之前都能從「垃圾桶」分頁還原。",
+      "move_to_trash_title": "要移至垃圾桶嗎？",
+      "moved_to_trash": "已移至垃圾桶：{n}",
+      "next": "下一個",
+      "no_matches": "沒有符合這些篩選條件的檔案。",
+      "other_files": "其他檔案",
+      "outputs": "輸出",
+      "preview_hint": "← → 瀏覽 · Delete 移至垃圾桶（復原可還原）· Esc 關閉",
+      "preview_hint_trash": "← → 瀏覽 · Esc 關閉",
+      "previous": "上一個",
+      "refresh": "重新整理",
+      "restore": "還原",
+      "restored": "已還原：{n}",
+      "routes_missing": "此 ComfyUI 的 comfyui-mcp-panel 沒有媒體管理員路由。請更新面板後重新啟動 ComfyUI。",
+      "select_all_shown": "全選目前顯示",
+      "selected_summary": "已選取：{n} · {size}",
+      "shown_summary": "顯示 {total} 個檔案中的 {shown} 個 · {size}",
+      "some_failed": "未變更：{n} — 第一個：{path}：{reason}",
+      "subfolder": "子資料夾",
+      "temp_trash_note": "垃圾桶中的 temp/ 檔案會在 ComfyUI 重新啟動時清除",
+      "to": "到",
+      "today": "今天",
+      "top_level": "（最上層）",
+      "trash": "垃圾桶",
+      "trash_is_empty": "垃圾桶是空的。",
+      "undo": "復原",
+      "videos": "影片"
     }
   }
 }
