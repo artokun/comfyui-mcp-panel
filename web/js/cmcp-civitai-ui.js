@@ -755,13 +755,13 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         appendModels(page.models);
         stalled = !page.models.length && !state.done;
       } else if (state.query) {
-        const items = await client.searchMedia(state.query, {
-          type: t.media, levels, offset: state.items.length,
+        const page = await client.searchMedia(state.query, {
+          type: t.media, levels, cursor: state.cursor,
           ...(f.username ? { username: f.username } : {}),
         });
         if (req !== state.reqId) return;
-        state.done = items.length === 0;
-        appendItems(items);
+        state.cursor = page.nextCursor; state.done = page.nextCursor == null || !page.items.length;
+        appendItems(page.items);
       } else {
         const page = await client.fetchFeed({
           type: t.media, period: f.period, sort: f.imageSort, levels, cursor: state.cursor,

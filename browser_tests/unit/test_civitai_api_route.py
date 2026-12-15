@@ -63,6 +63,10 @@ def _build_app():
             return web.Response(
                 body='{"items":"' + filler + '"}', status=200, content_type="application/json"
             )
+        if case == "echo_headers":
+            # Reflect what actually reached the upstream, so a test can prove
+            # which browser-supplied headers the proxy let through.
+            return web.json_response({k.lower(): v for k, v in request.headers.items()})
         if case == "echo_auth":
             # An upstream that reflects the request's auth header back into its
             # error body.
@@ -76,6 +80,11 @@ def _build_app():
     app = web.Application()
     app.add_routes(routes)
     app.router.add_get("/api/v1/models", mock_models)
+
+    async def mock_cdn(request):
+        return web.Response(body=request.path.encode(), content_type="image/jpeg")
+
+    app.router.add_get("/cdn/acct/{tail:.*}", mock_cdn)
     return app
 
 
@@ -197,6 +206,84 @@ class ApiPassthrough(unittest.IsolatedAsyncioTestCase):
         # No OAuth session exists here, so no Authorization header was sent at
         # all — the proxy only attaches one when a stored session is present.
         self.assertIn("none", await resp.text())
+
+
+    # --- browser-supplied headers are allow-listed -----------------------------
+
+    async def test_browser_cannot_inject_credentials_or_override_headers(self):
+        """The spec's ``headers`` come from the browser. Only a small allow-list
+        may pass: a browser must never be able to attach a credential
+        (Authorization, Cookie, an API-key header), retarget the request, or
+        replace the bot-gate headers this module sets."""
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/civitai/api",
+            json={
+                "url": self.upstream + "?case=echo_headers",
+                "headers": {
+                    "Authorization": "Bearer injected-by-the-browser-0123456789",
+                    "Cookie": "session=stolen",
+                    "X-Api-Key": "injected",
+                    "User-Agent": "browser-override",
+                    "Referer": "https://evil.example/",
+                    "Accept": "application/json",
+                    "Accept-Language": "de",
+                },
+            },
+        )
+        self.assertEqual(resp.status, 200)
+        seen = await resp.json()
+        self.assertNotIn("authorization", seen)
+        self.assertNotIn("x-api-key", seen)
+        self.assertNotIn("stolen", seen.get("cookie", ""))
+        self.assertEqual(seen["user-agent"], cp._API_HEADERS["User-Agent"])
+        self.assertEqual(seen["referer"], cp._API_HEADERS["Referer"])
+        # Harmless content negotiation still passes through.
+        self.assertEqual(seen["accept"], "application/json")
+        self.assertEqual(seen["accept-language"], "de")
+
+
+class MediaRoute(unittest.IsolatedAsyncioTestCase):
+    async def test_media_url_is_base_uuid_transform_name(self):
+        """The CDN base (CivitAI's published image location) carries its own
+        path; /media appends uuid/transform/x.ext to it and nothing else."""
+        client = TestClient(TestServer(_build_app()))
+        await client.start_server()
+        orig = cp._CDN_BASE
+        try:
+            cp._CDN_BASE = str(client.make_url("/cdn/acct")).rstrip("/")
+            resp = await client.get(
+                "/comfyui_mcp_panel/civitai/media",
+                params={"uuid": "u-1", "transform": "width=450", "ext": "jpeg"},
+            )
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(await resp.text(), "/cdn/acct/u-1/width=450/x.jpeg")
+        finally:
+            cp._CDN_BASE = orig
+            await client.close()
+
+
+class BrowserHeaderFilter(unittest.TestCase):
+    def test_only_allow_listed_string_headers_survive(self):
+        out = cp._browser_headers(
+            {
+                "authorization": "Bearer x" * 4,
+                "AUTHORIZATION": "x",
+                "Host": "evil.example",
+                "Content-Type": "application/json",
+                "accept": 1,  # non-string values are dropped
+            }
+        )
+        self.assertEqual(out, {"Content-Type": "application/json"})
+
+    def test_non_dict_is_empty(self):
+        for bad in (None, "authorization: x", ["authorization"], 3):
+            self.assertEqual(cp._browser_headers(bad), {})
+
+    def test_search_host_is_no_longer_proxied(self):
+        # Keyword search moved to civitai.red's tRPC; the MeiliSearch host (and
+        # the key it needed) is gone from the allow-list entirely.
+        self.assertFalse(cp._host_ok("https://search-new.civitai.com/multi-search"))
+        self.assertTrue(cp._host_ok("https://civitai.red/api/trpc/semanticImageSearch.search"))
 
 
 if __name__ == "__main__":

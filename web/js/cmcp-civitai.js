@@ -213,9 +213,9 @@ export const DEFAULT_FILTERS = Object.freeze({
  * GitHub-style search qualifiers: an "@name" token anywhere in the input sets
  * the creator filter; every other token stays part of the ranked full-text
  * query. "@ba0zi cyberpunk city rain" -> { creator: "ba0zi", query:
- * "cyberpunk city rain" }. The terms deliberately remain Meili `q` (typo-
- * tolerant, relevance-ranked) rather than exact tagNames filters, which would
- * be brittle. Only the FIRST @token is the creator; later ones are treated as
+ * "cyberpunk city rain" }. The terms deliberately remain the search `query`
+ * (relevance-ranked) rather than exact tagNames filters, which would be
+ * brittle. Only the FIRST @token is the creator; later ones are treated as
  * plain terms so a pasted sentence can't silently retarget the filter.
  */
 export function parseCreatorQuery(raw) {
@@ -246,12 +246,16 @@ export function bitmask(levels) {
   return levels.reduce((a, b) => a | b, 0);
 }
 
-// ── hosts / keys (mirror civitai_service.dart) ─────────────────────────────
+// ── hosts (mirror civitai_service.dart) ──────────────────────────────────────
+// Keyword media search uses CivitAI's own keyless tRPC endpoint
+// (semanticImageSearch.search — what civitai.com's gallery search calls), so
+// no search credential lives in this shipped file. It used to POST a
+// hard-coded MeiliSearch bearer key straight from the browser; that key had
+// been revoked upstream (every keyword search 401'd) and, as a literal, it got
+// the pack flagged by the Comfy Registry scanner.
 const API = "https://civitai.red/api";
-const SEARCH_URL = "https://search-new.civitai.com/multi-search";
-const SEARCH_KEY =
-  "8c46eb2508e21db1e9828a97968d91ab1ca1caa5f70a00e88a2ba1e286603b61";
-const CDN_TOKEN = "xG1nkqKTMzGDvpLrqFT7WA";
+
+const _UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const _levelFromString = (s) =>
   ({ None: 1, Soft: 2, Mature: 4, X: 8, XXX: 16 }[s] || 1);
@@ -318,7 +322,7 @@ export function normalizeTrpcResponse(data) {
 export const CIVITAI_DETAIL_MAX = 240;
 
 // Credential-shaped runs, redacted before any upstream text is displayed or
-// logged. The proxy injects the CivitAI OAuth bearer (and the MeiliSearch key)
+// logged. The proxy injects the CivitAI OAuth bearer
 // into the REQUEST, server-side; an upstream that echoes a request header back
 // inside its error body must not turn our own error card into a token leak.
 // Two rules: a LABELLED secret (Authorization: Bearer …, api_key=…), and a bare
@@ -611,8 +615,8 @@ export class CivitaiClient {
     // retry shares the #417 abort budget above, so the worst case is unchanged.
     //
     // Idempotency is a property of the OPERATION, not the HTTP method: CivitAI
-    // reads are GETs EXCEPT MeiliSearch multi-search, which is a read-only
-    // POST — callers pass `idempotent: true` for that one. Anything else POST
+    // reads are GETs; a read-only POST (none today) would pass
+    // `idempotent: true` to opt in. Anything else POST
     // (reaction.toggle, collection writes) is a mutation and is never retried.
     const idempotent = idem ?? ((method || "GET").toUpperCase() === "GET");
     // The FIRST attempt's rejection, retained so the retry can never destroy
@@ -770,13 +774,15 @@ export class CivitaiClient {
       : this.mediaUrl(uuid, "original=true", "jpeg");
   }
 
-  // Strip a full CDN url down to its uuid (the path segment after the token);
-  // MeiliSearch already gives a bare uuid.
+  // Strip a full CDN url down to its uuid; search results already give a bare
+  // uuid. CDN urls look like https://image.civitai.com/<account>/<uuid>/<transform>/<name>,
+  // so prefer the first uuid-shaped path segment and fall back to the segment
+  // before the file name for anything unexpected.
   _uuid(u) {
     if (typeof u !== "string" || !u.startsWith("http")) return u;
     const parts = u.split("/").filter(Boolean);
-    const i = parts.indexOf(CDN_TOKEN);
-    return i >= 0 && parts[i + 1] ? parts[i + 1] : parts[parts.length - 2] || u;
+    const hit = parts.find((p) => _UUID_RE.test(p));
+    return hit || parts[parts.length - 2] || u;
   }
 
   // primary downloadable file name for a model version (for "in library" matching)
@@ -900,14 +906,6 @@ export class CivitaiClient {
     };
   }
 
-  /** Escape a string for use inside a quoted MeiliSearch filter value.
-   *  Backslashes FIRST, then quotes — the other order would re-escape the
-   *  quote escaping, letting a trailing `\` (or a crafted `\"`) break out of
-   *  the quoted string and alter the filter. */
-  static escapeMeili(s) {
-    return String(s).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  }
-
   // ── public API ───────────────────────────────────────────────────────────
   async fetchFeed({ type = "image", period = "Week", sort = "Most Reactions", levels = [1], limit = 100, cursor, username } = {}) {
     const q = new URLSearchParams({
@@ -933,27 +931,28 @@ export class CivitaiClient {
     return (data.items || []).map((x) => this._fromRest(x));
   }
 
-  async searchMedia(query, { type = "image", levels = [1], limit = 100, offset = 0, username } = {}) {
-    const filter = [`type = ${type}`, `nsfwLevel IN [${levels.join(", ")}]`];
-    // Creator filter — the index exposes the author under `user.username`
-    // (live-verified filterable on the mobile app). Quoted + escaped so any
-    // legal username parses without breaking out of the filter string.
-    if (username) filter.push(`user.username = "${CivitaiClient.escapeMeili(username)}"`);
-    const data = await this._request({
-      url: SEARCH_URL, method: "POST",
-      // A Meili multi-search is a READ issued as a POST — flag it idempotent so
-      // the #599 transport retry covers keyword media search too (a mutation
-      // POST must never pass this flag).
-      idempotent: true,
-      headers: {
-        authorization: `Bearer ${SEARCH_KEY}`,
-        origin: "https://civitai.red",
-        "x-meilisearch-client":
-          "Meilisearch instant-meilisearch (v0.13.5) ; Meilisearch JavaScript (v0.34.0)",
+  /** Keyword media search via CivitAI's keyless tRPC semanticImageSearch.search
+   *  (the endpoint civitai.com's own gallery search uses). Sent with auth:true so
+   *  a signed-in user's browsing level applies; the proxy attaches the OAuth
+   *  bearer server-side only when a session exists, and signed out CivitAI
+   *  clamps the results to its SFW default. The cursor is opaque: pass back the
+   *  `nextCursor` of the previous page; null means the results are exhausted. */
+  async searchMedia(query, { type = "image", levels = [1], limit = 100, cursor, username } = {}) {
+    const input = {
+      json: {
+        query, browsingLevel: bitmask(levels), types: [type], limit, direction: "forward",
+        // Creator filter — matched server-side on the author's username.
+        ...(username ? { usernames: [username] } : {}),
+        ...(cursor != null ? { cursor } : {}),
       },
-      body: { queries: [{ indexUid: "images_v6", q: query, limit, offset, filter }] },
-    });
-    return (data.results?.[0]?.hits || []).map((x) => this._fromMeili(x));
+    };
+    const enc = encodeURIComponent(JSON.stringify(input));
+    const data = await this._get(`${API}/trpc/semanticImageSearch.search?input=${enc}`, { auth: true });
+    const j = data.result?.data?.json || {};
+    return {
+      items: (j.items || []).map((x) => this._fromMeili(x)),
+      nextCursor: j.nextCursor ?? null,
+    };
   }
 
   /** Toggle the signed-in user's "Like" on an image (tRPC reaction.toggle —

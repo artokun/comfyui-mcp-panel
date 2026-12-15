@@ -92,7 +92,7 @@ test("#417: _request throws a timeout error when the proxy never settles", async
 // the cause as UNDETERMINED and list candidates, never assert one hop.
 // The proxy call is always a POST, which Chrome won't self-retry on a stale
 // keep-alive connection, so the client does ONE retry for idempotent specs
-// (GETs, plus the read-only Meili multi-search POST, which is flagged
+// (GETs, plus any read-only POST, which is flagged
 // idempotent at the call site), then throws a CLASSIFIED transport error
 // (kind:"transport", status:null) carrying the FULL attempt trail.
 
@@ -372,21 +372,38 @@ test("#599: a transport failure on a non-idempotent (POST) request is NOT retrie
   assert.equal(calls, 1);
 });
 
-test("#599: a READ issued as a POST (Meili multi-search) IS retried when flagged idempotent", async () => {
-  // Idempotency is a property of the operation, not the HTTP method: keyword
-  // media search goes through MeiliSearch's multi-search, a read-only POST.
+test("#599: a READ issued as a POST IS retried when flagged idempotent", async () => {
+  // Idempotency is a property of the operation, not the HTTP method: a
+  // read-only POST opts in with `idempotent: true` and gets the GET retry.
   let calls = 0;
   const client = new CivitaiClient({
     fetchApi: async () => {
       calls++;
       if (calls === 1) throw new TypeError("Failed to fetch");
-      return { ok: true, status: 200, json: async () => ({ results: [{ hits: [] }] }) };
+      return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    },
+    apiURL: (p) => p,
+  });
+  const out = await client._request({
+    url: "https://civitai.red/api/v1/whatever", method: "POST", body: {}, idempotent: true,
+  });
+  assert.deepEqual(out, { items: [] });
+  assert.equal(calls, 2, "the flagged read-only POST must get the same one retry as a GET");
+});
+
+test("#599: keyword media search (a GET) gets the one transport retry", async () => {
+  let calls = 0;
+  const client = new CivitaiClient({
+    fetchApi: async () => {
+      calls++;
+      if (calls === 1) throw new TypeError("Failed to fetch");
+      return { ok: true, status: 200, json: async () => ({ result: { data: { json: { items: [], nextCursor: null } } } }) };
     },
     apiURL: (p) => p,
   });
   const out = await client.searchMedia("wan");
-  assert.deepEqual(out, []);
-  assert.equal(calls, 2, "the flagged read-only POST must get the same one retry as a GET");
+  assert.deepEqual(out, { items: [], nextCursor: null });
+  assert.equal(calls, 2);
 });
 
 test("#599: every read path routes through the same-origin proxy (no direct cross-origin fetch)", async () => {
