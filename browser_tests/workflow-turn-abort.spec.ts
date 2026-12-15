@@ -16,8 +16,26 @@ test('panel_new_workflow during an in-flight turn keeps the calling chat and emi
   try {
     await panel.goto()
     await panel.setBridgeUrl(grokBridge.url)
+    // The panel probes status after its initial history restore. Let that
+    // finish before a mock greeting creates the chat that owns the turn.
+    const restored = page.waitForResponse(/\/comfyui_mcp_panel\/status(?:\?|$)/)
     await panel.openSidebar()
+    await restored
     await panel.connect()
+
+    await expect(panel.agentBubbles.last()).toContainText('Panel agent ready.')
+    const currentChat = () => page.evaluate(() => {
+      const id = sessionStorage.getItem('comfyui-mcp.panel.currentThreadId')
+      const threads = JSON.parse(localStorage.getItem('comfyui-mcp.panel.threads') || '[]')
+      const chat = threads.find((row: { id: string }) => row.id === id)
+      if (!chat) return null
+      return {
+        id, workflowKey: chat.workflowKey, workflowTitle: chat.workflowTitle,
+        cards: chat.msgs.filter((msg: { role: string }) => msg.role === 'card').length
+      }
+    })
+    await expect.poll(currentChat).not.toBeNull()
+    const owner = await currentChat()
 
     const frames: Record<string, unknown>[] = []
     const off = grokBridge.onFrame((frame) => frames.push(frame))
@@ -37,6 +55,9 @@ test('panel_new_workflow during an in-flight turn keeps the calling chat and emi
       expect(duringSwitch.some((frame) => frame.type === 'resume_session' || frame.type === 'new_session')).toBe(false)
       expect(duringSwitch.some((frame) => frame.type === 'user_message')).toBe(false)
 
+      // The result must have been recorded in the originating chat, with
+      // its original workflow identity, even if it beat the workflow poll.
+      await expect.poll(currentChat).toEqual({ ...owner, cards: owner!.cards + 1 })
       grokBridge.turnDone()
       await expect(page.locator('.cmcp-root .cmcp-thinking')).toBeHidden()
       await expect(page.locator('.cmcp-root')).toContainText('Switched workflow tab', { timeout: 5_000 })

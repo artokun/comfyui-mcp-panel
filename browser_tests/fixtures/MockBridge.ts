@@ -8,7 +8,7 @@
  * web/js/comfyui-mcp-panel.js ~line 3412 onward).
  *
  * Frames the panel RECEIVES (server -> client) that we emit:
- *   - { type: "models", models: [{id,label,small?}], current?, backend? }
+ *   - { type: "models", models: [{value,displayName,description?}], current?, backend? }
  *       The HANDSHAKE — receiving this is the ONLY thing that flips the panel's
  *       status pill to "connected".
  *   - { type: "commands", commands: [...] }                slash-command catalog
@@ -28,9 +28,10 @@ import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 
 export interface MockModel {
-  id: string
-  label: string
-  small?: string
+  value: string
+  displayName: string
+  description?: string
+  supportedEffortLevels?: string[]
 }
 
 export interface MockBridgeOptions {
@@ -64,8 +65,8 @@ export interface UserMessage {
 }
 
 const DEFAULT_MODELS: MockModel[] = [
-  { id: 'claude-mock-sonnet', label: 'Mock Sonnet', small: 'test' },
-  { id: 'claude-mock-opus', label: 'Mock Opus', small: 'test' }
+  { value: 'claude-mock-sonnet', displayName: 'Mock Sonnet', description: 'test' },
+  { value: 'claude-mock-opus', displayName: 'Mock Opus', supportedEffortLevels: ['low', 'high'] }
 ]
 
 type UserMessageCb = (msg: UserMessage) => void
@@ -200,7 +201,7 @@ export class MockBridge {
       {
         type: 'models',
         models: this.opts.models,
-        current: this.opts.models[0]?.id,
+        current: this.opts.models[0]?.value,
         backend: this.opts.backend
       },
       sock

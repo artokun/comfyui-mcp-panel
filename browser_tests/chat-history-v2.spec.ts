@@ -303,6 +303,7 @@ test('a stale pre-upgrade panel pointer never restores over the current conversa
     localStorage.setItem(threadsKey, JSON.stringify([
       {
         id: 'stale-panel-thread',
+        provider: 'claude',
         createdAt: staleAt,
         updatedAt: staleAt,
         ts: staleAt,
@@ -316,6 +317,7 @@ test('a stale pre-upgrade panel pointer never restores over the current conversa
       },
       {
         id: 'current-workflow-thread',
+        provider: 'claude',
         createdAt: freshAt,
         updatedAt: freshAt,
         ts: freshAt,
