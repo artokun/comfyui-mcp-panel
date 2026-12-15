@@ -40,10 +40,10 @@ export function providerDiscoveryDecision({
   // Claude is the case that exposed it. `backendReadiness()` reports claude
   // `ready: true` unconditionally and says why — the orchestrator IS the Agent
   // SDK host, there is no CLI to find. `allBackendReadiness()` then overwrites
-  // `available` with `claudeCredentialPresent()`, a check for one exact file
-  // (`~/.claude/.credentials.json`). A macOS install keeps that OAuth in the
-  // Keychain and never writes the file, and neither do `CLAUDE_CODE_OAUTH_TOKEN`,
-  // `ANTHROPIC_API_KEY` or Bedrock/Vertex. The provider actually serving the
+  // `available` with the orchestrator's static Claude-login check, which can
+  // miss a real login: a macOS install keeps that OAuth in the Keychain, and
+  // `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or Bedrock/Vertex leave no
+  // trace it looks for. The provider actually serving the
   // session arrives as `ready: true, available: false`.
   // `ready` is still required. It is the signal that separates "the probe cannot
   // see it" from "it is genuinely gone" — an uninstalled codex or a signed-out

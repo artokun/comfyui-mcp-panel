@@ -92,6 +92,12 @@ jobs:
       - name: Python compile check (__init__.py)
         run: python -m py_compile __init__.py
 
+      # The host-side readiness probe must never open or stat another tool's login
+      # files (0.15.184 was registry-flagged as credential-exfiltration for it);
+      # sign-in status comes from the orchestrator. Stdlib only.
+      - name: Provider readiness tests (no credential-file reads)
+        run: python -m unittest browser_tests.unit.test_provider_auth browser_tests.unit.test_provider_cli
+
       # py_compile only proves the module parses. The server-side model download
       # route's whole value is what it REFUSES — a non-https URL, a private
       # address, a pickle format, a path that leaves the model folder, an existing

@@ -150,35 +150,18 @@ class ProviderCliGuiPath(unittest.TestCase):
             mod._pi_installed = old_pi_installed
             mod.os.path.expanduser = old_expanduser
 
-    def test_provider_state_ready_when_cli_in_fallback_and_auth_present(self):
-        # End-to-end: cli found via fallback + ~/.codex/auth.json present => ready.
+    def test_provider_state_ready_when_cli_in_fallback(self):
+        # End-to-end: cli found via fallback => ready. Sign-in is not probed on
+        # the host (auth stays unknown); the orchestrator reports it.
         self._install("codex")
-        home = tempfile.mkdtemp(prefix="cmcp-home-")
-        orig_expanduser = os.path.expanduser
-        os.path.expanduser = lambda p: home if p == "~" else orig_expanduser(p)
-        try:
-            os.makedirs(os.path.join(home, ".codex"), exist_ok=True)
-            with open(os.path.join(home, ".codex", "auth.json"), "w", encoding="utf-8") as fh:
-                fh.write("{}")
-            state = mod._provider_state("codex")
-            self.assertEqual(state, {"cli": True, "auth": True, "ready": True})
-        finally:
-            os.path.expanduser = orig_expanduser
+        state = mod._provider_state("codex")
+        self.assertEqual(state, {"cli": True, "auth": None, "ready": True})
 
     def test_provider_state_not_ready_pre_fix_scenario(self):
         # No fallback resolution (empty bin dir) reproduces the pre-fix defect:
-        # cli:false, ready:false even though auth exists.
-        home = tempfile.mkdtemp(prefix="cmcp-home-")
-        orig_expanduser = os.path.expanduser
-        os.path.expanduser = lambda p: home if p == "~" else orig_expanduser(p)
-        try:
-            os.makedirs(os.path.join(home, ".codex"), exist_ok=True)
-            with open(os.path.join(home, ".codex", "auth.json"), "w", encoding="utf-8") as fh:
-                fh.write("{}")
-            state = mod._provider_state("codex")
-            self.assertEqual(state, {"cli": False, "auth": True, "ready": False})
-        finally:
-            os.path.expanduser = orig_expanduser
+        # cli:false, ready:false.
+        state = mod._provider_state("codex")
+        self.assertEqual(state, {"cli": False, "auth": None, "ready": False})
 
 
 class GuiFallbackBinDirs(unittest.TestCase):
