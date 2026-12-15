@@ -95,6 +95,7 @@ import {
 // #1180 — the repo's one bounded-step primitive. A second timeout helper written alongside
 // it is how this repo keeps producing near-duplicate bugs, per that file's own header.
 import { withTimeout } from "./lib/bounded-step.js";
+import { CivitaiFileError, requestCivitaiFile, routeCivitaiFileFrame } from "./lib/civitai-saved-token-file.js";
 import { createChatScrollStabilizer } from "./lib/chat-scroll-stabilizer.js";
 import {
   createChatScrollIntentTracker,
@@ -6492,8 +6493,14 @@ const SETTING_CHAT_MEDIA = "comfyui-mcp.chatMedia";
 const MOBILE_IOS_TESTFLIGHT_URL = "https://testflight.apple.com/join/ws65s4a2"; // beta-testers external group
 const MOBILE_ANDROID_FIREBASE_URL = "https://appdistribution.firebase.dev/i/27a5cccde72ffb42"; // beta testers group
 const SETTING_EXTERNAL_ORCH = "comfyui-mcp.externalOrchestrator";
-const SETTING_TOKEN_CIVITAI = "comfyui-mcp.setCivitaiToken";
-const SETTING_TOKEN_HF = "comfyui-mcp.setHuggingfaceToken";
+// RETIRED setting ids: "comfyui-mcp.setCivitaiToken" and
+// "comfyui-mcp.setHuggingfaceToken" (the "Set CivitAI token…" / "Set HuggingFace
+// token…" buttons). The API Keys card in the connection menu is the one place
+// these two tokens are entered now — it already had a row for each, and two ways
+// in meant two places to look when a download said "unauthorized". Neither id ever
+// held a value (the token went to the orchestrator's 0600 store, not to ComfyUI
+// settings), so a token saved through the old buttons keeps working untouched.
+// The ids must never be re-minted for anything else.
 // User-curated agent models (Ollama tags or OpenRouter ids) + the Ollama
 // backend's endpoint config. Synced to the orchestrator over set_config and
 // persisted server-side (~/.comfyui-mcp/panel-settings.json) so they survive
@@ -6579,8 +6586,6 @@ const SECRET_SET_AT_PREFIX = "comfyui-mcp.panel.secretSetAt.";
 const TOKEN_BUTTON_LABEL = {
   [SETTING_TOKEN_OPENROUTER]: () => tr("panel.set_openrouter_api_key", "Set OpenRouter API key…"),
   [SETTING_TOKEN_CUSTOM]: () => tr("panel.set_custom_endpoint_api_key", "Set Custom endpoint API key…"),
-  [SETTING_TOKEN_CIVITAI]: () => tr("panel.set_civitai_token", "Set CivitAI token…"),
-  [SETTING_TOKEN_HF]: () => tr("panel.set_huggingface_token", "Set HuggingFace token…"),
 };
 
 // Hooks the OPEN panel registers so the Settings dialog can drive the running
@@ -6988,18 +6993,19 @@ function panelSettingsList() {
   //
   // `backendKey` names a BACKEND_SECTION entry rather than passing its label, because a
   // label argument would read that getter here — at construction time — and re-freeze the
-  // English string the getters exist to avoid. Null means the shared "API tokens" section.
-  const tokenSetting = (id, envKey, friendly, sortOrder, backendKey = null, noun = "token") => ({
+  // English string the getters exist to avoid. Every row belongs to a provider's section:
+  // the shared "API tokens" section went away with its only two rows (CivitAI and
+  // HuggingFace), which are entered in the API Keys card instead.
+  const tokenSetting = (id, envKey, friendly, sortOrder, backendKey, noun = "token") => ({
     id,
     name: `${friendly} ${noun}`,
     get category() {
-      return cat(backendKey ? BACKEND_SECTION[backendKey] : tr("panel.api_tokens", "API tokens"), friendly);
+      return cat(BACKEND_SECTION[backendKey], friendly);
     },
     sortOrder,
-    // `noun` is "token" for the two rows whose credential is called a token, and "API key"
-    // for the two whose credential is called a key — so the key rows already carry "API"
-    // and a hardcoded one in front produced "your OpenRouter API API key". Prefixed only
-    // when it is missing, which keeps "your CivitAI API token" reading right.
+    // `noun` is "API key" for both rows today, so they already carry "API" and a
+    // hardcoded one in front produced "your OpenRouter API API key". Prefixed only when
+    // it is missing, so a row whose credential is called a token would still read right.
     tooltip:
       `Securely store your ${friendly} ${noun.startsWith("API") ? noun : `API ${noun}`}. ` +
       `Opens a masked input; the value goes straight to the ` +
@@ -7059,12 +7065,12 @@ function panelSettingsList() {
   // the SECTIONS within a category by the MAX `sortOrder` of their settings,
   // DESCENDING (ties broken alphabetically by label), and the rows WITHIN a section
   // by `sortOrder` DESCENDING. So higher number = earlier. We assign DESCENDING
-  // values to force About → General → Claude → ChatGPT (Codex) → API tokens — the
-  // Star/About section is given the HIGHEST sortOrder of all so it renders at the
-  // very TOP, then General (backend selector first), then the two backend groups,
-  // then API tokens LAST — NOT the alphabetical default.
+  // values to force About → General → Claude → ChatGPT (Codex) → the other backends —
+  // the Star/About section is given the HIGHEST sortOrder of all so it renders at the
+  // very TOP, then General (backend selector first), then the backend groups — NOT the
+  // alphabetical default.
   // (Verified against the installed comfyui_frontend_package SettingDialog.vue.)
-  // Section MAX sortOrder: About 200 > General 150 > Claude 130 > Codex 110 > Gemini 90 > tokens 20.
+  // Section MAX sortOrder: About 200 > General 150 > Claude 130 > Codex 110 > Gemini 90.
   //
   // A per-backend "Default model" — a render-fn DROPDOWN of the FETCHED models for
   // THAT backend (the same catalog the composer picker shows). Static `combo`s
@@ -7847,9 +7853,8 @@ function panelSettingsList() {
     },
     modelSetting("custom", 59),
     tokenSetting(SETTING_TOKEN_CUSTOM, "COMFYUI_MCP_CUSTOM_API_KEY", "Custom endpoint", 58, "custom", "API key"),
-    // ---- API tokens (LAST) ----
-    tokenSetting(SETTING_TOKEN_CIVITAI, "CIVITAI_API_TOKEN", "CivitAI", 20),
-    tokenSetting(SETTING_TOKEN_HF, "HUGGINGFACE_TOKEN", "HuggingFace", 15),
+    // No CivitAI / HuggingFace rows: those two tokens are entered in the API Keys
+    // card (connection menu), which is the only place for them.
   ];
 }
 
@@ -30782,6 +30787,8 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         }
         return;
       }
+      // Receipt and reply for a direct civitaiFile() request (cid-correlated).
+      if (routeCivitaiFileFrame(pendingCalls, msg)) return;
       // Reply to a direct uploadMedia() request (cid-correlated).
       if (msg && msg.type === "media_uploaded" && typeof msg.cid === "string") {
         const pend = pendingCalls.get(msg.cid);
@@ -31886,6 +31893,33 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           clearTimeout(timer);
           reject(e);
         }
+      });
+    },
+    /** Download a GATED CivitAI model-version file with the CivitAI token saved in
+     *  the API Keys card. The ORCHESTRATOR does the download, on its own machine,
+     *  and sends back the bytes — the token is never sent to the ComfyUI host and
+     *  never reaches this page. Resolves a Uint8Array; rejects a CivitaiFileError
+     *  whose `code` says why (`unsupported` when there is no bridge, or a
+     *  comfyui-mcp too old to answer). See lib/civitai-saved-token-file.js. */
+    civitaiFile(versionId, file) {
+      if (!sock || sock.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new CivitaiFileError("unsupported", "bridge not connected"));
+      }
+      // #640 — refuse before dispatch (see callTool).
+      const fileRouteId = bridgeRouteId();
+      if (!fileRouteId) {
+        return Promise.reject(
+          new CivitaiFileError("unsupported", describeRefusedRoute({ settled: tabRouteIdentity.settled() })),
+        );
+      }
+      return requestCivitaiFile({
+        pending: pendingCalls,
+        cid: `cf-${Date.now()}-${cidSeq++}`,
+        tabId: fileRouteId,
+        // Registry workaround (#1854/#1886): reach the socket's write method by name,
+        // exactly as callTool does above, and for the same reason.
+        send: (frame) => sock["send"](JSON.stringify(frame)),
+        file: { versionId, type: file?.type, format: file?.format },
       });
     },
     setUrl(next, opts) {
@@ -36595,6 +36629,12 @@ function buildPanel() {
       // handler → the CONNECTED ComfyUI (the pod when on one), not the local
       // /upload/image (#125).
       uploadMedia: (b, n) => liveBridgeClient?.uploadMedia(b, n),
+      // Civitai tab: a gated workflow file the ComfyUI-side proxy refused is fetched
+      // by the orchestrator with the token saved in the API Keys card.
+      civitaiFileWithSavedToken: (versionId, file) =>
+        liveBridgeClient
+          ? liveBridgeClient.civitaiFile(versionId, file)
+          : Promise.reject(new CivitaiFileError("unsupported", "bridge not connected")),
       getStatus: () => _runpodStatus,
       getTarget: () => _comfyuiTarget,
       openUrl: (u) => { try { window.open(u, "_blank", "noopener"); } catch {} },
@@ -41913,11 +41953,10 @@ function buildPanel() {
       const friendly = req?.friendly || msg.key || "API";
       if (msg.ok) {
         if (req?.key) lsSet(SECRET_SET_AT_PREFIX + req.key, String(Date.now()));
-        const isToolToken = ["CIVITAI_API_TOKEN", "HUGGINGFACE_TOKEN", "HF_TOKEN"].includes(req?.key || msg.key);
+        // Only provider keys reach this ack now: the CivitAI and HuggingFace tokens
+        // are saved from the API Keys card, which shows its own receipt.
         appendSystem(
-          isToolToken
-            ? `🔒 ${friendly} token saved — active for the agent's download tools now (stored by the orchestrator in ~/.comfyui-mcp, never in ComfyUI settings).`
-            : `🔒 ${friendly} key saved — the provider is enabled now (stored by the orchestrator in ~/.comfyui-mcp, never in ComfyUI settings).`,
+          `🔒 ${friendly} key saved — the provider is enabled now (stored by the orchestrator in ~/.comfyui-mcp, never in ComfyUI settings).`,
         );
       } else {
         appendSystem(`Couldn't save the ${friendly} key: ${coerceMessageText(msg.error) || "unknown error"}.`);
@@ -47643,15 +47682,15 @@ function buildPanel() {
   panelHooks.applyStallConfig = () => sendStallConfig();
   panelHooks.applyAgentModelConfig = (kind) => sendAgentModelConfig(true, kind === "customContext");
   panelHooks.requestSecret = (envKey, friendly) => {
-    // EVERY token button is agent-free: paint the same masked card the agent
+    // EVERY key button is agent-free: paint the same masked card the agent
     // flow uses, then ship the value in a set_secret frame the ORCHESTRATOR
-    // stores itself (0600 ~/.comfyui-mcp/panel-secrets.json). It routes by
-    // allowlist server-side — provider keys hydrate its own env live; comfyui
-    // TOOL tokens (CivitAI/HuggingFace) re-inject the MCP child's env and
-    // respawn it on idle. Only needs the bridge socket — works before ANY
-    // provider is ready, and the raw value never touches chat, settings, or
-    // the agent's context. (The agent-initiated panel_request_secret flow
-    // still exists for mid-conversation asks; these buttons just don't use it.)
+    // stores itself (0600, under ~/.comfyui-mcp). It routes by allowlist
+    // server-side — provider keys hydrate its own env live. Only needs the bridge
+    // socket — works before ANY provider is ready, and the raw value never touches
+    // chat, settings, or the agent's context. (The agent-initiated
+    // panel_request_secret flow still exists for mid-conversation asks; these
+    // buttons just don't use it. The CivitAI and HuggingFace tokens have no button
+    // here: they are entered in the API Keys card.)
     if (!client.isConnected()) {
       appendSystem(
         `To set your ${friendly} key from here, click Connect first — the bridge alone is enough, no provider needs to be ready — then press the button again. ` +

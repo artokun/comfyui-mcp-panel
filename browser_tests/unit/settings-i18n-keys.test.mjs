@@ -47,7 +47,7 @@ function settingsListBody() {
   // truncate the slice silently — ids after the cut would vanish and both assertions would
   // pass while checking a fraction of the list. So the slice has to be shown to reach the
   // end: the LAST row registered in the returned array, and the array's own terminator.
-  assert.match(body, /tokenSetting\(SETTING_TOKEN_HF\b/, "the extracted body is truncated before the last row");
+  assert.match(body, /tokenSetting\(SETTING_TOKEN_CUSTOM\b/, "the extracted body is truncated before the last row");
   assert.match(body, /\n {2}\];\s*$/, "the extracted body does not end at the returned array");
   return body;
 }
@@ -108,4 +108,27 @@ test("every catalog key resolves to a registered setting id", () => {
     [],
     `locales/*/settings.json keys matching no registered setting (typo, or the row was removed):\n  ${orphans.join("\n  ")}`,
   );
+});
+
+// The CivitAI and HuggingFace tokens are entered in ONE place: the API Keys card in the
+// Connect menu. They used to have a Settings button each as well, and two ways in meant two
+// places to look when a download said "unauthorized". This pins that the rows are gone and
+// stay gone — and that the two provider-key rows, which are a different thing, were not
+// swept away with them.
+test("CivitAI and HuggingFace tokens have no Settings row; the provider key rows remain", () => {
+  const registered = registeredIds();
+  for (const retired of ["comfyui-mcp.setCivitaiToken", "comfyui-mcp.setHuggingfaceToken"]) {
+    assert.equal(registered.has(retired), false, `${retired} is registered as a setting again`);
+    assert.equal(EN[normalizeI18nKey(retired)], undefined, `${retired} is back in the settings catalog`);
+  }
+  for (const kept of ["comfyui-mcp.setOpenrouterKey", "comfyui-mcp.setCustomEndpointKey"]) {
+    assert.ok(registered.has(kept), `${kept} must still be a setting`);
+  }
+  // No call site may build a row for either token under a new id.
+  const body = settingsListBody();
+  assert.doesNotMatch(body, /tokenSetting\([^)]*"(CIVITAI_API_TOKEN|HUGGINGFACE_TOKEN|HF_TOKEN)"/);
+  // Their button labels are retired from the generated catalog too.
+  const main = JSON.parse(readFileSync(join(HERE, "../../locales/en/main.json"), "utf8"));
+  assert.equal(main.comfyuiMcpPanel.panel.set_civitai_token, undefined);
+  assert.equal(main.comfyuiMcpPanel.panel.set_huggingface_token, undefined);
 });

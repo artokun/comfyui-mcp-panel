@@ -210,13 +210,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "Özel uç nokta API anahtarı",
     "tooltip": "Özel uç nokta API anahtarınızı güvenle saklayın. Maskeli bir giriş alanı açar; değer doğrudan orkestratörün 0600 izinli deposuna (~/.comfyui-mcp) gider — ComfyUI ayarlarına, günlüklere, sohbet geçmişine ya da ajanın bağlamına ASLA yazılmaz. Yalnızca köprü gerekir (önce Bağlan'a tıklayın — hiçbir sağlayıcının hazır olması şart değil)."
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "CivitAI token",
-    "tooltip": "CivitAI API token'ınızı güvenle saklayın. Maskeli bir giriş alanı açar; değer doğrudan orkestratörün 0600 izinli deposuna (~/.comfyui-mcp) gider — ComfyUI ayarlarına, günlüklere, sohbet geçmişine ya da ajanın bağlamına ASLA yazılmaz. Yalnızca köprü gerekir (önce Bağlan'a tıklayın — hiçbir sağlayıcının hazır olması şart değil)."
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "HuggingFace token",
-    "tooltip": "HuggingFace API token'ınızı güvenle saklayın. Maskeli bir giriş alanı açar; değer doğrudan orkestratörün 0600 izinli deposuna (~/.comfyui-mcp) gider — ComfyUI ayarlarına, günlüklere, sohbet geçmişine ya da ajanın bağlamına ASLA yazılmaz. Yalnızca köprü gerekir (önce Bağlan'a tıklayın — hiçbir sağlayıcının hazır olması şart değil)."
   }
 }

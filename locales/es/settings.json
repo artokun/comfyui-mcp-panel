@@ -210,13 +210,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "Clave de API del endpoint personalizado",
     "tooltip": "Guarda de forma segura la clave de API de tu endpoint personalizado. Abre un campo enmascarado; el valor va directo al almacén 0600 del orquestador (~/.comfyui-mcp) y NUNCA se escribe en los ajustes de ComfyUI, los registros, el historial del chat ni el contexto del agente. Solo necesita el puente (pulsa Conectar primero: no hace falta que ningún proveedor esté listo)."
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "Token de CivitAI",
-    "tooltip": "Guarda de forma segura tu token de API de CivitAI. Abre un campo enmascarado; el valor va directo al almacén 0600 del orquestador (~/.comfyui-mcp) y NUNCA se escribe en los ajustes de ComfyUI, los registros, el historial del chat ni el contexto del agente. Solo necesita el puente (pulsa Conectar primero: no hace falta que ningún proveedor esté listo)."
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "Token de HuggingFace",
-    "tooltip": "Guarda de forma segura tu token de API de HuggingFace. Abre un campo enmascarado; el valor va directo al almacén 0600 del orquestador (~/.comfyui-mcp) y NUNCA se escribe en los ajustes de ComfyUI, los registros, el historial del chat ni el contexto del agente. Solo necesita el puente (pulsa Conectar primero: no hace falta que ningún proveedor esté listo)."
   }
 }

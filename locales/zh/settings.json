@@ -210,13 +210,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "自定义端点 API 密钥",
     "tooltip": "安全地保存你的自定义端点 API 密钥。会打开一个带遮罩的输入框；该值直接进入编排器的 0600 存储（~/.comfyui-mcp）—— 绝不会写入 ComfyUI 设置、日志、聊天记录或智能体上下文。只需要桥接即可（请先点击“连接” —— 无需任何服务商已就绪）。"
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "CivitAI 令牌",
-    "tooltip": "安全地保存你的 CivitAI API 令牌。会打开一个带遮罩的输入框；该值直接进入编排器的 0600 存储（~/.comfyui-mcp）—— 绝不会写入 ComfyUI 设置、日志、聊天记录或智能体上下文。只需要桥接即可（请先点击“连接” —— 无需任何服务商已就绪）。"
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "HuggingFace 令牌",
-    "tooltip": "安全地保存你的 HuggingFace API 令牌。会打开一个带遮罩的输入框；该值直接进入编排器的 0600 存储（~/.comfyui-mcp）—— 绝不会写入 ComfyUI 设置、日志、聊天记录或智能体上下文。只需要桥接即可（请先点击“连接” —— 无需任何服务商已就绪）。"
   }
 }

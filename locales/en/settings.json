@@ -218,13 +218,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "Custom endpoint API key",
     "tooltip": "Securely store your Custom endpoint API key. Opens a masked input; the value goes straight to the orchestrator's 0600 store (~/.comfyui-mcp) — it is NEVER written to ComfyUI settings, logs, chat history, or the agent's context. Needs only the bridge (click Connect first — no provider has to be ready)."
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "CivitAI token",
-    "tooltip": "Securely store your CivitAI API token. Opens a masked input; the value goes straight to the orchestrator's 0600 store (~/.comfyui-mcp) — it is NEVER written to ComfyUI settings, logs, chat history, or the agent's context. Needs only the bridge (click Connect first — no provider has to be ready)."
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "HuggingFace token",
-    "tooltip": "Securely store your HuggingFace API token. Opens a masked input; the value goes straight to the orchestrator's 0600 store (~/.comfyui-mcp) — it is NEVER written to ComfyUI settings, logs, chat history, or the agent's context. Needs only the bridge (click Connect first — no provider has to be ready)."
   }
 }

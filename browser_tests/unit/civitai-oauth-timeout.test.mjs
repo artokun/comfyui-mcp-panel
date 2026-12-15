@@ -43,18 +43,17 @@ test("#2044 the message names a remedy that can actually sign the BROWSER in", (
   const en = JSON.parse(readFileSync(EN, "utf8"));
   const msg = en?.comfyuiMcpPanel?.civitai_ui?.sign_in_timed_out;
   assert.equal(typeof msg, "string", "the key must be in the generated English catalog");
-  // An earlier revision pointed at the CivitAI API token setting and this test
+  // An earlier revision pointed at the saved CivitAI API token and this test
   // asserted that wording. It is the wrong remedy: `py/civitai_proxy.py`
   // authenticates the browser solely from its OAuth token file and never reads
-  // CIVITAI_API_TOKEN — the name occurs in that module only inside a docstring.
-  // The token is for the agent's download tools.
+  // CIVITAI_API_TOKEN. The token is for downloads.
   //
   // The 403 comes from `create_origin_only_middleware`, which ComfyUI installs
   // whenever --enable-cors-header is absent, so THAT is what unblocks the redirect.
   assert.match(msg, /--enable-cors-header/);
-  // ...and the message must say plainly that the token setting is not the fix, so
+  // ...and the message must say plainly that the saved token is not the fix, so
   // a reader who remembers the old advice is not sent back to it.
-  assert.match(msg, /setting will NOT help/i);
+  assert.match(msg, /does NOT sign the browser in/i);
 });
 
 test("#2044 the only explanation after a four-minute wait outlives the toast default", () => {
@@ -109,15 +108,15 @@ test("#2044 the SOURCE fallback carries the same conditional, and matches the ca
   );
 });
 
-// The remedy names a SETTING, and that setting's label is translated in every
-// locale while this toast is not — so quoting the English label told a French
-// reader to look for "Set CivitAI token…" while their menu said "Définir le jeton
-// CivitAI…". The one actionable sentence in a message about a sign-in that cannot
-// succeed was the part they could not act on.
+// The message names the place the token is saved — the API Keys card — and that
+// card's label is translated in every locale while this toast is not. Quoting the
+// English label would tell a reader to look for a name their menu does not show.
+// (It used to name the "Set CivitAI token…" Settings button; that button is gone,
+// and the card is the one place the token is entered.)
 //
 // Referenced, not copied: the quoted text is whatever the running UI shows, in any
 // locale, and cannot drift if the label is reworded.
-test("panel#2044 the timeout toast REFERENCES the setting label, never copies it", () => {
+test("panel#2044 the timeout toast REFERENCES the API Keys label, never copies it", () => {
   const src = readFileSync(
     new URL("../../web/js/cmcp-civitai-ui.js", import.meta.url),
     "utf8",
@@ -125,15 +124,19 @@ test("panel#2044 the timeout toast REFERENCES the setting label, never copies it
   const at = src.indexOf("civitai_ui.sign_in_timed_out");
   assert.ok(at > 0, "the timeout toast is gone");
   const region = src.slice(at, at + 900);
-  assert.ok(region.includes("{setting}"), "the toast stopped interpolating the label");
+  assert.ok(region.includes("{card}"), "the toast stopped interpolating the label");
   assert.ok(
-    region.includes('tr("panel.set_civitai_token"'),
+    region.includes('tr("panel.api_keys"'),
     "the toast stopped resolving the label through tr()",
   );
+  // The retired Settings button must not be what it points at.
+  assert.equal(region.includes("panel.set_civitai_token"), false, "the toast names the removed Settings button");
   // The literal English label must not be re-embedded in the message itself.
-  const message = region.slice(0, region.indexOf("{ setting:"));
+  const cut = region.indexOf("{ card:");
+  assert.ok(cut > 0, "the interpolation argument moved out of the pinned region");
+  const message = region.slice(0, cut);
   assert.equal(
-    message.includes("Set CivitAI token"),
+    message.includes("API Keys"),
     false,
     "the English label is hard-coded in the message again",
   );
@@ -158,8 +161,9 @@ test("panel#2044 the generated en catalog carries the placeholder", () => {
   };
   const entry = find(cat);
   assert.ok(entry, "sign_in_timed_out missing from the en catalog");
-  assert.ok(entry.includes("{setting}"), "catalog entry lost the placeholder");
-  assert.equal(entry.includes("Set CivitAI token"), false, "catalog re-embedded the label");
+  assert.ok(entry.includes("{card}"), "catalog entry lost the placeholder");
+  assert.equal(entry.includes("API Keys"), false, "catalog re-embedded the label");
+  assert.equal(entry.includes("Set CivitAI token"), false, "catalog names the removed Settings button");
 });
 
 test("#2044 refreshAuth cannot REJECT, which is what makes the timeout reachable", () => {
