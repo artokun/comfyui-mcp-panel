@@ -207,6 +207,32 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-advanced .cmcp-input { color: var(--cmcp-ink); font-family: ui-monospace, monospace; }
 .cmcp-advanced .cmcp-label { display: block; padding-block: 0 0.25rem; }
 .cmcp-settings-body .cmcp-help { border-top: 1px solid var(--cmcp-line); padding-top: 0.625rem; color: var(--cmcp-muted); }
+/* Pairing card (Connect menu, https pages only). A quiet line by default; a tinted,
+   bordered card when a signed bridge is waiting on the user's pairing code. The base
+   rules set display, which beats the UA [hidden] rule, so re-assert it. */
+.cmcp-pair-card { display: flex; flex-direction: column; gap: 0.375rem; }
+.cmcp-pair-card[hidden], .cmcp-pair-row[hidden] { display: none; }
+.cmcp-pair-title { font-weight: 600; font-size: var(--cmcp-fs); }
+.cmcp-pair-body { color: var(--cmcp-muted); line-height: 1.4; }
+.cmcp-pair-row { display: flex; gap: 0.375rem; align-items: stretch; }
+.cmcp-pair-row .cmcp-input { flex: 1; min-width: 0; }
+.cmcp-pair-error { line-height: 1.4; color: var(--cmcp-error); }
+.cmcp-settings-body .cmcp-pair-card .cmcp-link { padding: 0.25rem 0; text-align: start; }
+.cmcp-pair-card--prominent {
+  padding: 0.75rem; gap: 0.5rem; margin-bottom: 0.5rem;
+  border: 1px solid var(--cmcp-blue); border-radius: var(--cmcp-radius-lg);
+  background: var(--cmcp-tint);
+}
+.cmcp-pair-card--prominent .cmcp-pair-title { font-size: calc(var(--cmcp-fs) * 1.15); }
+.cmcp-pair-card--prominent .cmcp-pair-body { color: var(--cmcp-ink); }
+/* Stacked, so the field keeps the full width of a narrow sidebar: side by side, the
+   button left room for one word of the placeholder. */
+.cmcp-pair-card--prominent .cmcp-pair-row { flex-direction: column; }
+.cmcp-pair-card--prominent .cmcp-input { font-size: 1rem; padding: 0.5rem 0.625rem; width: 100%; }
+.cmcp-settings-body .cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn {
+  font-size: 1rem; padding: 0.5rem 0.875rem; width: 100%; justify-content: center;
+  color: #fff; background: #2563d9; border-color: transparent; font-weight: 600;
+}
 
 /* Conversations */
 .cmcp-history-pop:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }

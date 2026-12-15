@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- Pairing a remote pod no longer means digging through Settings → Advanced. On an https pod the pairing code field now sits at the top of the Connect menu. When your comfyui-mcp is advertising a bridge this browser can't verify yet, the menu opens by itself with a large **Pair this ComfyUI with your comfyui-mcp** card. Paste the code or the whole pairing link and the panel pairs and connects in one step; Enter or the **Pair and connect** button does the same. If the saved code belongs to a different comfyui-mcp, the card says so and asks for the current one. Once paired it shrinks to one line, and it does not appear at all on local (non-https) pages, where pairing is never used.
+
 ## [0.15.189] - 2026-12-15
 
 ### Fixed

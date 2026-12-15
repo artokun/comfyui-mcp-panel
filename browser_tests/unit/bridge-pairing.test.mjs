@@ -18,6 +18,7 @@ import {
   createBridgeSecretGate,
   extractPairingFromHash,
   normalizePairingCode,
+  pairingCardView,
   PAIRING_STORAGE_KEY,
   savePairingKey,
   storedPairingKey,
@@ -184,4 +185,44 @@ test("the page-wide gate's free functions refuse an unverified advertised bridge
   assert.equal(lib.bridgeSecretRefused("ws://127.0.0.1:9199"), false);
   lib.trustChosenBridgeUrl(evil);
   assert.equal(lib.bridgeSecretRefused(evil), false);
+});
+
+test("pairing card: hidden off https, where an advertised bridge is never used", () => {
+  for (const protocol of ["http:", "file:", undefined]) {
+    assert.deepEqual(pairingCardView({ protocol, hasKey: false, refusal: "unpaired" }), {
+      show: false,
+      prominent: false,
+      state: "off",
+    });
+  }
+});
+
+test("pairing card: prominent exactly when a signed bridge is waiting on the user", () => {
+  assert.deepEqual(pairingCardView({ protocol: "https:", hasKey: false, refusal: "unpaired" }), {
+    show: true,
+    prominent: true,
+    state: "needed",
+  });
+  // A saved code that isn't the advertiser's still needs the user: the card must not
+  // read "paired" just because SOME code is stored.
+  assert.deepEqual(pairingCardView({ protocol: "https:", hasKey: true, refusal: "bad_sig" }), {
+    show: true,
+    prominent: true,
+    state: "mismatch",
+  });
+});
+
+test("pairing card: one quiet line when nothing is waiting on a code", () => {
+  for (const refusal of [null, undefined, "unsigned", "no_crypto"]) {
+    assert.deepEqual(pairingCardView({ protocol: "https:", hasKey: true, refusal }), {
+      show: true,
+      prominent: false,
+      state: "paired",
+    });
+    assert.deepEqual(pairingCardView({ protocol: "https:", hasKey: false, refusal }), {
+      show: true,
+      prominent: false,
+      state: "idle",
+    });
+  }
 });
