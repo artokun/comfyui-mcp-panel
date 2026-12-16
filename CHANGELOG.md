@@ -6,15 +6,22 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.190] - 2026-12-16
+
 ### Added
 - Media Manager: video tiles now show a real frame instead of a camera icon, with the clip's length in the corner. Move the pointer left to right across a video tile to scrub through it, with a progress bar and a position readout; move away and it returns to the thumbnail. Both are made in your browser on demand from the file ComfyUI already serves, so nothing is generated or stored on the server. Thumbnails load for the tiles on screen first, at most four at a time, and are kept in memory while the Media Manager is open so scrolling back does not download them again. A video the browser cannot decode (ProRes `.mov`, for example) keeps the icon.
+
+- video thumbnails and hover-scrub in the Media Manager (#2363)
+- put the pairing code at the top of the Connect menu on remote pods (#2362)
 
 ### Fixed
 - A CivitAI token saved in the API Keys card now downloads gated workflow files in the CivitAI browser. That download used to know only the browser's own CivitAI sign-in, so it answered "sign in" even when a valid token was saved, and on a remote ComfyUI started without `--enable-cors-header` that sign-in cannot complete. Now, when CivitAI asks for a sign-in, the panel has your comfyui-mcp fetch the file with the saved token. The token stays on the machine that runs comfyui-mcp and is never sent to the ComfyUI host. If no token is saved, the message says where to add one. Requires comfyui-mcp with artokun/comfyui-mcp#3077; with an older one the panel shows the sign-in advice as before.
 
+- CivitAI/HF tokens are entered only in the API Keys card, and the saved token unlocks gated workflow files (#2364)
 ### Changed
 - The CivitAI and HuggingFace tokens are entered in one place: the **API Keys** card in the Connect menu. The "Set CivitAI token…" and "Set HuggingFace token…" buttons are gone from ComfyUI's Settings, where they were a second way to do the same thing. A token you already saved keeps working and does not need to be entered again. The OpenRouter and Custom endpoint API key buttons in Settings are unchanged.
 - Pairing a remote pod no longer means digging through Settings → Advanced. On an https pod the pairing code field now sits at the top of the Connect menu. When your comfyui-mcp is advertising a bridge this browser can't verify yet, the menu opens by itself with a large **Pair this ComfyUI with your comfyui-mcp** card. Paste the code or the whole pairing link and the panel pairs and connects in one step; Enter or the **Pair and connect** button does the same. If the saved code belongs to a different comfyui-mcp, the card says so and asks for the current one. Once paired it shrinks to one line, and it does not appear at all on local (non-https) pages, where pairing is never used.
+
 
 ## [0.15.189] - 2026-12-15
 
