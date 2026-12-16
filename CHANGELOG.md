@@ -6,6 +6,16 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.192] - 2026-12-16
+
+### Added
+- On a remote pod, the panel now connects straight to the comfyui-mcp running on your own computer instead of waiting for the Cloudflare tunnel address to go live, which could take several minutes after every `connect` start. Nothing to set up: once the pod is paired, the panel tries the direct connection first and uses the tunnel when your browser is on a different computer. (#2368)
+
+### Fixed
+- A reconnect retry no longer saves a temporary tunnel address as your Bridge URL setting. A saved one made later page loads keep dialling an address that no longer existed.
+- The "no agent answered on the configured bridge" notice no longer writes the bridge token into the chat.
+
+
 ## [0.15.191] - 2026-12-16
 
 ### Fixed
