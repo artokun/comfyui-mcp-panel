@@ -6,6 +6,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.15.191] - 2026-12-16
+
+### Fixed
+- update a registry-installed pack through the registry, never as update-git (#2366)
+
+
 ## [0.15.190] - 2026-12-16
 
 ### Added
