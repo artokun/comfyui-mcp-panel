@@ -99,11 +99,20 @@ export function bridgeFallbackPlan({ configured, fallback, fallbacks, attempted 
  */
 export function bridgeFallbackNotice(configured, fallback) {
   return (
-    `No agent answered on the configured bridge (${configured}). Trying this panel's ` +
-    `default bridge (${fallback}) instead. A bridge URL can outlive the process that ` +
+    `No agent answered on the configured bridge (${withoutToken(configured)}). Trying this panel's ` +
+    `default bridge (${withoutToken(fallback)}) instead. A bridge URL can outlive the process that ` +
     `owned it: an orchestrator restarted on a different port leaves the old address ` +
     `configured but dead, and in external-orchestrator mode nothing corrects it ` +
     `automatically (#1136). Your configured URL has NOT been changed — if the fallback ` +
     `connects, update it in Settings to make that stick.`
   );
+}
+
+/**
+ * A bridge URL as it may be shown. The address that failed can be an advertised tunnel
+ * (or its direct loopback twin) whose query carries the bridge token, and this notice
+ * goes into the chat transcript — so the token's value is never printed.
+ */
+function withoutToken(url) {
+  return String(url ?? "").replace(/([?&]token=)[^&#\s]*/gi, "$1…");
 }

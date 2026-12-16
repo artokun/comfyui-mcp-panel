@@ -53,9 +53,14 @@ export function acceptableLoopbackBridgeUrl(url) {
 /**
  * The URL this tab should switch to, or null to stay put.
  *
- * `secureUrl` is the tunnel advertisement (https pages) and keeps its existing
- * precedence; a plain loopback advertisement is never substituted for it, and an https
- * page with no secure URL yet adopts nothing rather than downgrading.
+ * `secureUrl` is the tunnel advertisement (https pages); a plain loopback advertisement
+ * is never substituted for it, and an https page with no secure URL yet adopts nothing
+ * rather than downgrading.
+ *
+ * `directUrl` is the SAME bridge reached over loopback: the advertised loopback origin
+ * carrying the verified tunnel URL's token (lib/direct-local-bridge.js). It is preferred
+ * when given, and only ever alongside a usable `secureUrl` — the token it carries is
+ * only trusted once that URL has verified — so it is not a downgrade either.
  *
  * On a non-https page the loopback advertisement is adopted only when `statusRunning`
  * is exactly `true` — see the header. An older pack that omits the field, or a `false`,
@@ -69,6 +74,7 @@ export function acceptableLoopbackBridgeUrl(url) {
 export function pickAdvertisedBridgeUrl({
   protocol,
   secureUrl,
+  directUrl,
   localUrl,
   statusBridgeUrl,
   statusRunning,
@@ -76,8 +82,9 @@ export function pickAdvertisedBridgeUrl({
 } = {}) {
   let chosen;
   if (protocol === "https:") {
-    chosen =
+    const secure =
       typeof secureUrl === "string" && secureUrl.startsWith("wss://") ? secureUrl : null;
+    chosen = secure ? acceptableLoopbackBridgeUrl(directUrl) || secure : null;
   } else {
     // #1596 — the orchestrator's advertised loopback is authoritative. It named
     // the port it bound; that does not need `running` corroboration (the compiled

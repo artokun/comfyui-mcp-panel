@@ -340,6 +340,7 @@ import { displayLabel, boundaryInputLabel, widgetLabelMap } from "./lib/slot-lab
 import { duplicateWidgetRows } from "./lib/widget-rows.js";
 import { redactWidgetValue } from "./lib/widget-secret-redaction.js";
 import { pickAdvertisedBridgeUrl, acceptableLoopbackBridgeUrl } from "./lib/advertised-bridge-url.js";
+import { createDirectLocalPlanner, trackDial, DIRECT_LOCAL_OPEN_TIMEOUT_MS } from "./lib/direct-local-bridge.js";
 import {
   bridgeSecretGate,
   bridgeSecretRefused,
@@ -29246,6 +29247,11 @@ function focusFollowOnCommand(cmd, msg, reply) {
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 15000;
 
+// On an https pod page, which of the tunnel and the direct loopback URL to dial, and
+// which direct URLs did not open (lib/direct-local-bridge.js). Page-wide, like the
+// secret gate: the bridge client reports dials into it and the connect paths read it.
+const directLocalBridge = createDirectLocalPlanner();
+
 // Agent feed gates (persisted across reloads). MUTE = NO agent_event reaches any
 // agent (total silence). BLIND = agents still get the text/observation but never the
 // image pixels (ToS-safe: reason about the work without receiving the images).
@@ -29400,7 +29406,7 @@ function noteActiveWorkflowMove() {
   }
 }
 
-function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded }) {
+function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
   let sock = null;
   let url = loadBridgeUrl();
   // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
@@ -29807,9 +29813,22 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // drive the retry directly. Keep the status steady (scheduleReconnect decides
       // connecting-vs-terminal); do NOT flip to "disconnected" here (FIX 1).
       scheduleReconnect();
+      // A dial that could not even be constructed did not open. Reported AFTER the retry
+      // is scheduled, as on the close path below, so an owner that answers by pointing
+      // the client elsewhere cancels that retry rather than racing it.
+      onDialResult?.(socketUrl, false);
       return;
     }
     sock = thisSock;
+    // Direct local bridge (lib/direct-local-bridge.js) — tell the owner how THIS dial
+    // ended, once: it opened, or it closed or sat unopened past its allowance. Only a
+    // URL the owner gave an allowance (dialTimeoutFor) is timed. The owner may answer a
+    // failure by calling setUrl().
+    const dial = trackDial({
+      allowanceMs: Number(dialTimeoutFor?.(socketUrl)) || 0,
+      isCurrent: () => sock === thisSock,
+      report: (opened) => onDialResult?.(socketUrl, opened),
+    });
     // #952 — a SOCKET identity for the UI. `"connected"` is emitted on every
     // re-handshake (every `models` frame calls markConnected, and a workflow change
     // re-hellos the LIVE socket), so the status string cannot tell a replacement
@@ -29838,6 +29857,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
 
     thisSock.addEventListener("open", () => {
       if (!isActive()) return; // superseded socket — ignore its late open
+      dial.opened();
       handshakeDone = false;
       // #654 — a fresh socket is a fresh registration attempt: replenish the
       // refused-hello retry budget and drop any retry still pending from the
@@ -29883,7 +29903,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         const handled = onHandshakeTimeout?.(url);
         if (!handled) {
           onLog(
-            `⚠ Bridge open on ${url} but no panel agent responded. Something else may be holding the port. ` +
+            `⚠ Bridge open on ${redactBridgeUrl(url)} but no panel agent responded. Something else may be holding the port. ` +
               `Close it, or fully restart ComfyUI, then reconnect.`,
           );
         }
@@ -31043,6 +31063,8 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // connecting-vs-terminal based on the patience window). Do NOT flip to
         // "disconnected" between attempts — that was the source of the flicker.
         scheduleReconnect();
+        // After the retry is scheduled: an owner that answers with setUrl() cancels it.
+        dial.closed();
       }
     });
 
@@ -42241,6 +42263,17 @@ function buildPanel() {
     onBridgeClosed() {
       return tryAutoRespawn();
     },
+    // Direct local bridge (lib/direct-local-bridge.js): a direct URL gets a short
+    // allowance to open, and one that does not open hands over to the tunnel it stands
+    // in for, straight away rather than after the reconnect backoff. Ephemeral like
+    // every advertised URL, so never persisted.
+    dialTimeoutFor: (dialled) => (directLocalBridge.isDirect(dialled) ? DIRECT_LOCAL_OPEN_TIMEOUT_MS : 0),
+    onDialResult(dialled, opened) {
+      const tunnel = directLocalBridge.noteDial(dialled, opened);
+      if (!tunnel || client.currentUrl() !== dialled) return;
+      client.setUrl(tunnel, { persist: false });
+      lastAutoUrl = tunnel;
+    },
     onModels(list, current, backend) {
       void notifyLauncherHandshake();
       // The orchestrator's ACTIVE model for this backend (e.g. the Ollama default
@@ -44560,7 +44593,13 @@ function buildPanel() {
     if (timedOutUrl !== client.currentUrl()) return false;
     handshakeRedialsLeft -= 1;
     appendSystem(tr("panel.the_panel_agent_isn_t_answering_yet", "The panel agent isn't answering yet — reconnecting…"));
-    client.setUrl(client.currentUrl()); // close + reopen on the same url → fresh hello
+    // close + reopen on the same url → fresh hello. { persist: false } because the
+    // current URL is whatever this session is dialling, which on a pod is an advertised
+    // tunnel (or its direct loopback twin) with a per-session token: setUrl would
+    // otherwise save it as the Bridge URL, and every later load would treat that dead
+    // address as the user's own pin and never read an advertisement again. A URL the
+    // user did type is already saved, so not re-saving it loses nothing.
+    client.setUrl(client.currentUrl(), { persist: false });
     return true;
   }
   // Returns true if it kicked off a reclaim (the bridge client then suppresses its
@@ -44698,6 +44737,11 @@ function buildPanel() {
     // be 9199 while a live session is still on 9180).
     const advertised = await fetchAdvertisedBridge();
     const secure = location.protocol === "https:" ? advertised.secure : null;
+    // The direct loopback URL for that same verified bridge, unless it failed recently
+    // (lib/direct-local-bridge.js). `choose` returns the tunnel itself in that case.
+    const target = secure
+      ? directLocalBridge.choose({ secureUrl: secure, localUrl: advertised.local })
+      : null;
     // status.bridge_url names the port THIS ComfyUI was configured to probe, not where
     // the orchestrator bound (__init__.py:64/928 — an import-time constant with no
     // mutator). `running` is the corroboration that something actually answered there,
@@ -44708,6 +44752,7 @@ function buildPanel() {
     const next = pickAdvertisedBridgeUrl({
       protocol: location.protocol,
       secureUrl: secure,
+      directUrl: target && target !== secure ? target : null,
       localUrl: advertised.local,
       statusBridgeUrl: status?.bridge_url,
       statusRunning: status?.running,
@@ -44906,8 +44951,13 @@ function buildPanel() {
         if (myGen !== connectGen) return;
         const secure = location.protocol === "https:" ? advertised.secure : null;
         if (secure) {
-          if (secure !== client.currentUrl()) client.setUrl(secure, { persist: false });
-          lastAutoUrl = secure;
+          // The same bridge over loopback when comfyui-mcp is on this computer — no
+          // waiting on the tunnel's hostname. A dial that does not open hands over to
+          // `secure` (onDialResult above); see lib/direct-local-bridge.js.
+          const target =
+            directLocalBridge.choose({ secureUrl: secure, localUrl: advertised.local }) || secure;
+          if (target !== client.currentUrl()) client.setUrl(target, { persist: false });
+          lastAutoUrl = target;
         } else {
           const status = await readOrchestratorStatus();
           if (myGen !== connectGen) return;
