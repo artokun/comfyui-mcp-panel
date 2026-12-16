@@ -24,6 +24,7 @@ import {
 } from "../../web/js/lib/reload-blocked.js";
 import { commandFingerprint, createCommandDedupeLedger } from "../../web/js/lib/command-dedupe.js";
 import { createRehelloGate, routeIsStale } from "../../web/js/lib/rehello-gate.js";
+import { trackDial } from "../../web/js/lib/direct-local-bridge.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PANEL_JS = join(HERE, "../../web/js/comfyui-mcp-panel.js");
@@ -164,6 +165,7 @@ function buildCommandReplyClient(onReload) {
       describeRefusedRoute: () => "route unavailable",
       routeIsStale,
       createRehelloGate,
+      trackDial,
       monotonicNow: () => performance.now(),
       buildHelloPayload: ({ tabId } = {}) => ({ type: "hello", tab_id: tabId ?? routeRef.current }),
       sendBridgeHello: async ({ socket, isCurrent, makePayload }) => {

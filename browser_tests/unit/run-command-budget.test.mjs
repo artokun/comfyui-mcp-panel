@@ -92,6 +92,7 @@ import { composeRunCompletionFrame } from "../../web/js/lib/run-completion-frame
 import { createRunReconcileSweep } from "../../web/js/lib/run-reconcile-sweep.js";
 import { createRunReceiptOutbox } from "../../web/js/lib/run-receipt-outbox.js";
 import { createRehelloGate, routeIsStale } from "../../web/js/lib/rehello-gate.js";
+import { trackDial } from "../../web/js/lib/direct-local-bridge.js";
 import { coerceMessageText } from "../../web/js/lib/chat-serialize.js";
 import { graphMutationReconnectGate, reconnectRefusalError } from "../../web/js/lib/reconnect-recovery.js";
 import {
@@ -239,6 +240,7 @@ function buildRuntimeBridgeClient({ routeRef, failNextSend = false } = {}) {
       describeRefusedRoute: () => "route unavailable",
       routeIsStale,
       createRehelloGate,
+      trackDial,
       monotonicNow: () => performance.now(),
       buildHelloPayload: ({ tabId } = {}) => ({
         type: "hello",
