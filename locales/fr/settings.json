@@ -210,13 +210,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "Clé API de l'endpoint personnalisé",
     "tooltip": "Stockez en toute sécurité la clé API de votre endpoint personnalisé. Ouvre une saisie masquée ; la valeur va directement dans le stockage 0600 de l'orchestrateur (~/.comfyui-mcp) — elle n'est JAMAIS écrite dans les réglages ComfyUI, les journaux, l'historique des conversations ou le contexte de l'agent. Ne nécessite que le pont (cliquez d'abord sur Connecter — aucun fournisseur n'a besoin d'être prêt)."
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "Jeton CivitAI",
-    "tooltip": "Stockez votre jeton d'API CivitAI en toute sécurité. Ouvre une saisie masquée ; la valeur va directement dans le stockage 0600 de l'orchestrateur (~/.comfyui-mcp) — elle n'est JAMAIS écrite dans les réglages ComfyUI, les journaux, l'historique des conversations ou le contexte de l'agent. Ne nécessite que le pont (cliquez d'abord sur Connecter — aucun fournisseur n'a besoin d'être prêt)."
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "Jeton HuggingFace",
-    "tooltip": "Stockez votre jeton d'API HuggingFace en toute sécurité. Ouvre une saisie masquée ; la valeur va directement dans le stockage 0600 de l'orchestrateur (~/.comfyui-mcp) — elle n'est JAMAIS écrite dans les réglages ComfyUI, les journaux, l'historique des conversations ou le contexte de l'agent. Ne nécessite que le pont (cliquez d'abord sur Connecter — aucun fournisseur n'a besoin d'être prêt)."
   }
 }

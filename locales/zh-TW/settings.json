@@ -210,13 +210,5 @@
   "comfyui-mcp_setCustomEndpointKey": {
     "name": "自訂端點 API 金鑰",
     "tooltip": "安全地保存你的自訂端點 API 金鑰。會開啟一個遮蔽輸入框；輸入的值直接送進協調器權限 0600 的儲存區（~/.comfyui-mcp） —— 絕對不會寫進 ComfyUI 設定、記錄檔、聊天記錄或代理的上下文。只需要橋接就能用（請先按「連線」 —— 不需要任何供應商準備就緒）。"
-  },
-  "comfyui-mcp_setCivitaiToken": {
-    "name": "CivitAI 權杖",
-    "tooltip": "安全地保存你的 CivitAI API 權杖。會開啟一個遮蔽輸入框；輸入的值直接送進協調器權限 0600 的儲存區（~/.comfyui-mcp） —— 絕對不會寫進 ComfyUI 設定、記錄檔、聊天記錄或代理的上下文。只需要橋接就能用（請先按「連線」 —— 不需要任何供應商準備就緒）。"
-  },
-  "comfyui-mcp_setHuggingfaceToken": {
-    "name": "HuggingFace 權杖",
-    "tooltip": "安全地保存你的 HuggingFace API 權杖。會開啟一個遮蔽輸入框；輸入的值直接送進協調器權限 0600 的儲存區（~/.comfyui-mcp） —— 絕對不會寫進 ComfyUI 設定、記錄檔、聊天記錄或代理的上下文。只需要橋接就能用（請先按「連線」 —— 不需要任何供應商準備就緒）。"
   }
 }

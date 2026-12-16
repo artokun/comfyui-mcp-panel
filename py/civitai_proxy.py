@@ -16,8 +16,13 @@ Routes (all under ``/comfyui_mcp_panel/civitai``):
   GET      /oauth/status   Whether a valid session exists.
   POST     /oauth/logout   Drop the stored session.
 
-The CivitAI OAuth tokens and the optional ``CIVITAI_API_TOKEN`` never reach the
-browser — only this server-side module reads them.
+The CivitAI OAuth tokens never reach the browser — only this server-side module
+reads them.
+
+A CivitAI API token saved through comfyui-mcp (the panel's API Keys card) is NOT
+read here and is never sent to this host: it stays with the orchestrator. When
+/download answers 401 for a gated file, the panel asks the orchestrator to fetch
+that file with the saved token instead (web/js/lib/civitai-saved-token-file.js).
 """
 
 import base64

@@ -39,6 +39,7 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
+import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
 
 // `label` is a GETTER: this array is built at module scope, which runs at IMPORT time —
 // before setup() awaits loadCatalog() — so a plain value would freeze the English fallback
@@ -1357,6 +1358,63 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
   }
 
+  /** Second attempt at a gated file: the orchestrator downloads it with the
+   *  CivitAI token saved in the API Keys card and hands back the bytes. Resolves
+   *  `{ bytes }`, or `{ outcome, error }` naming why not (see savedTokenOutcome).
+   *  Never rejects. */
+  async function downloadWithSavedToken(version, file, setStatus) {
+    if (typeof ctx.civitaiFileWithSavedToken !== "function") return { outcome: "unsupported" };
+    setStatus(tr("civitai_ui.gated_file_trying_your_saved_civitai_token",
+      "Gated file — trying your saved CivitAI token…"), "info");
+    try {
+      return { bytes: await ctx.civitaiFileWithSavedToken(version.id, file) };
+    } catch (e) {
+      return { outcome: savedTokenOutcome(e), error: e };
+    }
+  }
+
+  /** Say why a gated download did not happen, and what will make it work. The
+   *  API Keys card is named by its own translated label, so the text matches the
+   *  button the user has to find. */
+  function reportGatedDownload(saved, { say, setStatus, signIn }) {
+    const card = tr("panel.api_keys", "API Keys");
+    if (saved.outcome === "failed") {
+      say(tr("civitai_ui.download_failed", "Download failed: {error}",
+        { error: (saved.error && saved.error.message) || saved.error }));
+      return;
+    }
+    if (saved.outcome === "refused") {
+      say(tr("civitai_ui.civitai_refused_this_download_even_with_your_saved",
+        "CivitAI refused this download even with your saved token — the file may need early access or a purchase, or the CivitAI token in “{card}” is no longer valid.",
+        { card }), "warn");
+      return;
+    }
+    if (state.signedIn) {
+      say(tr("civitai_ui.civitai_refused_this_download_this_file_may",
+        "CivitAI refused this download — this file may need early access or a purchase. Try the account (👤) button to re-check your sign-in."), "warn");
+      return;
+    }
+    if (saved.outcome === "no_token") {
+      // Two ways in, and the token is the one that also works on a remote
+      // ComfyUI where the sign-in popup cannot complete (panel#2044). No popup
+      // is opened here: it would cover the advice that names the other way.
+      say(tr("civitai_ui.this_workflow_is_gated_add_your_civitai_token",
+        "This workflow is gated. Add your CivitAI token in “{card}” (the panel's Connect menu), or sign in to CivitAI (the account 👤 button), then try again.",
+        { card }), "warn");
+      return;
+    }
+    // "unsupported": no orchestrator that can use a saved token is reachable, so
+    // the account button is the only way in; offer it right here so the hint is
+    // actionable, not just informative.
+    say(tr("civitai_ui.this_workflow_is_gated_sign_in_to",
+      "This workflow is gated — sign in to CivitAI (the account 👤 button) to download it, then try again."), "warn");
+    if (signIn) {
+      setStatus(tr("civitai_ui.this_workflow_is_gated_opening_civitai_sign",
+        "This workflow is gated — opening CivitAI sign-in…"), "warn");
+      try { signIn(); } catch { /* account flow unavailable */ }
+    }
+  }
+
   /** Download a model-version workflow file (raw .json or civitai's zip
    *  wrapper), extract the UI-format graph(s), and load onto the canvas —
    *  with a picker when an archive holds several. Reports progress and EVERY
@@ -1374,24 +1432,22 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     try {
       bytes = await client.downloadVersionFile(version.id, file);
     } catch (e) {
-      if (e.status === 401 || e.status === 403) {
-        // Some workflow files are gated (the proxy returns 401 when civitai
-        // redirects the download to /login). The account button is the way in;
-        // offer it right here so the hint is actionable, not just informative.
-        say(state.signedIn
-          ? tr("civitai_ui.civitai_refused_this_download_this_file_may",
-            "CivitAI refused this download — this file may need early access or a purchase. Try the account (👤) button to re-check your sign-in.")
-          : tr("civitai_ui.this_workflow_is_gated_sign_in_to",
-            "This workflow is gated — sign in to CivitAI (the account 👤 button) to download it, then try again."), "warn");
-        if (!state.signedIn && opts.signIn) {
-          setStatus(tr("civitai_ui.this_workflow_is_gated_opening_civitai_sign",
-            "This workflow is gated — opening CivitAI sign-in…"), "warn");
-          try { opts.signIn(); } catch { /* account flow unavailable */ }
-        }
-      } else {
+      if (e.status !== 401 && e.status !== 403) {
         say(tr("civitai_ui.download_failed", "Download failed: {error}", { error: e.message || e }));
+        return;
       }
-      return;
+      // Some workflow files are gated (the proxy returns 401 when civitai
+      // redirects the download to /login). That proxy runs inside ComfyUI and
+      // knows only the browser's OAuth sign-in; a CivitAI token saved in the API
+      // Keys card lives with the orchestrator and never reaches it. So before
+      // sending the user off to sign in, ask the orchestrator to fetch the file
+      // with that saved token (lib/civitai-saved-token-file.js).
+      const saved = await downloadWithSavedToken(version, file, setStatus);
+      if (!saved.bytes) {
+        reportGatedDownload(saved, { say, setStatus, signIn: opts.signIn });
+        return;
+      }
+      bytes = saved.bytes;
     }
     let candidates;
     try {
@@ -2162,11 +2218,11 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
             // installed by default whenever `--enable-cors-header` is absent.
             //
             // panel#2044 — the remedy must be one that actually signs the BROWSER in.
-            // An earlier revision pointed at the CivitAI API token setting. That token
-            // is stored for the agent's own download tools; `py/civitai_proxy.py`
+            // An earlier revision pointed at the saved CivitAI API token. That token
+            // (entered in the API Keys card) is for downloads; `py/civitai_proxy.py`
             // authenticates the browser solely from its OAuth token file and never
-            // reads `CIVITAI_API_TOKEN` — the name appears in that module only inside
-            // a docstring. The advice named a setting that cannot fix what just failed.
+            // reads it. The advice named something that cannot fix what just failed,
+            // so the message says so, naming the card by its own translated label.
             //
             // What does fix it is the flag whose ABSENCE causes the 403:
             // `create_origin_only_middleware` is installed whenever
@@ -2178,8 +2234,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
             toast(
               tr(
                 "civitai_ui.sign_in_timed_out",
-                "CivitAI sign-in did not complete. If the popup showed a 403, ComfyUI's cross-site protection blocked the redirect back — it rejects that request without logging anything. Start ComfyUI with --enable-cors-header to allow it (see panel#2044). The panel's “{setting}” setting will NOT help here: that token is used by the agent's download tools, and browser sign-in uses a separate OAuth token.",
-                { setting: tr("panel.set_civitai_token", "Set CivitAI token…") },
+                "CivitAI sign-in did not complete. If the popup showed a 403, ComfyUI's cross-site protection blocked the redirect back — it rejects that request without logging anything. Start ComfyUI with --enable-cors-header to allow it (see panel#2044). A CivitAI token saved in “{card}” does NOT sign the browser in: it covers model downloads and gated workflow files, and browser sign-in uses a separate OAuth token.",
+                { card: tr("panel.api_keys", "API Keys") },
               ),
               { ms: 20000 },
             );
