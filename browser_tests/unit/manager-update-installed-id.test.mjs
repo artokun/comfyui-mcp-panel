@@ -18,7 +18,9 @@ import {
   isMethodNotAllowed,
   legacyUpdateBody,
   resolveInstalledUpdateId,
+  resolveInstalledUpdateTarget,
   taskFailureReason,
+  updateVersionForInstalled,
 } from "../../web/js/lib/manager-install.js";
 import { isGenericManagerUpdateError } from "../../web/js/lib/manager-update-traceback.js";
 
@@ -46,6 +48,7 @@ function buildGraphUpdateNode({ resolveTarget, managerV2 }) {
   assert.ok(method, "graph_update_node not found in the shipped source");
   const deps = {
     resolveManagerUpdateTarget: resolveTarget,
+    updateVersionForInstalled,
     detectManagerDialect: async () => "v2",
     crypto: { randomUUID: () => "u-1600" },
     api: { clientId: "c-1600" },
@@ -85,7 +88,7 @@ function buildGraphUpdateNode({ resolveTarget, managerV2 }) {
 test("#1600 renamed installed directory resolves before Manager update enqueue", async () => {
   const calls = [];
   const update = buildGraphUpdateNode({
-    resolveTarget: async (requested) => resolveInstalledUpdateId(requested, INSTALLED),
+    resolveTarget: async (requested) => resolveInstalledUpdateTarget(requested, INSTALLED),
     managerV2: async (route, { body } = {}) => {
       calls.push({ route, body });
       if (route === "manager/queue/task") {
