@@ -171,7 +171,8 @@ import {
   parseTaskHistoryItem,
   queueDrained,
   rebootCandidates,
-  resolveInstalledUpdateId,
+  resolveInstalledUpdateTarget,
+  updateVersionForInstalled,
   searchNodesVia,
   taskFailureReason,
   unlistedGitUrlAdvice,
@@ -9217,6 +9218,9 @@ async function managerGet(route, { signal } = {}) {
 /** Resolve an update target against the installed-pack metadata before queueing
  * a mutation. Manager's installed endpoint is keyed by the directory name,
  * while its update queue expects the registry/aux identity used by active_nodes.
+ * Resolves to `{ id, installKind, installedVersion? }` — the same list entry
+ * also says whether the pack is a registry zip or a git checkout, which decides
+ * the version word the update may carry (updateVersionForInstalled).
  * A miss is returned to the caller as a no-queue unmanaged-pack result; a list
  * read failure is kept distinct so it cannot be mistaken for an unmanaged pack.
  */
@@ -9236,7 +9240,7 @@ async function resolveManagerUpdateTarget(requestedId) {
         `no update was queued. ${String(err?.message ?? err)}`,
     );
   }
-  return resolveInstalledUpdateId(requestedId, installed);
+  return resolveInstalledUpdateTarget(requestedId, installed);
 }
 
 /** #426/#1645 — fetch the connected ComfyUI's full `/object_info` map (node CLASS →
@@ -28424,18 +28428,18 @@ const GRAPH_TOOL_EXECUTORS = {
   // queued ui_id so panel_node_queue_status can poll the same queue.
   async graph_update_node({ id, version, channel, mode }) {
     if (!id) throw new Error("id (installed pack name/dir or registry id) is required");
-    const sel = version === "nightly" ? "nightly" : "latest";
+    const requestedSel = version === "nightly" ? "nightly" : "latest";
     let dialect = await detectManagerDialect();
     const requestedId = id;
-    const managerId = await resolveManagerUpdateTarget(requestedId);
-    if (!managerId) {
+    const target = await resolveManagerUpdateTarget(requestedId);
+    if (!target) {
       return {
         queued: false,
         updated: false,
         verified: false,
         unmanaged_pack: true,
         id: requestedId,
-        version: sel,
+        version: requestedSel,
         dialect,
         note:
           `Could not resolve "${requestedId}" to a ComfyUI-Manager-managed installed pack. ` +
@@ -28445,7 +28449,16 @@ const GRAPH_TOOL_EXECUTORS = {
     }
     // Manager's queue indexes active_nodes by the resolved registry/aux id,
     // not necessarily by the directory spelling supplied by the caller.
-    id = managerId;
+    id = target.id;
+    // Manager reads the update's version as the pack's INSTALLED kind and
+    // dispatches on it ("nightly" → git pull), not as a target. Sent for a
+    // registry zip it fails `Path not found: <pack dir> ... res.action=update-git`
+    // with the folder present, because the thing missing is `<pack dir>/.git`.
+    // `sel` is what goes on the wire for every dialect below; `route` carries the
+    // disclosure when that is not what the caller asked for.
+    const route = updateVersionForInstalled(requestedSel, target);
+    const sel = route.version;
+    const routed = (note) => (route.rerouted ? `${note} NOTE: ${route.note}` : note);
     const ui_id = crypto.randomUUID();
     const client_id = api.clientId ?? api.initialClientId ?? "comfyui-mcp-panel";
     // #424: the absolute (no-/v2) legacy self-update route. Updating the
@@ -28459,7 +28472,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // split as nodes_install — codex P0, no double-fire).
     let legacyEnqueued = false;
     const legacyUpdate = async () => {
-      const body = legacyUpdateBody({ ui_id, id, version });
+      const body = legacyUpdateBody({ ui_id, id, version: sel });
       await managerCall("manager/queue/update", { method: "POST", body });
       legacyEnqueued = true;
       await managerCall("manager/queue/start", { method: "POST" });
@@ -28483,18 +28496,29 @@ const GRAPH_TOOL_EXECUTORS = {
     // already caught synchronously by assertBatchOk) and report honest pending;
     // the #364 crash is a v4 do_update, so "v2" is the path that matters.
     const finalizeUpdate = async (via) => {
-      const base = { queued: true, ui_id, id, version: sel, dialect, ...(via ? { via } : {}) };
+      const base = {
+        queued: true,
+        ui_id,
+        id,
+        version: sel,
+        dialect,
+        ...(via ? { via } : {}),
+        ...(route.rerouted
+          ? { requested_version: requestedSel, install_kind: target.installKind }
+          : {}),
+      };
       if (dialect !== "v2") {
         return {
           ...base,
           updated: false,
           verified: false,
           pending: true,
-          note:
+          note: routed(
             "Update queued. This ComfyUI-Manager build does not expose a per-task result, " +
-            "so the outcome could not be auto-verified — poll panel_node_queue_status " +
-            "(which surfaces any recent task failure), then a ComfyUI restart (panel_restart_comfyui) " +
-            "is usually required to load the updated node.",
+              "so the outcome could not be auto-verified — poll panel_node_queue_status " +
+              "(which surfaces any recent task failure), then a ComfyUI restart (panel_restart_comfyui) " +
+              "is usually required to load the updated node.",
+          ),
         };
       }
       const { item, status } = await waitForUpdateResult(ui_id);
@@ -28514,12 +28538,13 @@ const GRAPH_TOOL_EXECUTORS = {
           ...base,
           updated: true,
           verified: true,
-          note:
+          note: routed(
             "Update applied and VERIFIED by the ComfyUI-Manager task. A ComfyUI restart " +
-            "(panel_restart_comfyui) is usually required to load the updated node.",
+              "(panel_restart_comfyui) is usually required to load the updated node.",
+          ),
         };
       }
-      return { ...base, updated: false, verified: false, pending: true, note: outcome.message };
+      return { ...base, updated: false, verified: false, pending: true, note: routed(outcome.message) };
     };
     // #605: an "unreachable" verdict from the dialect-routed ENQUEUE can mean the
     // cached dialect outlived a backend restart that swapped Manager generations

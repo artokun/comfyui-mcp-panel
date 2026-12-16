@@ -20,6 +20,7 @@ const {
   isManagerUnreachable,
   isMethodNotAllowed,
   legacyUpdateBody,
+  updateVersionForInstalled,
   assertBatchOk,
   classifyUpdateOutcome,
   taskFailureReason,
@@ -621,7 +622,10 @@ function buildGraphUpdateNode(deps) {
 function graphUpdateDeps(overrides) {
   return {
     detectManagerDialect: async () => "legacy",
-    resolveManagerUpdateTarget: async (id) => id,
+    // The resolver hands back the Manager id plus how the installed list says the
+    // pack got onto disk; "unknown" keeps the caller's version word untouched.
+    resolveManagerUpdateTarget: async (id) => ({ id, installKind: "unknown" }),
+    updateVersionForInstalled,
     crypto: { randomUUID: () => "u-1" },
     api: { clientId: "c-1" },
     legacyUpdateBody,

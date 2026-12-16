@@ -199,6 +199,8 @@ export function parseInstalled(raw) {
           module: pick(entry, "title", "module", "cnr_id") || "unknown",
           cnrId: pick(entry, "cnr_id"),
           auxId: pick(entry, "aux_id"),
+          ver: pick(entry, "ver", "version"),
+          invalid: entry.invalid_installation === true,
         };
       })
       .filter(Boolean);
@@ -209,6 +211,8 @@ export function parseInstalled(raw) {
       module,
       cnrId: pick(v, "cnr_id"),
       auxId: pick(v, "aux_id"),
+      ver: pick(v, "ver"),
+      invalid: v.invalid_installation === true,
     }));
 }
 
@@ -307,16 +311,45 @@ export function nodeInstalledMatches(idOrUrl, installed) {
   });
 }
 
+/** A Comfy Registry release version ("1.0.3", "3.10") — as opposed to the commit
+ *  hash Manager reports for a git checkout, or its "nightly"/"unknown" words. */
+function looksLikeReleaseVersion(ver) {
+  return typeof ver === "string" && /^\d+(?:\.\d+)+/.test(ver.trim());
+}
+
+/**
+ * How ComfyUI-Manager's installed list says a pack got onto disk.
+ *
+ * Read off `identify_node_pack_from_path` (Manager 3.40 and 4.6 agree):
+ *   registry zip → { ver: "<release>", cnr_id: "<id>", aux_id: null }
+ *   git checkout → { ver: "<commit hash>", cnr_id: "<id>"|"", aux_id: "<owner>/<repo>" }
+ *
+ *   "registry" — positively a registry zip: a release version, a registry id,
+ *                and no repository identity.
+ *   "git"      — Manager read a remote out of the pack's `.git/config`.
+ *   "unknown"  — the entry does not say (older list shapes, a damaged install).
+ *
+ * "unknown" is deliberately not "registry": the update below is re-routed only
+ * on what the list positively reports, never on a missing field.
+ */
+export function installedPackKind(entry) {
+  if (!entry || typeof entry !== "object") return "unknown";
+  if (entry.auxId) return "git";
+  if (!entry.invalid && entry.cnrId && looksLikeReleaseVersion(entry.ver)) return "registry";
+  return "unknown";
+}
+
 /**
  * Resolve a caller's installed directory, registry id, or repository spelling
- * to the key ComfyUI-Manager uses for `active_nodes` updates. The installed
+ * to the key ComfyUI-Manager uses for `active_nodes` updates, together with
+ * how the installed list says the pack was installed. The installed
  * endpoint is keyed by the on-disk module name, but a registry install may
  * carry a different `cnr_id`; Manager indexes that same pack by `cnr_id`.
  * Unknown git packs use the repository basename from `aux_id` before their
  * directory name.
  * Returns null when the installed list does not identify a matching pack.
  */
-export function resolveInstalledUpdateId(idOrUrl, installed) {
+export function resolveInstalledUpdateTarget(idOrUrl, installed) {
   if (!idOrUrl) return null;
   const nodes = Array.isArray(installed) && installed.every((n) => n && "module" in n)
     ? installed
@@ -333,11 +366,64 @@ export function resolveInstalledUpdateId(idOrUrl, installed) {
     return candidates.includes(wanted) || candidates.includes(repoName);
   });
   if (!node) return null;
-  return (
+  const id =
     node.cnrId ||
     (node.auxId ? baseName(node.auxId) : null) ||
-    (node.module && node.module !== "unknown" ? node.module : null)
-  );
+    (node.module && node.module !== "unknown" ? node.module : null);
+  if (!id) return null;
+  const installKind = installedPackKind(node);
+  return {
+    id,
+    installKind,
+    ...(installKind === "registry" ? { installedVersion: node.ver.trim() } : {}),
+  };
+}
+
+/** The Manager update key alone — see resolveInstalledUpdateTarget. */
+export function resolveInstalledUpdateId(idOrUrl, installed) {
+  return resolveInstalledUpdateTarget(idOrUrl, installed)?.id ?? null;
+}
+
+/**
+ * Which version word the update request may carry for THIS installed pack.
+ *
+ * Manager does not read the update's version as a target. `UpdatePackParams.
+ * node_ver` is "Current version of the node package" (its own update-all sends
+ * `active_nodes[k][0]`), the legacy `/manager/queue/update` body's `version` is
+ * the same value, and `unified_update` DISPATCHES on it:
+ *
+ *   "nightly" → repo_update(<pack dir>)   — a git pull          (update-git)
+ *   "unknown" → repo_update(<unknown dir>) — a git pull          (update-git)
+ *   otherwise → cnr_switch_version(<id>)   — the registry latest (switch-cnr)
+ *
+ * So `version: "nightly"` on a registry zip does not ask for a nightly: it
+ * tells Manager the pack is a git checkout. repo_update then looks for
+ * `<pack dir>/.git`, finds none, and fails with the misleading
+ *
+ *   Path not found: <pack dir> (res.result=False, res.action=update-git)
+ *
+ * while the folder is right there. A pack the installed list positively
+ * reports as a registry zip is therefore always sent down the registry branch,
+ * and the result says the nightly it was asked for was not what ran.
+ *
+ * Any other pack keeps the caller's word — this re-routes on evidence only.
+ */
+export function updateVersionForInstalled(requested, target) {
+  const version = requested === "nightly" ? "nightly" : "latest";
+  if (version !== "nightly" || target?.installKind !== "registry") {
+    return { version, rerouted: false };
+  }
+  const at = target.installedVersion ? ` (v${target.installedVersion})` : "";
+  return {
+    version: "latest",
+    rerouted: true,
+    note:
+      `"${target.id}" is a Comfy Registry install${at} with no git checkout, so the update ran ` +
+      `through the registry (newest release) and NOT as the requested "nightly": ` +
+      `ComfyUI-Manager can only git-update a pack that was installed from a repository. ` +
+      `For the nightly/git HEAD, install the nightly build instead ` +
+      `(panel_install_node with version "nightly").`,
+  };
 }
 
 /** Has the Manager queue POSITIVELY drained? True ONLY for a well-formed status
