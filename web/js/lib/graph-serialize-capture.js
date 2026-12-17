@@ -109,7 +109,9 @@ function attachScopedWidgetValues(workflow, rootGraph) {
         if (captured) node.capturedWidgetValues = captured;
       }
     }
-    for (const def of serialized?.definitions?.subgraphs ?? []) {
+    const definitions = serialized?.definitions?.subgraphs;
+    if (!Array.isArray(definitions)) return;
+    for (const def of definitions) {
       if (!def || typeof def !== "object") continue;
       const candidates = def.id == null ? undefined : graphsById.get(String(def.id));
       stamp(def, candidates?.size === 1 ? candidates.values().next().value : null);
