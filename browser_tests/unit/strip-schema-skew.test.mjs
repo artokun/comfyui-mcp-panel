@@ -205,3 +205,36 @@ test("#1996 a serialize throw that survives reconcile is rethrown, not swallowed
     /Dynamic widget doesn't exist on node/,
   );
 });
+
+test("widget capture keeps node IDs scoped to their owning graph and preserves named output metadata", () => {
+  const inner = (value) => ({ id: "1", widgets: [{ name: "text", value }] });
+  const raw = {
+    nodes: [{ id: 1, properties: { outputNames: ["named"] } }],
+    definitions: { subgraphs: [
+      { id: "a", nodes: [{ id: 1 }] },
+      { id: "b", nodes: [{ id: 1 }] },
+    ] },
+  };
+  const root = {
+    _nodes: [inner("root"), { id: 2, subgraph: { id: "a", _nodes: [inner("alpha")] } },
+      { id: 3, subgraph: { id: "b", _nodes: [inner("beta")] } }],
+    serialize: () => raw,
+  };
+  const result = serializeLiveGraph(root);
+  assert.deepEqual(result.nodes[0].capturedWidgetValues, { text: "root" });
+  assert.deepEqual(result.nodes[0].properties.outputNames, ["named"]);
+  assert.deepEqual(result.definitions.subgraphs[0].nodes[0].capturedWidgetValues, { text: "alpha" });
+  assert.deepEqual(result.definitions.subgraphs[1].nodes[0].capturedWidgetValues, { text: "beta" });
+});
+
+test("widget capture never guesses between distinct live instances of a shared definition", () => {
+  const instance = (value) => ({ id: "shared", _nodes: [{ id: 1, widgets: [{ name: "text", value }] }] });
+  const raw = { nodes: [], definitions: { subgraphs: [{ id: "shared", nodes: [{ id: 1, widgets_values: ["serialized"] }] }] } };
+  const result = serializeLiveGraph({
+    _nodes: [{ id: 2, subgraph: instance("a") }, { id: 3, subgraph: instance("b") }],
+    serialize: () => raw,
+  });
+  const node = result.definitions.subgraphs[0].nodes[0];
+  assert.equal(node.capturedWidgetValues, undefined);
+  assert.deepEqual(node.widgets_values, ["serialized"]);
+});
