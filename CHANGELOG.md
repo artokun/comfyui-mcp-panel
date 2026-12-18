@@ -6,6 +6,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-18
+
+### Changed
+- The Agent Panel is now version 1.0 and actively maintained, with regular releases for fixes and new features, alongside comfyui-mcp 1.0. The limited-maintenance notice is gone from the README, along with its link to a page that no longer exists.
+
+
 ## [0.15.192] - 2026-12-16
 
 ### Added
