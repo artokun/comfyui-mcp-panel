@@ -36758,9 +36758,18 @@ function buildPanel() {
     }
     openFn();
   }
+  // The CivitAI logo is also a switch: blue (civitai.com) = safe levels only,
+  // red (civitai.red, the mature site) = every level. Applied when nothing else
+  // (agent or caller) names the levels.
+  const CIVITAI_ALL_LEVELS = [1, 2, 4, 8, 16];
+  let civitaiMature = false;
+  try { civitaiMature = localStorage.getItem("cmcp-civitai-mature") === "1"; } catch { /* private mode */ }
   const openCivitai = (opts = {}) => openSidePanelTab("civitai", {
     dock: opts.dock !== false,
-    tabOpts: { query: opts.query, tab: opts.tab, filters: opts.filters, browsingLevels: opts.browsingLevels },
+    tabOpts: {
+      query: opts.query, tab: opts.tab, filters: opts.filters,
+      browsingLevels: opts.browsingLevels ?? (civitaiMature && !opts.filters?.browsingLevels ? CIVITAI_ALL_LEVELS : undefined),
+    },
   });
   const openApps = () => openSidePanelTab("apps");
   const openTraining = (opts = {}) => openSidePanelTab("training", { dock: opts.dock !== false });
@@ -36781,25 +36790,65 @@ function buildPanel() {
   // Manual open side-docks too (chat stays visible) — parity with the agent open.
   // Clicking the already-open CivitAI tab toggles it closed.
   civitaiBtn.addEventListener("click", () => toggleSidePanelTab("civitai", () => openCivitai({ dock: true })));
+  // Mature-content lever: a slide switch whose knob carries Civitai's own logo
+  // (civitai.com/favicon-blue.ico, civitai.red/favicon-red.ico). Left/blue =
+  // PG only, right/red = every rating. The word "CivitAI" still opens the browser.
   {
+    const lever = document.createElement("span");
+    lever.setAttribute("role", "switch");
+    Object.assign(lever.style, { position: "relative", width: "34px", height: "18px", borderRadius: "9px",
+      flex: "none", cursor: "pointer", background: "linear-gradient(#117af2, #0a26cc)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.14)" });
+    // Red layer fades over the blue track (a gradient background can't transition).
+    const red = document.createElement("span");
+    Object.assign(red.style, { position: "absolute", inset: "0", borderRadius: "9px", background: "#c92a2a",
+      transition: "opacity 160ms" });
+    const knob = document.createElement("span");
+    Object.assign(knob.style, { position: "absolute", top: "1px", left: "1px", width: "16px", height: "16px",
+      borderRadius: "50%", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center",
+      transition: "left 160ms ease", boxShadow: "0 1px 2px rgba(0,0,0,.45)" });
     const svgNs = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(svgNs, "svg");
     svg.setAttribute("viewBox", "-1 0 22.7 22.7");
     svg.setAttribute("aria-hidden", "true");
-    const shell = document.createElementNS(svgNs, "path");
-    shell.setAttribute("fill", "currentColor");
-    shell.setAttribute(
-      "d",
-      "M10.2,4.7l5.9,3.4V15l-5.9,3.4L4.2,15V8.1L10.2,4.7 M10.2,1.6l-8.7,5v10l8.7,5l8.7-5v-10C18.8,6.6,10.2,1.6,10.2,1.6z",
-    );
-    const cMark = document.createElementNS(svgNs, "path");
-    cMark.setAttribute("fill", "currentColor");
-    cMark.setAttribute(
-      "d",
-      "M11.8,12.4l-1.7,1l-1.7-1v-1.9l1.7-1l1.7,1h2.1V9.3l-3.8-2.2L6.4,9.3v4.3l3.8,2.2l3.8-2.2v-1.2H11.8z",
-    );
-    svg.append(shell, cMark);
-    civitaiBtn.prepend(svg);
+    svg.style.width = svg.style.height = "13px";
+    svg.innerHTML =
+      '<defs><linearGradient id="cmcp-civitai-blue" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#117af2"/><stop offset="1" stop-color="#0a26cc"/></linearGradient></defs>' +
+      '<path class="cmcp-cv-outer" d="M10.2,1.6l8.7,5v10l-8.7,5l-8.7-5v-10z"/>' +
+      '<path class="cmcp-cv-inner" d="M10.2,4.7l5.9,3.4V15l-5.9,3.4L4.2,15V8.1z"/>' +
+      '<path fill="#fff" d="M11.8,12.4l-1.7,1l-1.7-1v-1.9l1.7-1l1.7,1h2.1V9.3l-3.8-2.2L6.4,9.3v4.3l3.8,2.2l3.8-2.2v-1.2H11.8z"/>';
+    knob.append(svg);
+    lever.append(red, knob);
+    civitaiBtn.prepend(lever);
+    const paint = () => {
+      svg.querySelector(".cmcp-cv-outer").setAttribute("fill", civitaiMature ? "#c92a2a" : "url(#cmcp-civitai-blue)");
+      svg.querySelector(".cmcp-cv-inner").setAttribute("fill", civitaiMature ? "#670d0d" : "#130d66");
+      red.style.opacity = civitaiMature ? "1" : "0";
+      knob.style.left = civitaiMature ? "17px" : "1px";
+      civitaiBtn.dataset.adult = civitaiMature ? "1" : "0";
+      lever.setAttribute("aria-checked", String(civitaiMature));
+      lever.title = civitaiMature
+        ? "Mature content ON (civitai.red): PG to XXX. Slide left for PG only."
+        : "Mature content OFF (civitai.com): PG only. Slide right to show everything.";
+    };
+    const setMature = (on) => {
+      civitaiMature = on;
+      try { localStorage.setItem("cmcp-civitai-mature", on ? "1" : "0"); } catch { /* private mode */ }
+      paint();
+    };
+    paint();
+    lever.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setMature(!civitaiMature);
+      // Re-search an open CivitAI tab with the new levels.
+      if (_sidePanelHandle?.isOpen?.() && _sidePanelHandle.activeTab?.() === "civitai") {
+        openCivitai({ browsingLevels: civitaiMature ? CIVITAI_ALL_LEVELS : [1] });
+      }
+    });
+    // The browser's own level chips can change it too: keep the lever truthful.
+    window.addEventListener("cmcp-civitai-levels", (e) => {
+      if (!!e.detail?.adult !== civitaiMature) setMature(!!e.detail?.adult);
+    });
   }
 
   // Apps — the micro-app layer: convert the canvas workflow (or an existing
