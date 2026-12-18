@@ -638,6 +638,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     try {
       const f = state.filters;
       const levels = f.browsingLevels;
+      // Keeps the toolbar's mature-content lever in step with the browser's own level chips.
+      try { window.dispatchEvent(new CustomEvent("cmcp-civitai-levels", { detail: { adult: levels.some((v) => v >= 4) } })); } catch { /* no window */ }
       const t = tabDef();
       if (t.fav) {
         if (!state.signedIn) {
