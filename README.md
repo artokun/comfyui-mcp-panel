@@ -1,12 +1,10 @@
 # ComfyUI Agent Panel
 
 > [!NOTE]
-> **Limited maintenance has resumed.** We support the local Agent Panel and your choice of
-> provider, including offline models. Releases focus on verified critical fixes; there is
-> no broad feature roadmap. Automatic issue reporting remains disabled.
->
-> We will reassess support when Comfy’s official local panel becomes publicly available.
-> [Maintenance update](https://comfyui-mcp.artokun.io/docs/blog/goodbye).
+> **Actively maintained.** The Agent Panel and [comfyui-mcp](https://github.com/artokun/comfyui-mcp)
+> ship regular releases with fixes and new features. Found a bug? Open an
+> [issue](https://github.com/artokun/comfyui-mcp-panel/issues) or ask in the
+> [Discord](https://discord.gg/cW9arBhzCu).
 
 > ### 📦 On ComfyUI-Manager & the [Comfy Registry](https://registry.comfy.org/nodes/comfyui-agent-panel) as `comfyui-agent-panel`
 > The polished public release — native ComfyUI design system, live activity cards for every
