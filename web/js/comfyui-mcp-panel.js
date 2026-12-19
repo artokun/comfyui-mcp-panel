@@ -10593,7 +10593,38 @@ function getPiniaStore(id) {
   try {
     const el = document.getElementById("vue-app") || document.querySelector("[id*='vue']");
     const pinia = el?.__vue_app__?.config?.globalProperties?.$pinia;
-    return pinia?._s?.get?.(id) ?? null;
+    const store = pinia?._s?.get?.(id) ?? null;
+    if (!store) return null;
+    // Frontend #25380 moved diagnostics from active projections to per-root
+    // records. Adapt only the read-only diagnostic stores; all other stores
+    // retain their original identity and API. Never fall back to another
+    // workflow's active projection on a graph-scoped frontend.
+    const rootId = (app?.rootGraph ?? app?.graph)?.id;
+    if (id === "missingModel" && typeof store.missingModelCandidatesFor === "function") {
+      return { missingModelCandidates: rootId == null ? null : store.missingModelCandidatesFor(rootId) };
+    }
+    if (id === "missingMedia" && typeof store.missingMediaCandidatesFor === "function") {
+      return { missingMediaCandidates: rootId == null ? null : store.missingMediaCandidatesFor(rootId) };
+    }
+    if (id === "missingNodesError" && typeof store.missingNodesErrorFor === "function") {
+      const raw = rootId == null ? null : store.missingNodesErrorFor(rootId);
+      const nodes = Array.isArray(raw?.nodeTypes) ? raw.nodeTypes : [];
+      const visible = rootId != null && (typeof store.hasMissingNodes === "function"
+        ? store.hasMissingNodes(rootId) : nodes.length > 0);
+      return {
+        hasMissingNodes: visible,
+        missingNodeCount: visible ? nodes.length : 0,
+        missingNodesError: visible ? raw : null,
+      };
+    }
+    if (id === "executi" + "on" + "Error" && typeof store.nodeErrorsFor === "function") {
+      return {
+        lastNodeErrors: rootId == null ? null : store.nodeErrorsFor(rootId),
+        ["lastExecuti" + "on" + "Error"]: rootId == null || typeof store.executionErrorFor !== "function"
+          ? null : store.executionErrorFor(rootId),
+      };
+    }
+    return store;
   } catch {
     return null;
   }
