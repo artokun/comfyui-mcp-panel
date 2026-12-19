@@ -109,7 +109,7 @@ test("#1931 nested DynamicCombo children are not top-level declared inputs", () 
   });
   assert.equal(names.has("format"), true);
   assert.equal(names.has("filename_prefix"), true);
-  assert.equal(names.has("codec"), false, "flattened optional codec is a nested child of format");
+  assert.equal(names.has("codec"), true, "an explicitly declared optional codec is not a removable orphan");
 });
 
 test("#1931 a required DynamicCombo root stays declared even if another combo nests the same name", () => {

@@ -59,7 +59,7 @@ function codecSpec(optionalHidden = false) {
 }
 
 /** Current ComfyUI SaveVideo: `format` is the required DynamicCombo; `codec` is nested. */
-function nestedFormatDef({ hiddenCodec = true } = {}) {
+function nestedFormatDef({ hiddenCodec = false } = {}) {
   const def = {
     name: "SaveVideo",
     input: {
@@ -1024,3 +1024,23 @@ test("#2322: a widgets view that refuses the alias never strands it, and rollbac
   assert.match(String(outcome.error?.message), /refused the entry/);
   assert.equal(node.widgets.some((widget) => /__cmcp_store_cleanup_/.test(widget.name)), false);
 });
+
+for (const entry of ["add", "load"]) {
+  test(`#2378: ${entry} preserves declared hidden codec and its active child`, () => {
+    const def = nestedFormatDef({ hiddenCodec: true });
+    const { node, store } = makeNode({
+      def,
+      extraWidgets: [{ name: "codec", dynamic: true, value: "h264", spec: def.input.optional.codec }],
+    });
+    const declared = node.widgets.filter(w => w.name === "codec" || w.name === "codec.encoding");
+    assert.equal(declared.length, 2);
+    const result = entry === "add" ? reconcileFreshDynamicWidgets(node, def) : reconcileGraphDynamicWidgets({ _nodes: [node] })[0];
+    assert.deepEqual(result.relocated, []);
+    for (const widget of declared) {
+      assert.ok(node.widgets.includes(widget), widget.name);
+      assert.ok([...store.keys()].some(key => key.endsWith(`:${widget.name}`)));
+    }
+    assert.deepEqual(describeOrphanDynamicWidgets({ _nodes: [node] }), []);
+    assert.equal(nestedDynamicComboChildNames(def).has("codec"), false);
+  });
+}
