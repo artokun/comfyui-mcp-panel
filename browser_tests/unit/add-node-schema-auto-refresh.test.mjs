@@ -128,7 +128,7 @@ function legacySaveVideoDef() {
   };
 }
 
-/** Current ComfyUI SaveVideo: `format` is the required DynamicCombo; `codec` is nested. */
+/** Nested-only SaveVideo schema: the canonical `codec` belongs to `format`. */
 function nestedSaveVideoDef() {
   return {
     name: "SaveVideo",
@@ -146,7 +146,6 @@ function nestedSaveVideoDef() {
           },
         ],
       },
-      optional: { codec: saveVideoCodecSpec() },
     },
     output: ["VIDEO"],
   };

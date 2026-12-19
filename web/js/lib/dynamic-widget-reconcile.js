@@ -162,12 +162,19 @@ function nestedChildNamesByRoot(required) {
   return byRoot;
 }
 
+function isDeclaredTopLevelWidget(def, name) {
+  if (typeof name !== "string") return false;
+  const head = name.split(".")[0];
+  for (const group of ["required", "optional"]) {
+    const inputs = def?.input?.[group];
+    if (inputs && Object.hasOwn(inputs, name)) return true;
+    if (inputs && Object.hasOwn(inputs, head) && isDynamicComboSpec(inputs[head])) return true;
+  }
+  return false;
+}
+
 /**
  * Bare names that exist only as children of a required DynamicCombo.
- *
- * SaveVideo's `codec` is declared under a chosen `format` option, not as its own
- * top-level input. A flattened optional/hidden copy of that child is not a
- * backend-declared row for remove_widget (#1931).
  *
  * @param {object} def
  * @returns {Set<string>}
@@ -177,7 +184,7 @@ export function nestedDynamicComboChildNames(def) {
   const required = def?.input?.required;
   if (!required || typeof required !== "object") return nested;
   for (const children of nestedChildNamesByRoot(required).values()) {
-    for (const name of children) nested.add(name);
+    for (const name of children) if (!isDeclaredTopLevelWidget(def, name)) nested.add(name);
   }
   return nested;
 }
@@ -472,7 +479,7 @@ export function reconcileFreshDynamicWidgets(node, currentDef) {
     relocateInto(widget, dynamicRoot);
   }
   for (const widget of widgets) {
-    if (relocatedWidgets.has(widget)) continue;
+    if (relocatedWidgets.has(widget) || isDeclaredTopLevelWidget(currentDef, widget?.name)) continue;
     const dynamicRoot = orphanParentRoot(widget?.name, nestedByRoot, node.widgets ?? widgets);
     if (!dynamicRoot) continue;
     relocateInto(widget, dynamicRoot);
@@ -837,7 +844,8 @@ export function describeOrphanDynamicWidgets(graph) {
   const found = [];
   for (const node of graphNodes(graph)) {
     try {
-      const required = nodeDef(node)?.input?.required;
+      const def = nodeDef(node);
+      const required = def?.input?.required;
       const nestedByRoot = nestedChildNamesByRoot(required);
       if (!nestedByRoot.size) {
         if (node?.subgraph) found.push(...describeOrphanDynamicWidgets(node.subgraph));
@@ -852,6 +860,7 @@ export function describeOrphanDynamicWidgets(graph) {
         if (typeof input?.name === "string") names.add(input.name);
       }
       for (const name of names) {
+        if (isDeclaredTopLevelWidget(def, name)) continue;
         const root = orphanParentRoot(name, nestedByRoot, widgets);
         if (!root) continue;
         found.push({

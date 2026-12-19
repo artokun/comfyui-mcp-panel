@@ -68,9 +68,8 @@ export function declaredInputNames(def) {
     const g = input[group];
     if (!g || typeof g !== "object") continue;
     for (const k of Object.keys(g)) {
-      // Nested DynamicCombo children are not top-level declared inputs. SaveVideo's
-      // `codec` exists only under a chosen `format` option; a flattened optional/hidden
-      // copy must not block panel_remove_widget of the orphan (#1931).
+      // An undeclared DynamicCombo child is not a top-level widget. Modern
+      // SaveVideo separately declares its hidden optional codec (#2378).
       if (nestedChildren.has(k) && !(required && Object.prototype.hasOwnProperty.call(required, k))) {
         continue;
       }
