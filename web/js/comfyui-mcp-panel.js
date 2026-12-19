@@ -30361,6 +30361,11 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // py/blender_routes.py while the user watches the viewport window.
             const blender = await import("./cmcp-blender-ui.js");
             result = await blender.handleBlenderCmd(msg);
+          } else if (typeof msg.cmd === "string" && msg.cmd.startsWith("three_")) {
+            // three.js tab (cmcp-three-ui.js): the local three.js editor; the agent
+            // drives it through the same-origin iframe while the user can edit too.
+            const three = await import("./cmcp-three-ui.js");
+            result = await three.handleThreeCmd(msg);
           } else if (msg.cmd === "ui_render") {
             // A2UI card render. Validation errors THROW so the agent gets a
             // retryable tool error instead of a broken card.
@@ -36829,10 +36834,30 @@ function buildPanel() {
     blenderBtn.prepend(svg);
   }
 
-  // Floating windows (Blender) mark their button selected while open, like the
+  // three.js — the official three.js editor (local r187 copy) in a window over
+  // the canvas (cmcp-three-ui.js + py/three_routes.py). Icon: Simple Icons (CC0).
+  const threeBtn = toolbarBtn("pi-circle", "three.js");
+  threeBtn.querySelector(".pi").remove();
+  threeBtn.title = "three.js editor: build and edit 3D scenes with the agent, inside ComfyUI.";
+  threeBtn.addEventListener("click", async () => {
+    const m = await import("./cmcp-three-ui.js");
+    m.setOpen();
+  });
+  {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M.38 0a.268.268 0 0 0-.256.332l2.894 11.716a.268.268 0 0 0 .01.04l2.89 11.708a.268.268 0 0 0 .447.128L23.802 7.15a.268.268 0 0 0-.112-.45l-5.784-1.667a.268.268 0 0 0-.123-.035L6.38 1.715a.268.268 0 0 0-.144-.04L.456.01A.268.268 0 0 0 .38 0zm.374.654L5.71 2.08 1.99 5.664zM6.61 2.34l4.864 1.4-3.65 3.515zm-.522.12l1.217 4.926-4.877-1.4zm6.28 1.538l4.878 1.404-3.662 3.53zm-.52.13l1.208 4.9-4.853-1.392zm6.3 1.534l4.947 1.424-3.715 3.574zm-.524.12l1.215 4.926-4.876-1.398zm-15.432.696l4.964 1.424-3.726 3.586zM8.047 8.15l4.877 1.4-3.66 3.527zm-.518.137l1.236 5.017-4.963-1.432zm6.274 1.535l4.965 1.425-3.73 3.586zm-.52.127l1.235 5.012-4.958-1.43zm-9.63 2.438l4.873 1.406-3.656 3.523zm5.854 1.687l4.863 1.403-3.648 3.51zm-.54.04l1.214 4.927-4.875-1.4zm-3.896 4.02l5.037 1.442-3.782 3.638z");
+    svg.append(path);
+    threeBtn.prepend(svg);
+  }
+  // Floating windows (Blender, three.js) mark their button selected while open, like the
   // side-panel tabs do. Each window sends a "cmcp-window" event from setOpen.
   window.addEventListener("cmcp-window", (e) => {
-    const btn = { blender: blenderBtn }[e.detail?.id];
+    const btn = { blender: blenderBtn, three: threeBtn }[e.detail?.id];
     if (!btn) return;
     btn.classList.toggle("cmcp-toolbtn-active", !!e.detail.open);
     btn.setAttribute("aria-pressed", String(!!e.detail.open));
@@ -36990,7 +37015,7 @@ function buildPanel() {
 
   const toolbarSpacer = document.createElement("span");
   toolbarSpacer.className = "cmcp-spacer";
-  toolbar.append(mediaBtn, civitaiBtn, blenderBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
+  toolbar.append(mediaBtn, civitaiBtn, blenderBtn, threeBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
   // Fit the utility strip to any panel width: keep as many
   // whole labels as fit, dropping them from the right (the active tab keeps its
   // label longest), then icons only, then tighter icons, then a second row.

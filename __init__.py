@@ -1292,6 +1292,15 @@ def _register_routes():
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("blender routes not registered: {}".format(_e))
 
+    # three.js tab: the local r187 three.js editor, served same-origin for the
+    # panel's iframe. See py/three_routes.py.
+    try:
+        from .py import three_routes
+
+        three_routes.register(routes, web)
+    except Exception as _e:  # pragma: no cover - never block panel load
+        _log("three.js routes not registered: {}".format(_e))
+
     # Media Manager: browse output/input, move files to a restorable trash,
     # restore them, empty the trash (browser-only). See py/media_routes.py.
     media_routes = None
