@@ -88,6 +88,24 @@ export const COMFYUI_DOM_DEPS = [
     fallback: "app.canvas is the primary source; this is a DOM-side lookup.",
     verified: ["1.47.12", "1.50.3"],
   },
+  {
+    selector: ".graph-canvas-panel",
+    why: "The canvas area beside an open side panel: the Blender and three.js windows' maximize covers exactly this rectangle.",
+    fallback: "#graph-canvas minus the icon bar and the workflow tab bar.",
+    verified: ["1.61.21"],
+  },
+  {
+    selector: ".sidebar-item-group",
+    why: "An item of the left icon bar; its nav/aside parent is the bar a maximized Blender or three.js window must not cover.",
+    fallback: "Without it the maximized window starts at the canvas's left edge.",
+    verified: ["1.61.21"],
+  },
+  {
+    selector: ".workflow-tabs-container",
+    why: "The workflow tab bar over the canvas; a maximized Blender or three.js window starts below it.",
+    fallback: "Without it the maximized window starts at the canvas's top edge.",
+    verified: ["1.61.21"],
+  },
 ];
 
 /** Declared selectors, for the gate. */

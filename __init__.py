@@ -1283,6 +1283,24 @@ def _register_routes():
         model_download = None
         _log("model download routes not registered: {}".format(_e))
 
+    # Blender tab: live watch-only viewport + agent exec/look/select against the
+    # "MCP for Blender" add-on socket (loopback). See py/blender_routes.py.
+    try:
+        from .py import blender_routes
+
+        blender_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
+    except Exception as _e:  # pragma: no cover - never block panel load
+        _log("blender routes not registered: {}".format(_e))
+
+    # three.js tab: the local r187 three.js editor, served same-origin for the
+    # panel's iframe. See py/three_routes.py.
+    try:
+        from .py import three_routes
+
+        three_routes.register(routes, web)
+    except Exception as _e:  # pragma: no cover - never block panel load
+        _log("three.js routes not registered: {}".format(_e))
+
     # Media Manager: browse output/input, move files to a restorable trash,
     # restore them, empty the trash (browser-only). See py/media_routes.py.
     media_routes = None

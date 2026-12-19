@@ -30356,6 +30356,16 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           ) {
             if (!onTrainingCmd) throw new Error("This panel build can't drive the training wizard.");
             result = await onTrainingCmd(msg);
+          } else if (typeof msg.cmd === "string" && msg.cmd.startsWith("blender_")) {
+            // Blender tab (cmcp-blender-ui.js): the agent drives a live Blender through
+            // py/blender_routes.py while the user watches the viewport window.
+            const blender = await import("./cmcp-blender-ui.js");
+            result = await blender.handleBlenderCmd(msg);
+          } else if (typeof msg.cmd === "string" && msg.cmd.startsWith("three_")) {
+            // three.js tab (cmcp-three-ui.js): the local three.js editor; the agent
+            // drives it through the same-origin iframe while the user can edit too.
+            const three = await import("./cmcp-three-ui.js");
+            result = await three.handleThreeCmd(msg);
           } else if (msg.cmd === "ui_render") {
             // A2UI card render. Validation errors THROW so the agent gets a
             // retryable tool error instead of a broken card.
@@ -36802,6 +36812,57 @@ function buildPanel() {
     civitaiBtn.prepend(svg);
   }
 
+  // Blender — live watch-only viewport of a Blender the agent drives
+  // (cmcp-blender-ui.js + py/blender_routes.py). Icon: Simple Icons (CC0).
+  const blenderBtn = toolbarBtn("pi-circle", "Blender");
+  blenderBtn.querySelector(".pi").remove();
+  blenderBtn.title = "Blender — watch the agent build in your live Blender viewport (watch-only).";
+  blenderBtn.addEventListener("click", async () => {
+    const m = await import("./cmcp-blender-ui.js");
+    m.setOpen();
+  });
+  {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.color = "#ea7600";
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M12.51 13.214c.046-.8.438-1.506 1.03-2.006a3.424 3.424 0 0 1 2.212-.79c.85 0 1.631.3 2.211.79.592.5.983 1.206 1.028 2.005.045.823-.285 1.586-.865 2.153a3.389 3.389 0 0 1-2.374.938 3.393 3.393 0 0 1-2.376-.938c-.58-.567-.91-1.33-.865-2.152M7.35 14.831c.006.314.106.922.256 1.398a7.372 7.372 0 0 0 1.593 2.757 8.227 8.227 0 0 0 2.787 2.001 8.947 8.947 0 0 0 3.66.76 8.964 8.964 0 0 0 3.657-.772 8.285 8.285 0 0 0 2.785-2.01 7.428 7.428 0 0 0 1.592-2.762 6.964 6.964 0 0 0 .25-3.074 7.123 7.123 0 0 0-1.016-2.779 7.764 7.764 0 0 0-1.852-2.043h.002L13.566 2.55l-.02-.015c-.492-.378-1.319-.376-1.86.002-.547.382-.609 1.015-.123 1.415l-.001.001 3.126 2.543-9.53.01h-.013c-.788.001-1.545.518-1.695 1.172-.154.665.38 1.217 1.2 1.22V8.9l4.83-.01-8.62 6.617-.034.025c-.813.622-1.075 1.658-.563 2.313.52.667 1.625.668 2.447.004L7.414 14s-.069.52-.063.831zm12.09 1.741c-.97.988-2.326 1.548-3.795 1.55,-1.47.004-2.827-.552-3.797-1.538a4.51 4.51 0 0 1-1.036-1.622 4.282 4.282 0 0 1 .282-3.519 4.702 4.702 0 0 1 1.153-1.371c.942-.768 2.141-1.183 3.396-1.185 1.256-.002 2.455.41 3.398 1.175.48.391.87.854 1.152 1.367a4.28 4.28 0 0 1 .522 1.706 4.236 4.236 0 0 1-.239 1.811 4.54 4.54 0 0 1-1.035 1.626");
+    svg.append(path);
+    blenderBtn.prepend(svg);
+  }
+
+  // three.js — the official three.js editor (local r187 copy) in a window over
+  // the canvas (cmcp-three-ui.js + py/three_routes.py). Icon: Simple Icons (CC0).
+  const threeBtn = toolbarBtn("pi-circle", "three.js");
+  threeBtn.querySelector(".pi").remove();
+  threeBtn.title = "three.js editor: build and edit 3D scenes with the agent, inside ComfyUI.";
+  threeBtn.addEventListener("click", async () => {
+    const m = await import("./cmcp-three-ui.js");
+    m.setOpen();
+  });
+  {
+    const svgNs = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNs, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svgNs, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M.38 0a.268.268 0 0 0-.256.332l2.894 11.716a.268.268 0 0 0 .01.04l2.89 11.708a.268.268 0 0 0 .447.128L23.802 7.15a.268.268 0 0 0-.112-.45l-5.784-1.667a.268.268 0 0 0-.123-.035L6.38 1.715a.268.268 0 0 0-.144-.04L.456.01A.268.268 0 0 0 .38 0zm.374.654L5.71 2.08 1.99 5.664zM6.61 2.34l4.864 1.4-3.65 3.515zm-.522.12l1.217 4.926-4.877-1.4zm6.28 1.538l4.878 1.404-3.662 3.53zm-.52.13l1.208 4.9-4.853-1.392zm6.3 1.534l4.947 1.424-3.715 3.574zm-.524.12l1.215 4.926-4.876-1.398zm-15.432.696l4.964 1.424-3.726 3.586zM8.047 8.15l4.877 1.4-3.66 3.527zm-.518.137l1.236 5.017-4.963-1.432zm6.274 1.535l4.965 1.425-3.73 3.586zm-.52.127l1.235 5.012-4.958-1.43zm-9.63 2.438l4.873 1.406-3.656 3.523zm5.854 1.687l4.863 1.403-3.648 3.51zm-.54.04l1.214 4.927-4.875-1.4zm-3.896 4.02l5.037 1.442-3.782 3.638z");
+    svg.append(path);
+    threeBtn.prepend(svg);
+  }
+  // Floating windows (Blender, three.js) mark their button selected while open, like the
+  // side-panel tabs do. Each window sends a "cmcp-window" event from setOpen.
+  window.addEventListener("cmcp-window", (e) => {
+    const btn = { blender: blenderBtn, three: threeBtn }[e.detail?.id];
+    if (!btn) return;
+    btn.classList.toggle("cmcp-toolbtn-active", !!e.detail.open);
+    btn.setAttribute("aria-pressed", String(!!e.detail.open));
+  });
+
   // Apps — the micro-app layer: convert the canvas workflow (or an existing
   // ComfyUI APP-mode config) into a named, one-click app; runs headless via
   // the pack's py/apps_routes.py (canvas never touched). Grid of four rounded
@@ -36954,7 +37015,64 @@ function buildPanel() {
 
   const toolbarSpacer = document.createElement("span");
   toolbarSpacer.className = "cmcp-spacer";
-  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
+  toolbar.append(mediaBtn, civitaiBtn, blenderBtn, threeBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
+  // Fit the utility strip to any panel width: keep as many
+  // whole labels as fit, dropping them from the right (the active tab keeps its
+  // label longest), then icons only, then tighter icons, then a second row.
+  // Never a row of "M…" "C…" stubs.
+  {
+    const NOLABEL = "cmcp-tb-nolabel";
+    let raf = 0;
+    let mo = null;
+    const labelled = () =>
+      [...toolbar.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
+    // Which buttons lose their label when only k labels are kept.
+    const dropOrder = (btns) => {
+      const order = btns.map((b, i) => i).reverse();
+      const act = btns.findIndex((b) => b.classList.contains("cmcp-toolbtn-active"));
+      if (act >= 0) { order.splice(order.indexOf(act), 1); order.push(act); }
+      return order;
+    };
+    // Measure a hidden copy at its natural (max-content) width, so shrinking
+    // buttons can't hide the overflow. It sits in the same container, so the
+    // panel's container queries apply to it too.
+    const overflows = (dropped, compact = false) => {
+      const probe = toolbar.cloneNode(true);
+      probe.className = "cmcp-toolbar cmcp-tb-measure" + (compact ? " cmcp-tb-compact" : "");
+      probe.setAttribute("aria-hidden", "true");
+      probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:max-content;left:0;top:0";
+      const pb = [...probe.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
+      pb.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
+      toolbar.parentElement.appendChild(probe);
+      const need = probe.getBoundingClientRect().width;
+      probe.remove();
+      return need > toolbar.getBoundingClientRect().width + 1;
+    };
+    const apply = (btns, dropped, compact, wrap) => {
+      btns.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
+      toolbar.classList.toggle("cmcp-tb-compact", compact);
+      toolbar.classList.toggle("cmcp-tb-wrap", wrap);
+      mo?.takeRecords(); // our own class changes must not re-trigger the fit
+    };
+    const fit = () => {
+      raf = 0;
+      if (!toolbar.isConnected || toolbar.clientWidth === 0) return;
+      const btns = labelled();
+      const order = dropOrder(btns);
+      const dropped = new Set();
+      for (let k = 0; k <= order.length; k++) {
+        if (k > 0) dropped.add(order[k - 1]);
+        if (!overflows(dropped)) return apply(btns, dropped, false, false);
+      }
+      // All icons: try tighter spacing before wrapping onto a second row.
+      apply(btns, dropped, true, overflows(dropped, true));
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(fit); };
+    if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(toolbar);
+    mo = new MutationObserver((muts) => { if (muts.some((m) => m.target !== toolbar)) schedule(); });
+    mo.observe(toolbar, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden"] });
+    schedule();
+  }
   setActiveToolbarTab(null);
 
   // Feature-flag the newer toolbar surfaces (Apps / Training / RunPod). Hidden by

@@ -407,7 +407,9 @@ function panelTokens(line) {
 }
 
 const errors = [];
-const files = tracked();
+// The vendored three.js editor (three_editor/, upstream r187, MIT) is third-party
+// and cannot name one of our tools; only our own bridge file inside it is scanned.
+const files = tracked().filter((p) => !p.startsWith("three_editor/") || p.endsWith("/cmcp-agent.js"));
 const jsFiles = files.filter((p) => p.startsWith("web/js/") && p.endsWith(".js"));
 
 /**
