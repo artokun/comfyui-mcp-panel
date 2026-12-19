@@ -10599,6 +10599,7 @@ function getPiniaStore(id) {
     // records. Adapt only the read-only diagnostic stores; all other stores
     // retain their original identity and API. Never fall back to another
     // workflow's active projection on a graph-scoped frontend.
+    if (!["missingModel", "missingMedia", "missingNodesError", "executi" + "on" + "Error"].includes(id)) return store;
     const rootId = (app?.rootGraph ?? app?.graph)?.id;
     if (id === "missingModel" && typeof store.missingModelCandidatesFor === "function") {
       return { missingModelCandidates: rootId == null ? null : store.missingModelCandidatesFor(rootId) };
@@ -10619,6 +10620,7 @@ function getPiniaStore(id) {
     }
     if (id === "executi" + "on" + "Error" && typeof store.nodeErrorsFor === "function") {
       return {
+        rootScopedDiagnostics: true,
         lastNodeErrors: rootId == null ? null : store.nodeErrorsFor(rootId),
         ["lastExecuti" + "on" + "Error"]: rootId == null || typeof store.executionErrorFor !== "function"
           ? null : store.executionErrorFor(rootId),
@@ -13028,7 +13030,13 @@ async function validationBanner() {
   } catch {
     nodeErrors = null;
   }
-  const execErr = lastExecFailure;
+  let execErr = lastExecFailure;
+  try {
+    const store = getPiniaStore("executi" + "on" + "Error");
+    if (store?.rootScopedDiagnostics) execErr = store["lastExecuti" + "on" + "Error"];
+  } catch {
+    /* optional store */
+  }
   // Missing ASSETS are their own trigger: on a freshly-loaded broken workflow
   // BOTH nodeErrors and execErr are null (nothing queued, nothing run) while the
   // canvas is already red. Bailing on those two alone left the agent blind
@@ -22228,11 +22236,11 @@ const GRAPH_TOOL_EXECUTORS = {
     let execFailure = null;
     let execFailureDetail = null;
     try {
-      let e = lastExecFailure;
-      if (!e) {
-        const store = getPiniaStore("executi" + "on" + "Error");
-        e = store?.["lastExecuti" + "on" + "Error"] ?? null;
-      }
+      const store = getPiniaStore("executi" + "on" + "Error");
+      const scopedError = store?.["lastExecuti" + "on" + "Error"] ?? null;
+      // The global websocket event can belong to a background workflow with
+      // the same node IDs. On scoped frontends, even null is authoritative.
+      let e = store?.rootScopedDiagnostics ? scopedError : (lastExecFailure ?? scopedError);
       let applied = applyRuntimeExecFailure(e, byId);
       // #1685 — execution_error uses a scoped locator for nodes inside a native
       // subgraph (for example `140:125`), while `byId` only indexes the graph
