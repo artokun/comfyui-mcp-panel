@@ -71,6 +71,55 @@ export function attachCapturedWidgetValues(workflow, liveNodes) {
   return workflow;
 }
 
+/** Stamp captures against the graph that owns each serialized node. A node id
+ * is local to its graph, not a globally unique key. Shared definitions can
+ * have multiple distinct live instances; never pick an arbitrary one. */
+function attachScopedWidgetValues(workflow, rootGraph) {
+  const graphsById = new Map();
+  const seen = new WeakSet();
+  function visit(graph) {
+    if (!graph || typeof graph !== "object" || seen.has(graph)) return;
+    seen.add(graph);
+    for (const node of asNodeList(graph)) {
+      const sub = node?.subgraph;
+      if (!sub || typeof sub !== "object") continue;
+      const id = sub.id;
+      if (id != null) {
+        const key = String(id);
+        if (!graphsById.has(key)) graphsById.set(key, new Set());
+        graphsById.get(key).add(sub);
+      }
+      visit(sub);
+    }
+  }
+  visit(rootGraph);
+
+  function stamp(serialized, graph) {
+    if (graph && Array.isArray(serialized?.nodes)) {
+      const byId = new Map();
+      for (const node of asNodeList(graph)) {
+        if (node?.id == null) continue;
+        const key = String(node.id);
+        byId.set(key, byId.has(key) ? null : node);
+      }
+      for (const node of serialized.nodes) {
+        if (node?.id == null) continue;
+        const live = byId.get(String(node.id));
+        const captured = capturedWidgetValuesForNode(live);
+        if (captured) node.capturedWidgetValues = captured;
+      }
+    }
+    const definitions = serialized?.definitions?.subgraphs;
+    if (!Array.isArray(definitions)) return;
+    for (const def of definitions) {
+      if (!def || typeof def !== "object") continue;
+      const candidates = def.id == null ? undefined : graphsById.get(String(def.id));
+      stamp(def, candidates?.size === 1 ? candidates.values().next().value : null);
+    }
+  }
+  stamp(workflow, rootGraph);
+}
+
 function runSerialize(rootGraph) {
   if (typeof rootGraph?.serialize !== "function") {
     throw new Error("The live canvas has no serialize()");
@@ -111,6 +160,6 @@ export function serializeLiveGraph(rootGraph, { reconcile = null } = {}) {
       throw retry ?? first;
     }
   }
-  attachCapturedWidgetValues(workflow, collectLiveNodes(rootGraph));
+  attachScopedWidgetValues(workflow, rootGraph);
   return workflow;
 }
