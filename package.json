@@ -17,11 +17,11 @@
     "i18n:check": "node scripts/i18n-check.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.1",
-    "@types/node": "^26.6.5",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "typescript": "^5.7.2",
-    "ws": "^8.22.0"
+    "ws": "^8.23.2"
   },
   "dependencies": {
     "zod": "^4.6.7"
