@@ -6,6 +6,13 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-19
+
+### Fixed
+- Preserve widget values in the owning graph when nested workflows reuse node IDs. (#2370)
+- Keep SaveVideo’s declared hidden codec when reopening workflows so node paste does not fail. (#2379)
+
+
 ## [1.0.0] - 2026-12-18
 
 ### Changed
