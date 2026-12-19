@@ -77,9 +77,21 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-toolbtn { gap: 0.375rem; min-width: 0; }
 .cmcp-toolbtn:not(.cmcp-toolbtn-iconic) { padding-inline: 0.4375rem; }
 .cmcp-toolbtn svg { width: 0.9375rem; height: 0.9375rem; flex: none; }
-.cmcp-toolbtn.cmcp-toolbtn-active { color: var(--cmcp-accent); background: var(--cmcp-tint); }
+.cmcp-toolbtn.cmcp-toolbtn-active { color: var(--cmcp-accent); background: var(--cmcp-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cmcp-accent) 70%, transparent); }
 .cmcp-toolbtn-iconic span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .cmcp-spacer { flex: 1; }
+/* Toolbar fit levels, set by the fit check in comfyui-mcp-panel.js. */
+.cmcp-toolbar.cmcp-tb-measure { flex-wrap: nowrap; }
+.cmcp-toolbar.cmcp-tb-measure .cmcp-toolbtn { flex: none; }
+.cmcp-toolbar.cmcp-tb-measure .cmcp-spacer { flex: 0 0 0.5rem; }
+.cmcp-toolbar.cmcp-tb-measure .cmcp-toolbtn span { overflow: visible; text-overflow: clip; }
+.cmcp-toolbar .cmcp-toolbtn.cmcp-tb-nolabel > span:not([role="switch"]) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.cmcp-toolbar .cmcp-toolbtn.cmcp-tb-nolabel { flex: none; padding-inline: 0.375rem; }
+.cmcp-toolbar.cmcp-tb-compact { gap: 0; --cmcp-hit: 1.75rem; }
+.cmcp-toolbar.cmcp-tb-compact .cmcp-toolbtn.cmcp-tb-nolabel { padding-inline: 0.25rem; }
+.cmcp-toolbar.cmcp-tb-wrap { flex-wrap: wrap; row-gap: 0.125rem; }
 
 /* Empty transcript */
 .cmcp-empty {
