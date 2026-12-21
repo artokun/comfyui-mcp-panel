@@ -45,6 +45,7 @@ const VALIDATION_BANNER_SOURCE = extractFunctionBody(PANEL_SRC, "async function 
 
 const VALIDATION_BANNER_DEPS = [
   "app",
+  "getPiniaStore",
   "lastExecFailure",
   "lastInjectedValidationSig",
   "monotonicNow",
@@ -81,6 +82,7 @@ const noMissing = () => ({ models: [], media: [], nodeTypes: [], nodeCount: 0 })
 /** Run the SHIPPED validationBanner. Returns the banner text it would inject. */
 export async function runProductionValidationBanner({
   lastNodeErrors = null,
+  getPiniaStore = () => null,
   rootGraph = null,
   lastExecFailure = null,
   collectMissingAssets = noMissing,
@@ -88,6 +90,7 @@ export async function runProductionValidationBanner({
 } = {}) {
   const deps = {
     app: { lastNodeErrors },
+    getPiniaStore,
     lastExecFailure,
     lastInjectedValidationSig: null,
     monotonicNow: () => 0,

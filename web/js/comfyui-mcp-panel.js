@@ -497,6 +497,7 @@ import {
   GET_ERRORS_STEP_CAP_MS,
   getErrorsStepBudgetMs,
 } from "./lib/get-errors-budget.js";
+import { diagnosticsForRoot } from "./lib/root-diagnostics.js";
 import { applyRuntimeExecFailure, boundExecFailurePayload } from "./lib/exec-error-bounds.js";
 import {
   drivenWidgetsFor,
@@ -10595,36 +10596,8 @@ function getPiniaStore(id) {
     const pinia = el?.__vue_app__?.config?.globalProperties?.$pinia;
     const store = pinia?._s?.get?.(id) ?? null;
     if (!store) return null;
-    // Frontend #25380 moved diagnostics from active projections to per-root
-    // records. Adapt only the read-only diagnostic stores; all other stores
-    // retain their original identity and API. Never fall back to another
-    // workflow's active projection on a graph-scoped frontend.
-    if (!["missingModel", "missingMedia", "missingNodesError", "executi" + "on" + "Error"].includes(id)) return store;
-    const rootId = (app?.rootGraph ?? app?.graph)?.id;
-    if (id === "missingModel" && typeof store.missingModelCandidatesFor === "function") {
-      return { missingModelCandidates: rootId == null ? null : store.missingModelCandidatesFor(rootId) };
-    }
-    if (id === "missingMedia" && typeof store.missingMediaCandidatesFor === "function") {
-      return { missingMediaCandidates: rootId == null ? null : store.missingMediaCandidatesFor(rootId) };
-    }
-    if (id === "missingNodesError" && typeof store.missingNodesErrorFor === "function") {
-      const raw = rootId == null ? null : store.missingNodesErrorFor(rootId);
-      const nodes = Array.isArray(raw?.nodeTypes) ? raw.nodeTypes : [];
-      const visible = rootId != null && (typeof store.hasMissingNodes === "function"
-        ? store.hasMissingNodes(rootId) : nodes.length > 0);
-      return {
-        hasMissingNodes: visible,
-        missingNodeCount: visible ? nodes.length : 0,
-        missingNodesError: visible ? raw : null,
-      };
-    }
-    if (id === "executi" + "on" + "Error" && typeof store.nodeErrorsFor === "function") {
-      return {
-        rootScopedDiagnostics: true,
-        lastNodeErrors: rootId == null ? null : store.nodeErrorsFor(rootId),
-        ["lastExecuti" + "on" + "Error"]: rootId == null || typeof store.executionErrorFor !== "function"
-          ? null : store.executionErrorFor(rootId),
-      };
+    if (["missingModel", "missingMedia", "missingNodesError", "executi" + "on" + "Error"].includes(id)) {
+      return diagnosticsForRoot(id, store, app);
     }
     return store;
   } catch {
@@ -12666,9 +12639,9 @@ function clearStaleRedFlag(node, { app, graph, rootGraph }) {
       assets.nodeTypes,
     ).some(({ nodeId }) => String(nodeId) === String(node.id));
     if (missingNodeTypeStillBlamesNode) return false;
-    let storeNodeErrors = null;
+    let errorStore = null;
     try {
-      storeNodeErrors = getPiniaStore("executi" + "on" + "Error")?.lastNodeErrors ?? null;
+      errorStore = getPiniaStore("executi" + "on" + "Error");
     } catch {
       // Optional Pinia store.
     }
@@ -12676,7 +12649,9 @@ function clearStaleRedFlag(node, { app, graph, rootGraph }) {
       nodeRedFlagIsStale(node.id, {
         missingItems: [...assets.models, ...assets.media],
         // Keep a real error from either independent source; never shallow-merge.
-        nodeErrorsMaps: [app?.lastNodeErrors ?? null, storeNodeErrors],
+        nodeErrorsMaps: errorStore?.rootScopedDiagnostics
+          ? [errorStore.lastNodeErrors]
+          : [app?.lastNodeErrors ?? null, errorStore?.lastNodeErrors ?? null],
         resolvesToNode: (scopedId) => findNodeByScopedId(rootGraph, scopedId) === node,
       })
     ) {
@@ -13033,7 +13008,10 @@ async function validationBanner() {
   let execErr = lastExecFailure;
   try {
     const store = getPiniaStore("executi" + "on" + "Error");
-    if (store?.rootScopedDiagnostics) execErr = store["lastExecuti" + "on" + "Error"];
+    if (store?.rootScopedDiagnostics) {
+      nodeErrors = store.lastNodeErrors;
+      execErr = store["lastExecuti" + "on" + "Error"];
+    }
   } catch {
     /* optional store */
   }
@@ -22183,9 +22161,9 @@ const GRAPH_TOOL_EXECUTORS = {
     //    is the classic surface; the execution-error store carries the same map and
     //    outlives some app-level resets, so it's the fallback (verified live: both
     //    reported identical failing node ids after a rejected queue).
-    let storeNodeErrors = null;
+    let errorStore = null;
     try {
-      storeNodeErrors = getPiniaStore("executi" + "on" + "Error")?.lastNodeErrors ?? null;
+      errorStore = getPiniaStore("executi" + "on" + "Error");
     } catch {
       /* optional */
     }
@@ -22203,7 +22181,9 @@ const GRAPH_TOOL_EXECUTORS = {
     // errors, and a stale store entry then drops a live app error with it (codex gate P1).
     const { nodeErrors, dropped: contradictedNodeErrors } = pruneContradictedNodeErrorMaps(
       rootGraph,
-      [comfy?.lastNodeErrors ?? null, storeNodeErrors],
+      errorStore?.rootScopedDiagnostics
+        ? [errorStore.lastNodeErrors]
+        : [comfy?.lastNodeErrors ?? null, errorStore?.lastNodeErrors ?? null],
     );
     if (nodeErrors) {
       for (const [id, entry] of Object.entries(nodeErrors)) {
@@ -22236,11 +22216,10 @@ const GRAPH_TOOL_EXECUTORS = {
     let execFailure = null;
     let execFailureDetail = null;
     try {
-      const store = getPiniaStore("executi" + "on" + "Error");
-      const scopedError = store?.["lastExecuti" + "on" + "Error"] ?? null;
+      const scopedError = errorStore?.["lastExecuti" + "on" + "Error"] ?? null;
       // The global websocket event can belong to a background workflow with
       // the same node IDs. On scoped frontends, even null is authoritative.
-      let e = store?.rootScopedDiagnostics ? scopedError : (lastExecFailure ?? scopedError);
+      const e = errorStore?.rootScopedDiagnostics ? scopedError : (lastExecFailure ?? scopedError);
       let applied = applyRuntimeExecFailure(e, byId);
       // #1685 — execution_error uses a scoped locator for nodes inside a native
       // subgraph (for example `140:125`), while `byId` only indexes the graph
