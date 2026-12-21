@@ -39,6 +39,9 @@ export function createVerifiedNodeDefCache() {
   const entries = new Map();
   let generation = 0;
   let replacementPending = false;
+  // The cache supplies one token per physical request. A joined read is still
+  // cached evidence, but a peer accepting that SAME reply is not a refresh.
+  const accepted = new WeakMap();
 
   function dropEntries() {
     entries.clear();
@@ -48,6 +51,27 @@ export function createVerifiedNodeDefCache() {
   return {
     generation() {
       return generation;
+    },
+
+    observeWhole({ observation, issued, epoch, currentEpoch, provenance, hasDefs, authoritativeEmpty }) {
+      if (epoch !== currentEpoch || provenance === "retired" || provenance === "reconnected" ||
+          (observation && !observation.current())) return { current: false, acceptedLive: false };
+      const shared = observation && accepted.get(observation);
+      if (shared) {
+        const current = hasDefs && shared.from === issued && shared.to === generation && shared.epoch === epoch;
+        return { current, acceptedLive: false };
+      }
+      if (issued !== generation) return { current: false, acceptedLive: false };
+      if (provenance !== "live" || !(hasDefs || authoritativeEmpty)) {
+        return { current: true, acceptedLive: false };
+      }
+
+      // Advance once per live whole answer, including a verified empty one.
+      // An intervening invalidate, refresh or reconnect still retires all peers.
+      generation += 1;
+      dropEntries();
+      if (hasDefs && observation) accepted.set(observation, { from: issued, to: generation, epoch });
+      return { current: true, acceptedLive: true };
     },
 
     isReplacementPending() {

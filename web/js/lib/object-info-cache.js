@@ -185,7 +185,10 @@ export function createObjectInfoCache({ ttlMs = OBJECT_INFO_CACHE_TTL_MS, now = 
     //
     // A JOINED read is "cache" for the same reason a served one is: this call did not issue
     // the request, so it cannot vouch for when it was issued or for what has happened since.
-    if (inflight && inflightGeneration === generation) return { value: await inflight, ...notLive("cache") };
+    if (inflight && inflightGeneration === generation) {
+      const { request, observation } = inflight;
+      return { value: await request, observation, ...notLive("cache") };
+    }
     const issuedAt = generation;
     // Captured AT ISSUANCE, exactly like `issuedAt` above and for exactly the same reason.
     // A stamp that THROWS establishes nothing, and nothing established must not be allowed
@@ -260,7 +263,12 @@ export function createObjectInfoCache({ ttlMs = OBJECT_INFO_CACHE_TTL_MS, now = 
         }
       }
     })();
-    inflight = request;
+    // Per-request bookkeeping for callers accepting one shared answer. It is
+    // never part of the server payload or retained in the TTL entry (#2281).
+    const observation = {
+      current: () => issuedAt === generation && stampSurvived({ readStamp, issuedStamp, stampUnreadable }),
+    };
+    inflight = { request, observation };
     inflightGeneration = issuedAt;
     inflightId = requestId;
     // Classified only AFTER the request settles, because everything that can retire it
@@ -275,7 +283,7 @@ export function createObjectInfoCache({ ttlMs = OBJECT_INFO_CACHE_TTL_MS, now = 
         stampUnreadable = true;
       }
     }
-    return { value: resolved, ...verdict(issuedAt, issuedStamp, readStamp, stampUnreadable) };
+    return { value: resolved, observation, ...verdict(issuedAt, issuedStamp, readStamp, stampUnreadable) };
   }
 
   /**
@@ -395,6 +403,7 @@ export function createObjectInfoCache({ ttlMs = OBJECT_INFO_CACHE_TTL_MS, now = 
         // note below. A joiner must be judged against when the request it rides was ISSUED,
         // and only the record knows that.
         const rec = { issuedAt, id: requestId, readStamp, issuedStamp: null, stampUnreadable: false, promise: null };
+        rec.observation = { current: () => issuedAt === generation && stampSurvived(rec) };
         if (readStamp) {
           try {
             rec.issuedStamp = readStamp();
@@ -457,7 +466,7 @@ export function createObjectInfoCache({ ttlMs = OBJECT_INFO_CACHE_TTL_MS, now = 
         // established, so nothing may read as live.
         return { value: resolved, ...notLive("unknown") };
       }
-      return { value: resolved, ...verdict(record.issuedAt, record.issuedStamp, record.readStamp, record.stampUnreadable) };
+      return { value: resolved, observation: record.observation, ...verdict(record.issuedAt, record.issuedStamp, record.readStamp, record.stampUnreadable) };
     },
 
     /**

@@ -399,7 +399,7 @@ test("#1223 × #1126 wiring: graph_set_widget THREADS the schema provenance into
   // retain a schema the panel itself had just superseded.
   assert.match(
     body,
-    /if \(readProvenance === "live" && generationIsCurrent\) \{[\s\S]{0,300}?objectInfoSnapshot\.record\(/,
+    /verifiedNodeDefCache\.observeWhole\(\{[\s\S]{0,300}?provenance: readProvenance[\s\S]*?if \(acceptedLive\) \{[\s\S]{0,300}?objectInfoSnapshot\.record\(/,
     "only a live answer may retire add proofs and be filed as the last-observed schema",
   );
   // …and the lib must be able to force a genuinely live re-read, or a cache hit could only

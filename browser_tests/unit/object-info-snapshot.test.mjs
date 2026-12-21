@@ -739,6 +739,7 @@ function buildShippedOracle({
      let snapshotIneligibility = "";
      let scopedReadLicensed = false;
      let setWidgetSchemaFromSnapshot = null;
+     let setWidgetSchemaProvenance = () => "none";
      const comfyBackendIsDown = () => comfyBackendSocketDown;
      const historyRecorded = [];
      const recordObjectInfoTypes = (defs) => { historyRecorded.push(defs); return defs; };
@@ -1666,4 +1667,50 @@ test("#1560 SHIPPED: a LIVE answer leaves the licence false — there is nothing
   const o = buildShippedOracle({ api: { getNodeDefs: async () => SCHEMA }, snapshot, epoch: 5 });
   assert.equal(await o.getFreshObjectInfo(), SCHEMA);
   assert.equal(o.readScopedLicence(), false);
+});
+
+for (const method of ["getFreshObjectInfo", "refetchObjectInfoLive"]) {
+  test(`#2281 seven parallel ${method} calls accept one answer without retiring their peers`, async () => {
+    const snapshot = createObjectInfoSnapshot();
+    const verifiedNodeDefCache = createVerifiedNodeDefCache();
+    const objectInfoCache = createObjectInfoCache();
+    let calls = 0;
+    const api = { getNodeDefs: async () => { calls++; return SCHEMA; } };
+    const clients = Array.from({ length: 7 }, () => buildShippedOracle({
+      api, snapshot, verifiedNodeDefCache, objectInfoCache, oracleDeadlineMs: 2000,
+    }));
+    const before = verifiedNodeDefCache.generation();
+    const schemas = await Promise.all(clients.map(o => o[method]()));
+    assert.equal(calls, 1);
+    assert.equal(verifiedNodeDefCache.generation(), before + 1);
+    for (const [i, o] of clients.entries()) {
+      assert.equal(schemas[i], SCHEMA);
+      // A normal join is cached evidence. Only an explicit fresh reread may vouch
+      // for a combo value that was absent from a previously cached answer.
+      assert.equal(o.readProvenance(), i === 0 || method === "refetchObjectInfoLive" ? "live" : "cache");
+    }
+    assert.equal(snapshot.peek().held, true);
+  });
+}
+
+test("#2281 a separate refresh or reconnect still retires every caller sharing the old request", async () => {
+  for (const during of ["invalidate", "refresh", "reconnect"]) {
+    const snapshot = createObjectInfoSnapshot();
+    const verifiedNodeDefCache = createVerifiedNodeDefCache();
+    const objectInfoCache = createObjectInfoCache();
+    const api = {
+      getNodeDefs: async () => {
+        if (during === "invalidate") objectInfoCache.invalidate();
+        if (during === "refresh") verifiedNodeDefCache.beginReplacement();
+        if (during === "reconnect") clients.forEach(o => o.setEpoch(6));
+        return SCHEMA;
+      },
+    };
+    const clients = Array.from({ length: 7 }, () => buildShippedOracle({
+      api, snapshot, objectInfoCache, verifiedNodeDefCache, oracleDeadlineMs: 2000,
+    }));
+    await Promise.all(clients.map(o => o.getFreshObjectInfo()));
+    for (const o of clients) assert.match(o.readProvenance(), /^(retired|reconnected)$/, during);
+    assert.equal(snapshot.peek().held, false);
+  }
 });
