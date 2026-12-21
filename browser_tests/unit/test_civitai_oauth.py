@@ -1,0 +1,242 @@
+"""Exercise the real CivitAI sign-in listener with a local issuer and throwaway storage."""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import secrets
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlparse
+
+from aiohttp import ClientConnectionError, ClientSession, web
+from aiohttp.test_utils import TestClient, TestServer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "py"))
+import civitai_proxy as cp  # noqa: E402
+
+ROOT = "/comfyui_mcp_panel/civitai/oauth"
+
+
+class LocalOAuth(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "test-session.json"
+        self.issued_access = "fixture-" + secrets.token_hex(16)
+        self.issued_refresh = "fixture-" + secrets.token_hex(16)
+        self.exchange = []
+        self.outcome = 200
+        self.wait = asyncio.Event()
+        self.release = asyncio.Event()
+        self.release.set()
+
+        async def issue(request):
+            self.exchange.append(dict(await request.post()))
+            self.wait.set()
+            await self.release.wait()
+            if self.outcome == 0:
+                request.transport.close()
+            if self.outcome == 307:
+                raise web.HTTPTemporaryRedirect(location="/token")
+            if self.outcome != 200:
+                return web.json_response({"error": "fixture-provider-error"}, status=self.outcome or 500)
+            return web.json_response({
+                "access_token": self.issued_access, "refresh_token": self.issued_refresh, "expires_in": 3600,
+            })
+
+        issuer = web.Application()
+        issuer.router.add_post("/token", issue)
+        self.issuer = TestServer(issuer)
+        await self.issuer.start_server()
+        self.addAsyncCleanup(self.issuer.close)
+        for key, value in (
+            ("_token_path", lambda: str(self.path)),
+            ("_OAUTH_EXCHANGE_URL", str(self.issuer.make_url("/token"))),
+        ):
+            mock = patch.object(cp, key, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        @web.middleware
+        async def stock_origin_guard(request, handler):
+            if request.headers.get("Sec-Fetch-Site") == "cross-site":
+                return web.Response(status=403)
+            return await handler(request)
+
+        app = web.Application(middlewares=[stock_origin_guard])
+        routes = web.RouteTableDef()
+        cp.register(routes, web, app)
+        app.add_routes(routes)
+        self.ui = TestClient(TestServer(app))
+        await self.ui.start_server()
+        self.addAsyncCleanup(self.ui.close)
+        self.browser = ClientSession()
+        self.addAsyncCleanup(self.browser.close)
+        self.origin = str(self.ui.make_url("/")).rstrip("/")
+        self.headers = {"Origin": self.origin, "Sec-Fetch-Site": "same-origin"}
+
+    async def start(self, stay=False):
+        resp = await self.ui.post(ROOT + "/start?stay_signed_in=" + str(int(stay)), headers=self.headers)
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.headers["Cache-Control"], "no-store")
+        payload = await resp.json()
+        params = {k: v[0] for k, v in parse_qs(urlparse(payload["authorize_url"]).query).items()}
+        return payload["attempt"], params
+
+    async def callback(self, params, extra=None, **kwargs):
+        query = extra if extra is not None else {"state": params["state"], "code": "fixture-code"}
+        return await self.browser.get(
+            params["redirect_uri"] + "?" + urlencode(query, doseq=True),
+            headers={"Sec-Fetch-Site": "cross-site", **kwargs}, allow_redirects=False,
+        )
+
+    async def status(self, attempt=""):
+        resp = await self.ui.get(ROOT + "/status?attempt=" + attempt)
+        return await resp.json()
+
+    async def assert_retired(self, params):
+        # cleanup drains in-flight requests outside their own handlers.
+        for _ in range(100):
+            try:
+                async with self.browser.get(params["redirect_uri"]) as resp:
+                    await resp.read()
+            except ClientConnectionError:
+                return
+            await asyncio.sleep(0.01)
+        self.fail("callback listener still accepts requests")
+
+    async def test_cross_site_callback_survives_stock_guard_with_exact_verifier_and_local_port(self):
+        attempt, params = await self.start(True)
+        redirect = urlparse(params["redirect_uri"])
+        self.assertEqual(redirect.hostname, "127.0.0.1")
+        self.assertEqual(redirect.path, cp._CALLBACK_PATH)
+        self.assertNotEqual(redirect.port, urlparse(self.origin).port)
+        self.assertEqual(params["code_challenge_method"], "S256")
+        self.assertEqual(params["scope"], "917537 offline_access")
+        self.assertNotIn("code_verifier", params)
+        self.assertTrue((await self.status(attempt))["pending"])
+        blocked = await self.ui.get(cp._CALLBACK_PATH, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(blocked.status, 403)
+        reply = await self.callback(params)
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(reply.headers["Referrer-Policy"], "no-referrer")
+        self.assertNotIn("fixture-", await reply.text())
+        self.assertEqual(len(self.exchange), 1)
+        posted = self.exchange[0]
+        self.assertEqual(posted["redirect_uri"], params["redirect_uri"])
+        digest = hashlib.sha256(posted["code_verifier"].encode("ascii")).digest()
+        self.assertEqual(base64.urlsafe_b64encode(digest).decode().rstrip("="), params["code_challenge"])
+        self.assertEqual(await self.status(attempt), {"signed_in": True, "refreshable": True, "pending": False})
+        if os.name != "nt":
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        await self.assert_retired(params)
+
+    async def test_without_offline_opt_in_no_refresh_credential_is_kept(self):
+        _, params = await self.start()
+        self.assertEqual(params["scope"], "917537")
+        self.assertEqual((await self.callback(params)).status, 200)
+        self.assertIsNone(json.loads(self.path.read_text())["refresh"])
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual((await self.ui.post(ROOT + "/logout", headers=self.headers)).status, 200)
+        self.assertFalse(self.path.exists())
+
+    async def test_no_cross_origin_or_legacy_get_start(self):
+        for origin in ("http://example.org", "null", "", self.origin + "/path"):
+            r = await self.ui.post(ROOT + "/start", headers={"Origin": origin})
+            self.assertEqual(r.status, 403)
+        self.assertEqual((await self.ui.get(ROOT + "/start?origin=" + self.origin)).status, 405)
+        self.assertFalse(self.path.exists())
+
+    async def test_wrong_host_invalid_and_duplicate_states_do_not_claim_the_listener(self):
+        _, params = await self.start()
+        self.assertEqual((await self.callback(params, Host="example.org")).status, 400)
+        for state in (None, "wrong", [params["state"], params["state"]]):
+            query = {"code": "fixture"}
+            if state is not None:
+                query["state"] = state
+            self.assertEqual((await self.callback(params, query)).status, 400)
+        self.assertEqual(self.exchange, [])
+        self.assertEqual((await self.callback(params)).status, 200)
+
+    async def test_duplicate_callback_cannot_race_the_exchange_and_logout_wins(self):
+        _, params = await self.start(True)
+        self.release.clear()
+        job = asyncio.create_task(self.callback(params))
+        try:
+            await asyncio.wait_for(self.wait.wait(), 2)
+            self.assertEqual((await self.callback(params)).status, 400)
+            await self.ui.post(ROOT + "/logout", headers=self.headers)
+        finally:
+            self.release.set()
+        self.assertEqual((await job).status, 400)
+        self.assertEqual(len(self.exchange), 1)
+        self.assertFalse(self.path.exists())
+        await self.assert_retired(params)
+
+    async def test_expiry_and_replacement_retire_only_their_own_listener(self):
+        old, first = await self.start()
+        new, second = await self.start()
+        await self.assert_retired(first)
+        await self.ui.post(ROOT + "/cancel?attempt=" + old, headers=self.headers)
+        self.assertTrue((await self.status(new))["pending"])
+        await self.ui.post(ROOT + "/cancel?attempt=" + new, headers=self.headers)
+        await self.assert_retired(second)
+        with patch.object(cp, "_LOGIN_TTL", 0.05):
+            attempt, last = await self.start()
+            await self.assert_retired(last)
+            self.assertFalse((await self.status(attempt))["pending"])
+        self.assertFalse(self.path.exists())
+
+    async def test_denial_exchange_failure_redirect_and_storage_failure_never_report_success(self):
+        _, params = await self.start()
+        self.assertEqual((await self.callback(params, {"state": params["state"], "error": "access_denied"})).status, 400)
+        self.assertEqual(self.exchange, [])
+        for outcome in (400, 500, 307):
+            self.outcome = outcome
+            _, params = await self.start()
+            reply = await self.callback(params)
+            self.assertGreaterEqual(reply.status, 400)
+            self.assertNotIn("fixture-provider-error", await reply.text())
+        self.assertEqual(len(self.exchange), 3)
+        self.outcome = 200
+        with patch.object(cp, "_save_tokens", return_value=False):
+            _, params = await self.start()
+            self.assertEqual((await self.callback(params)).status, 400)
+        self.assertFalse(self.path.exists())
+
+    async def test_issuer_receives_only_one_refresh_for_concurrent_requests(self):
+        cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() - 1})
+        statuses = await asyncio.gather(*(self.status() for _ in range(12)))
+        self.assertTrue(all(s["signed_in"] for s in statuses))
+        self.assertEqual([f["refresh_token"] for f in self.exchange], ["one-use"])
+        self.assertEqual(cp._load_tokens()["refresh"], self.issued_refresh)
+
+    async def test_uncertain_refresh_result_is_not_replayed(self):
+        cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() - 1})
+        self.outcome = 0
+        for _ in range(3):
+            self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(len(self.exchange), 1)
+
+    async def test_uncertain_refresh_keeps_unexpired_access_only(self):
+        cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() + 45})
+        self.outcome = 0
+        for _ in range(2):
+            state = await self.status()
+            self.assertTrue(state["signed_in"])
+            self.assertFalse(state["refreshable"])
+        self.assertEqual(len(self.exchange), 1)
+
+    async def test_comfyui_shutdown_closes_pending_listener(self):
+        _, params = await self.start()
+        await self.ui.close()
+        await self.assert_retired(params)
+
+
+if __name__ == "__main__":
+    unittest.main()
