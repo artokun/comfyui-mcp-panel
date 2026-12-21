@@ -243,3 +243,77 @@ test('groundActiveWorkflow still reports the save when carryIdentity throws (#12
   })
   assert.equal(saved, 'Untitled X') // identity bookkeeping never un-reports a save
 })
+
+test('#2354 blank replacements do not mint files on fresh or continued turns', () => {
+  for (const state of [
+    { activeState: { nodes: [] } },
+    { changeTracker: { activeState: { nodes: [] } } },
+    { initialState: { nodes: [] } },
+  ]) {
+    for (const freshChat of [true, false]) {
+      assert.equal(shouldGroundBeforeTurn({ isTemporary: true, ...state }, { freshChat }), false)
+    }
+  }
+})
+
+test('#2354 keep protecting real edits and unknown state even with an empty snapshot', () => {
+  const temp = { isTemporary: true, initialState: { nodes: [] } }
+  const blank = { ...temp, activeState: { nodes: [] } }
+  assert.equal(shouldGroundBeforeTurn({ ...temp, isModified: true }), true)
+  assert.equal(shouldGroundBeforeTurn({ ...temp, activeState: { nodes: [1] } }), true)
+  assert.equal(shouldGroundBeforeTurn({ ...blank, changeTracker: { activeState: { nodes: [1] } } }), true)
+  assert.equal(shouldGroundBeforeTurn({ ...temp, activeState: { nodes: [], groups: [{}] } }), true)
+  assert.equal(shouldGroundBeforeTurn({ ...temp, get activeState() { throw Error('loading') } }), true)
+  assert.equal(shouldGroundBeforeTurn(blank, { getRootGraph: () => ({ _nodes: [1] }) }), true)
+  assert.equal(shouldGroundBeforeTurn(blank, { getRootGraph: () => ({ _nodes: [], _groups: [{}] }) }), true)
+  assert.equal(shouldGroundBeforeTurn(blank, { getRootGraph: () => ({ _nodes: [] }) }), false)
+})
+
+test('#2354 a turn queued before the previous grounding sees the replacement, not the old tab', async () => {
+  const svc = { activeWorkflow: { isTemporary: true, path: 'workflows/one.json', activeState: { nodes: [1] } } }
+  let probes = 0
+  const opts = {
+    getRootGraph: () => ({ _nodes: svc.activeWorkflow.activeState.nodes }),
+    existsOnDisk: async () => {
+      probes++
+      svc.activeWorkflow = { isTemporary: true, path: 'workflows/two.json', activeState: { nodes: [] } }
+      return true
+    }
+  }
+  await Promise.all([groundActiveWorkflow(svc, opts), groundActiveWorkflow(svc, opts)])
+  assert.equal(probes, 1)
+})
+
+test('#2355 a bare-path 404 is insufficient when the canonical file exists or cannot be checked', async () => {
+  const wf = { isTemporary: true, path: 'nested/real.json' }
+  for (const canonical of [true, null, false, 'throw']) {
+    const seen = []
+    const safe = await groundingIsSafe(wf, async path => {
+      seen.push(path)
+      if (path === wf.path) return false
+      if (canonical === 'throw') throw Error('offline')
+      return canonical
+    })
+    assert.deepEqual(seen, ['nested/real.json', 'workflows/nested/real.json'])
+    assert.equal(safe, canonical === false)
+  }
+  assert.equal(await groundingIsSafe({ isTemporary: true, path: '../other.json' }, async () => false), false)
+  assert.equal(await groundingIsSafe(wf, async () => { wf.path = 'elsewhere.json'; return false }), false)
+})
+
+test('#2353 repeated turns on a persisted file with stale temporary flags never save a copy', async () => {
+  const activeWorkflow = { isTemporary: true, isPersisted: false, path: 'saved.json', activeState: { nodes: [1] } }
+  let saves = 0
+  const svc = { activeWorkflow, saveWorkflowAs() { saves++ }, saveWorkflow() { saves++ } }
+  const probes = []
+  for (let i = 0; i < 3; i++) {
+    const saved = await groundActiveWorkflow(svc, {
+      existsOnDisk: async path => { probes.push(path); return path === 'workflows/saved.json' },
+      autoWorkflowName: () => 'Untitled copy'
+    })
+    assert.equal(saved, null)
+  }
+  assert.equal(probes.filter(path => path === 'workflows/saved.json').length, 3)
+  assert.equal(saves, 0)
+  assert.equal(svc.activeWorkflow, activeWorkflow)
+})

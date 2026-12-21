@@ -8690,6 +8690,7 @@ async function groundUnsavedWorkflow() {
     // concurrent turns can't create duplicate copies. Only a provably never-persisted
     // source is saved; anything unprovable is left for a manual Ctrl+S.
     const saved = await groundActiveWorkflow(app?.extensionManager?.workflow, {
+      getRootGraph: () => app?.rootGraph ?? app?.graph,
       existsOnDisk: workflowExistsOnDisk,
       autoWorkflowName,
       reconcileSavedCopy: reconcileSavedWorkflowCopy,
@@ -47221,7 +47222,10 @@ function buildPanel() {
     // works from a real file (Ctrl+S / reload behave). groundUnsavedWorkflow is
     // idempotent (a no-op once persisted); shouldGroundBeforeTurn ignores chat
     // freshness so a per-turn continuation is protected too.
-    if (shouldGroundBeforeTurn(app?.extensionManager?.workflow?.activeWorkflow, { freshChat })) {
+    if (shouldGroundBeforeTurn(app?.extensionManager?.workflow?.activeWorkflow, {
+      freshChat,
+      getRootGraph: () => app?.rootGraph ?? app?.graph,
+    })) {
       const saved = await groundUnsavedWorkflow();
       if (saved) appendSystem(`Saved your workflow as “${saved}” — grounded base for the agent.`);
     }
