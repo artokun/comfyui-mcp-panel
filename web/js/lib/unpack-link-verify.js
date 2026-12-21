@@ -529,13 +529,49 @@ function outboundRestored(graph, e) {
   );
 }
 
-function clearSlotIfHolds(node, index, id) {
-  try {
-    const slot = node?.inputs?.[index];
-    if (slot && slot.link === id) slot.link = null;
-  } catch {
-    /* skip a hostile slot */
+// Since frontend 1.61 input.link is derived from the topology. Writing null
+// disconnects the edge and assigning an id does nothing. Use the node APIs,
+// then check the actual slots again because callbacks may rebuild either end.
+// Older plain-data graphs without either API still have writable link records.
+function moveInputLink(graph, candidate, target, inIdx) {
+  const id = linkId(candidate);
+  const fromIdx = Number(linkTargetSlot(candidate));
+  const dest = target.inputs?.[inIdx];
+  const origin = getNode(graph, linkOriginId(candidate));
+  const outIdx = Number(linkOriginSlot(candidate));
+  if (!origin || !dest || dest.link != null || id == null || fromIdx === inIdx ||
+      target.inputs?.[fromIdx]?.link !== id || readLink(graph, id) !== candidate) return false;
+  if (typeof target.disconnectInput !== "function" && typeof origin.connect !== "function") {
+    target.inputs[fromIdx].link = null;
+    dest.link = id;
+    writeTargetSlot(candidate, target.id, inIdx);
+    return true;
   }
+  // A reroute cannot safely be recreated by a plain node-to-node connect.
+  if (typeof target.disconnectInput !== "function" || typeof origin.connect !== "function" ||
+      candidate.parentId != null) return false;
+  const { name, type } = dest;
+  const output = origin.outputs?.[outIdx];
+  if (!output) return false;
+  const otherLinks = storedLinks(graph).map(linkId).filter((other) => other != null && other !== id);
+  target.disconnectInput(fromIdx);
+  const next = uniqueSlotIndexByName(target.inputs, name);
+  if (readLink(graph, id) || next < 0 || target.inputs[next].link != null ||
+      !typesCompatible(target.inputs[next].type, type) || origin.outputs?.[outIdx] !== output ||
+      getNode(graph, origin.id) !== origin || getNode(graph, target.id) !== target) {
+    throw new Error("The unpacked endpoints changed during disconnect");
+  }
+  origin.connect(outIdx, target, next);
+  if (otherLinks.some((other) => !readLink(graph, other))) {
+    throw new Error("Moving the unpacked link disconnected another wire");
+  }
+  // A pack can reject the new link without throwing. Never count a move
+  // until the named input and the live record agree on the replacement.
+  const landed = uniqueSlotIndexByName(target.inputs, name);
+  const replacement = readLink(graph, target.inputs[landed]?.link);
+  return landed >= 0 && !!replacement &&
+    String(linkOriginId(replacement)) === String(origin.id) && Number(linkOriginSlot(replacement)) === outIdx &&
+    String(linkTargetId(replacement)) === String(target.id) && Number(linkTargetSlot(replacement)) === landed;
 }
 
 function reseatInbound(graph, e) {
@@ -559,22 +595,13 @@ function reseatInbound(graph, e) {
       if (keep != null) used.add(String(keep));
       continue;
     }
-    const candidate = live.find((stored) => {
+    const candidates = live.filter((stored) => {
       const id = linkId(stored);
       if (id == null || used.has(String(id))) return false;
       return String(linkTargetId(stored)) === String(consumer.node_id);
     });
-    if (!candidate) continue;
-    const candidateId = linkId(candidate);
-    if (dest.link != null && dest.link !== candidateId) {
-      const occupying = readLink(graph, dest.link);
-      if (occupying && dest.link === linkId(occupying)) continue;
-    }
-    const fromIdx = Number(linkTargetSlot(candidate));
-    if (fromIdx !== inIdx) clearSlotIfHolds(target, fromIdx, candidateId);
-    dest.link = candidateId;
-    writeTargetSlot(candidate, consumer.node_id, inIdx);
-    used.add(String(candidateId));
+    if (candidates.length !== 1 || !moveInputLink(graph, candidates[0], target, inIdx)) continue;
+    used.add(String(linkId(candidates[0])));
     reseated += 1;
   }
   return reseated;
@@ -591,20 +618,10 @@ function reseatOutbound(graph, e) {
   const dest = target.inputs[inIdx];
   if (!dest || !typesCompatible(dest.type, e.target.type ?? e.producer.type)) return 0;
   if (outboundRestored(graph, e)) return 0;
-  const candidate = liveLinksFrom(graph, e.producer.node_id, outIdx).find(
+  const candidates = liveLinksFrom(graph, e.producer.node_id, outIdx).filter(
     (stored) => String(linkTargetId(stored)) === String(e.target.node_id),
   );
-  if (!candidate) return 0;
-  const candidateId = linkId(candidate);
-  if (dest.link != null && dest.link !== candidateId) {
-    const occupying = readLink(graph, dest.link);
-    if (occupying && dest.link === linkId(occupying)) return 0;
-  }
-  const fromIdx = Number(linkTargetSlot(candidate));
-  if (fromIdx !== inIdx) clearSlotIfHolds(target, fromIdx, candidateId);
-  dest.link = candidateId;
-  writeTargetSlot(candidate, e.target.node_id, inIdx);
-  return 1;
+  return candidates.length === 1 && moveInputLink(graph, candidates[0], target, inIdx) ? 1 : 0;
 }
 
 /**
@@ -619,7 +636,9 @@ export function reseatExternalLinksByIdentity(graph, snapshot) {
       try {
         reseated += e.kind === "in" ? reseatInbound(graph, e) : reseatOutbound(graph, e);
       } catch {
-        /* one bad expected link must not abort the rest */
+        // A hook may have thrown after changing the graph. Force rollback
+        // even if the intended wire itself is now readable.
+        e.identity_unresolved = true;
       }
     }
   } catch {
@@ -656,7 +675,9 @@ export function unpackWithIdentity(graph, host, snapshot, options) {
       originals.set(id, { node, properties });
       properties[key] = `${nonce}:${id}`;
     }
-    graph.unpackSubgraph(host, options);
+    // Older LiteGraph returns void on success. Newer versions explicitly
+    // return false for rejected input, even when there are no wires to verify.
+    if (graph.unpackSubgraph(host, options) === false) throw new Error("The frontend refused to unpack this subgraph");
     for (const endpoint of endpoints) {
       const original = originals.get(String(endpoint.node_id));
       const token = `${nonce}:${endpoint.node_id}`;
