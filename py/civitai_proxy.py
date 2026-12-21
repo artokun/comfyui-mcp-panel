@@ -6,13 +6,13 @@ CivitAI modal talks to these ComfyUI-origin routes instead, and this module — 
 runs in the ComfyUI process — makes the real, header-injected calls server-side.
 
 Routes (all under ``/comfyui_mcp_panel/civitai``):
-  GET/POST /api            JSON passthrough to an allow-listed CivitAI host.
+  POST     /api            JSON passthrough to an allow-listed CivitAI host.
   GET      /media          Stream CDN image/video bytes (for <img>/<video> src).
   GET      /download       Stream a model-version file (workflow .json/.zip);
                            follows civitai's 307 to the signed CDN URL here,
                            dropping the Authorization header on the hop.
-  GET      /oauth/start    Begin the OAuth (PKCE) sign-in; returns the authorize URL.
-  GET      /oauth/callback OAuth redirect target; exchanges the code for tokens.
+  POST     /oauth/start    Begin PKCE sign-in with a single-use loopback callback.
+  POST     /oauth/cancel   Retire a pending sign-in for this browser attempt.
   GET      /oauth/status   Whether a valid session exists.
   POST     /oauth/logout   Drop the stored session.
 
@@ -25,13 +25,16 @@ read here and is never sent to this host: it stays with the orchestrator. When
 that file with the saved token instead (web/js/lib/civitai-saved-token-file.js).
 """
 
+import asyncio
 import base64
 import hashlib
 import ipaddress
 import json
 import logging
 import os
+import secrets
 import socket
+import tempfile
 import time
 from urllib.parse import urlencode, urlparse
 
@@ -170,22 +173,53 @@ def _load_tokens():
 
 
 def _save_tokens(tok):
+    """Private creation and atomic replacement, including on token rotation."""
+    tmp = None
     try:
-        with open(_token_path(), "w", encoding="utf-8") as f:
+        path = _token_path()
+        fd, tmp = tempfile.mkstemp(prefix=".civitai-", dir=os.path.dirname(path))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(tok, f)
-    except Exception:
-        _log.debug("civitai token-store op failed", exc_info=True)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return False
 
 
 def _clear_tokens():
     try:
         os.remove(_token_path())
-    except Exception:
-        _log.debug("civitai token-store op failed", exc_info=True)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
 
 
-# Pending PKCE flows keyed by `state` (verifier + redirect), cleared on callback.
-_pending = {}
+def _session_tokens(data):
+    """Keep the minimum session data. Never display or log exchange replies."""
+    if not isinstance(data, dict):
+        return None
+    access = data.get("access_token")
+    refresh = data.get("refresh_token")
+    if not isinstance(access, str) or not access.strip():
+        return None
+    try:
+        lifetime = int(data.get("expires_in", 3600))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if lifetime <= 0:
+        return None
+    return {
+        "access": access,
+        "refresh": refresh if isinstance(refresh, str) and refresh else None,
+        "exp": time.time() + min(lifetime, 86400),
+    }
 
 
 def _pkce_pair():
@@ -280,15 +314,20 @@ async def _resolves_public(host):
 
 
 async def _valid_access_token(session):
-    """Return a non-expired access token, refreshing if needed; None if signed out."""
+    """Called under the session lock. A rotating refresh token is single use."""
     tok = _load_tokens()
-    if not tok or not tok.get("access"):
+    if not isinstance(tok, dict) or not isinstance(tok.get("access"), str) or not tok["access"]:
         return None
-    if tok.get("exp", 0) > time.time() + 60:
+    expires = tok.get("exp")
+    if not isinstance(expires, (float, int)):
+        return None
+    if expires > time.time() + 60:
         return tok["access"]
     refresh = tok.get("refresh")
-    if not refresh:
-        return None
+    # Retire the previous refresh token before sending it. Even a disconnected
+    # request can have succeeded at the issuer, so replay could revoke the chain.
+    if not isinstance(refresh, str) or not refresh or not _save_tokens({**tok, "refresh": None}):
+        return tok["access"] if expires > time.time() else None
     try:
         async with session.post(
             _OAUTH_EXCHANGE_URL,
@@ -297,26 +336,194 @@ async def _valid_access_token(session):
                 "refresh_token": refresh,
                 "client_id": _OAUTH_CLIENT_ID,
             },
-            headers={"content-type": "application/x-www-form-urlencoded"},
+            allow_redirects=False,
         ) as resp:
-            if resp.status != 200:
+            if resp.status == 200:
+                new = _session_tokens(await resp.json())
+                if new and _save_tokens(new):
+                    return new["access"]
+            elif resp.status in (400, 401):
                 _clear_tokens()
                 return None
-            data = await resp.json()
     except Exception:
-        return None
-    new = {
-        "access": data.get("access_token"),
-        "refresh": data.get("refresh_token") or refresh,
-        "exp": time.time() + int(data.get("expires_in", 3600)),
-    }
-    if not new["access"]:
-        return None
-    _save_tokens(new)
-    return new["access"]
+        pass
+    return tok["access"] if expires > time.time() else None
 
 
-def register(routes, web):
+# One callback listener per ComfyUI instance. Civitai's redirectUriMatches
+# accepts a free loopback port with the registered scheme and path (RFC 8252
+# §7.3). ComfyUI's origin middleware stays in force on every ComfyUI route.
+_LOGIN_TTL = 240
+_LOGIN_HOST = "127.0.0.1"
+
+
+def _local_login_request(request):
+    """Start, cancel and logout originate in the local ComfyUI browser only."""
+    try:
+        remote = ipaddress.ip_address(request.remote)
+        mapped = getattr(remote, "ipv4_mapped", None)
+        if not (remote.is_loopback or (mapped and mapped.is_loopback)):
+            return False
+        origin = request.headers.get("Origin", "")
+        target = urlparse(origin)
+        return (
+            request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+            and target.scheme in ("http", "https")
+            and target.hostname in ("127.0.0.1", "localhost", "::1")
+            and target.username is None and target.password is None
+            and origin.lower() == (request.scheme + "://" + request.host).lower()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _login_page(web, status):
+    """Only static copy reaches the popup. Never echo codes or provider responses."""
+    ok = status == 200
+    title = "Signed in to CivitAI" if ok else "CivitAI sign-in did not complete"
+    detail = "Return to ComfyUI." if ok else "Close this window and try signing in again from ComfyUI."
+    nonce = secrets.token_urlsafe(20)
+    return web.Response(
+        status=status, content_type="text/html",
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; script-src 'nonce-" + nonce + "'",
+        },
+        text=(
+            "<!doctype html><meta charset=utf-8><title>" + title + "</title>"
+            "<h2>" + title + "</h2><p>" + detail + "</p>"
+            "<script nonce='" + nonce + "'>history.replaceState(null,'',location.pathname);"
+            + ("window.close();" if ok else "") + "</script>"
+        ),
+    )
+
+
+class _LoopbackLogin:
+    """A single-use PKCE exchange. The state never appears in a status reply."""
+
+    def __init__(self, web, session_factory, token_lock):
+        self.web = web
+        self.session_factory = session_factory
+        self.token_lock = token_lock
+        self.lock = asyncio.Lock()
+        self.current = None
+        self.retiring = set()
+
+    def _retire(self, flow):
+        if self.current is not flow:
+            return
+        self.current = None
+        flow["timer"].cancel()
+        flow.pop("verifier", None)
+        flow.pop("state", None)
+        # cleanup() drains in-flight handlers. Calling it inline from the
+        # callback itself would wait for the response we have yet to send.
+        task = asyncio.create_task(flow["runner"].cleanup())
+        self.retiring.add(task)
+        task.add_done_callback(self.retiring.discard)
+
+    async def cancel(self, attempt=None):
+        async with self.lock:
+            flow = self.current
+            if flow and (attempt is None or attempt == flow["attempt"]):
+                self._retire(flow)
+
+    async def shutdown(self, _app):
+        await self.cancel()
+        if self.retiring:
+            await asyncio.gather(*self.retiring, return_exceptions=True)
+
+    async def begin(self, stay_signed_in):
+        async with self.lock:
+            if self.current:
+                self._retire(self.current)
+            verifier, challenge = _pkce_pair()
+            flow = {
+                "state": secrets.token_urlsafe(32), "attempt": secrets.token_urlsafe(16),
+                "verifier": verifier, "claimed": False, "stay": stay_signed_in,
+            }
+            app = self.web.Application(client_max_size=1024)
+
+            async def callback(request):
+                return await self._callback(flow, request)
+
+            app.router.add_get(_CALLBACK_PATH, callback, allow_head=False)
+            # A callback URL may contain a short-lived authorization code.
+            runner = self.web.AppRunner(app, access_log=None, shutdown_timeout=2)
+            try:
+                await runner.setup()
+                site = self.web.TCPSite(runner, _LOGIN_HOST, 0)
+                await site.start()
+                address, port = runner.addresses[0][:2]
+                if address != _LOGIN_HOST or not port:
+                    raise OSError("could not open local callback")
+                flow["authority"] = "{}:{}".format(address, port)
+                flow["redirect"] = "http://" + flow["authority"] + _CALLBACK_PATH
+                flow["runner"] = runner
+                loop = asyncio.get_running_loop()
+                flow["expires"] = loop.time() + _LOGIN_TTL
+                flow["timer"] = loop.call_at(flow["expires"], self._retire, flow)
+                self.current = flow
+            except BaseException:
+                await runner.cleanup()
+                raise
+
+            params = {
+                "response_type": "code",
+                "client_id": _OAUTH_CLIENT_ID,
+                "redirect_uri": flow["redirect"],
+                "scope": _OAUTH_SCOPE + (" offline_access" if stay_signed_in else ""),
+                "state": flow["state"],
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
+            return {"authorize_url": _OAUTH_AUTHORIZE + "?" + urlencode(params), "attempt": flow["attempt"]}
+
+    def _active(self, flow):
+        return self.current is flow and asyncio.get_running_loop().time() < flow["expires"]
+
+    async def _callback(self, flow, request):
+        # Only this origin's exact GET route exists on the listener. Wrong
+        # states cannot consume the pending attempt or cause a token request.
+        states = request.query.getall("state", [])
+        if (request.host != flow["authority"] or not self._active(flow) or flow["claimed"]
+                or len(states) != 1 or not secrets.compare_digest(states[0].encode(), flow["state"].encode())):
+            return _login_page(self.web, 400)
+        flow["claimed"] = True
+        try:
+            codes = request.query.getall("code", [])
+            if "error" in request.query or len(codes) != 1 or not codes[0]:
+                return _login_page(self.web, 400)
+            async with self.session_factory() as session:
+                async with session.post(
+                    _OAUTH_EXCHANGE_URL,
+                    data={
+                        "grant_type": "authorization_code",
+                        "code": codes[0],
+                        "redirect_uri": flow["redirect"],
+                        "client_id": _OAUTH_CLIENT_ID,
+                        "code_verifier": flow["verifier"],
+                    },
+                    allow_redirects=False,
+                ) as resp:
+                    if resp.status != 200:
+                        return _login_page(self.web, 400)
+                    tokens = _session_tokens(await resp.json())
+            if tokens and not flow["stay"]:
+                tokens["refresh"] = None
+            async with self.token_lock:
+                if not tokens or not self._active(flow) or not _save_tokens(tokens):
+                    return _login_page(self.web, 400)
+            return _login_page(self.web, 200)
+        except Exception:
+            return _login_page(self.web, 502)
+        finally:
+            self._retire(flow)
+
+
+
+def register(routes, web, app=None):
     """Register the CivitAI proxy routes on ``PromptServer.instance.routes``."""
     import aiohttp  # ComfyUI ships aiohttp
     # Bare-name import: the registry's network rule matches the DOTTED module
@@ -328,10 +535,16 @@ def register(routes, web):
     def _session():
         return ClientSession(timeout=aiohttp.ClientTimeout(total=30), cookie_jar=aiohttp.DummyCookieJar())
 
+    token_lock = asyncio.Lock()
+    login_flow = _LoopbackLogin(web, _session, token_lock)
+    if app is not None and not app.on_cleanup.frozen:
+        app.on_cleanup.append(login_flow.shutdown)
+
     async def _authed_headers(session, want_auth):
         headers = dict(_API_HEADERS)
         if want_auth:
-            access = await _valid_access_token(session)
+            async with token_lock:
+                access = await _valid_access_token(session)
             if access:
                 headers["Authorization"] = "Bearer " + access
         return headers
@@ -376,8 +589,6 @@ def register(routes, web):
                         if 300 <= resp.status < 400:
                             return _proxy_error(web, "unexpected CivitAI API redirect", 502)
                         if resp.status in (429, 503) and retry:
-                            import asyncio
-
                             await asyncio.sleep(0.35 * (2**attempt))
                             continue
                         # Read in bounded chunks rather than resp.text(): the
@@ -569,87 +780,41 @@ def register(routes, web):
                     raise
                 return _proxy_error(web, "the download failed: " + str(e), 502, retryable=True)
 
-    @routes.get("/comfyui_mcp_panel/civitai/oauth/start")
+    @routes.post("/comfyui_mcp_panel/civitai/oauth/start")
     async def _oauth_start(request):
-        origin = request.query.get("origin", "")
-        if not origin.startswith("http"):
-            return _proxy_error(web, "origin required", 400)
-        verifier, challenge = _pkce_pair()
-        state = base64.urlsafe_b64encode(os.urandom(16)).rstrip(b"=").decode("ascii")
-        redirect = origin.rstrip("/") + _CALLBACK_PATH
-        _pending[state] = {"verifier": verifier, "redirect": redirect, "at": time.time()}
-        # prune stale pending flows (>10 min)
-        for k in [k for k, v in _pending.items() if time.time() - v["at"] > 600]:
-            _pending.pop(k, None)
-        params = {
-            "response_type": "code",
-            "client_id": _OAUTH_CLIENT_ID,
-            "redirect_uri": redirect,
-            "scope": _OAUTH_SCOPE,
-            "state": state,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-        return web.json_response({"authorize_url": _OAUTH_AUTHORIZE + "?" + urlencode(params)})
+        if not _local_login_request(request):
+            return _proxy_error(web, "sign in from ComfyUI on this computer using localhost or 127.0.0.1", 403)
+        try:
+            login = await login_flow.begin(request.query.get("stay_signed_in") == "1")
+        except Exception:
+            return _proxy_error(web, "could not start the local CivitAI callback", 503)
+        return web.json_response(login, headers={"Cache-Control": "no-store"})
 
-    @routes.get("/comfyui_mcp_panel/civitai/oauth/callback")
-    async def _oauth_callback(request):
-        code = request.query.get("code")
-        state = request.query.get("state")
-        pend = _pending.pop(state, None) if state else None
-        if not code or not pend:
-            return web.Response(
-                status=400,
-                content_type="text/html",
-                text="<h3>CivitAI sign-in failed</h3><p>You can close this window.</p>",
-            )
-        async with _session() as session:
-            try:
-                async with session.post(
-                    _OAUTH_EXCHANGE_URL,
-                    data={
-                        "grant_type": "authorization_code",
-                        "code": code,
-                        "redirect_uri": pend["redirect"],
-                        "client_id": _OAUTH_CLIENT_ID,
-                        "code_verifier": pend["verifier"],
-                    },
-                    headers={"content-type": "application/x-www-form-urlencoded"},
-                ) as resp:
-                    data = await resp.json()
-            except Exception as e:
-                return web.Response(status=502, content_type="text/html", text=str(e))
-        access = data.get("access_token")
-        if not access:
-            return web.Response(
-                status=400,
-                content_type="text/html",
-                text="<h3>CivitAI sign-in failed</h3><p>You can close this window.</p>",
-            )
-        _save_tokens(
-            {
-                "access": access,
-                "refresh": data.get("refresh_token"),
-                "exp": time.time() + int(data.get("expires_in", 3600)),
-            }
-        )
-        return web.Response(
-            content_type="text/html",
-            text=(
-                "<html><body style='font-family:sans-serif;background:#18181b;"
-                "color:#eee;padding:2rem'><h3>Signed in to CivitAI ✓</h3>"
-                "<p>You can close this window and return to ComfyUI.</p>"
-                "<script>window.close()</script></body></html>"
-            ),
-        )
+    @routes.post("/comfyui_mcp_panel/civitai/oauth/cancel")
+    async def _oauth_cancel(request):
+        if not _local_login_request(request):
+            return _proxy_error(web, "local sign-in required", 403)
+        await login_flow.cancel(request.query.get("attempt", ""))
+        return web.json_response({"ok": True})
 
     @routes.get("/comfyui_mcp_panel/civitai/oauth/status")
-    async def _oauth_status(_request):
+    async def _oauth_status(request):
         async with _session() as session:
-            access = await _valid_access_token(session)
-        return web.json_response({"signed_in": bool(access)})
+            async with token_lock:
+                access = await _valid_access_token(session)
+                saved = _load_tokens() if access else None
+        result = {"signed_in": bool(access), "refreshable": bool(saved and saved.get("refresh"))}
+        if "attempt" in request.query:
+            current = login_flow.current
+            result["pending"] = bool(current and request.query["attempt"] == current["attempt"])
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     @routes.post("/comfyui_mcp_panel/civitai/oauth/logout")
-    async def _oauth_logout(_request):
-        _clear_tokens()
+    async def _oauth_logout(request):
+        if not _local_login_request(request):
+            return _proxy_error(web, "local sign-out required", 403)
+        await login_flow.cancel()
+        async with token_lock:
+            if not _clear_tokens():
+                return _proxy_error(web, "could not clear the local CivitAI session", 500)
         return web.json_response({"ok": True})

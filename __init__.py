@@ -1248,7 +1248,7 @@ def _register_routes():
     try:
         from .py import civitai_proxy
 
-        civitai_proxy.register(routes, web)
+        civitai_proxy.register(routes, web, app=getattr(PromptServer.instance, "app", None))
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("civitai proxy not registered: {}".format(_e))
 

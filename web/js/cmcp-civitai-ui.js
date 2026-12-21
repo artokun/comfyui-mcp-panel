@@ -39,6 +39,7 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
+import { signInToCivitai } from "./lib/civitai-login.js";
 import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
 
@@ -420,7 +421,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   // tears down every async/listener owned here. close() closes the WHOLE side
   // panel — shareImage / loadOntoCanvas call it on success to reveal the chat.
   let isOpen = true;
-  let _oauthPollIv = null;         // sign-in completion poll (accountFlow)
+  let _loginController = null;
   let _activeLightboxClose = null; // openViewer's teardown (owns its own doc keydown listener)
   // Live lightbox snapshot for panel_civitai_results (#1964). A function so
   // version-pill clicks / media paging are visible without a second write —
@@ -444,7 +445,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     state.activeReloadPromise = null;
     state.activeLoadPromise = null;
     try { clearTimeout(searchTimer); } catch { /* not armed */ }
-    if (_oauthPollIv) { clearInterval(_oauthPollIv); _oauthPollIv = null; }
+    _loginController?.abort();
+    _loginController = null;
     // The lightbox is body-mounted with its OWN document keydown listener — tear
     // it down through this one path (codex finding).
     if (_activeLightboxClose) { try { _activeLightboxClose(); } catch { /* already gone */ } _activeLightboxClose = null; }
@@ -2094,13 +2096,16 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   // ── account / OAuth ──────────────────────────────────────────────────
   async function refreshAuth() {
     try {
-      const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/status");
-      state.signedIn = (await r.json()).signed_in;
+      const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/status", {
+        signal: AbortSignal.timeout(12000), cache: "no-store",
+      });
+      state.signedIn = r.ok && (await r.json()).signed_in === true;
     } catch { state.signedIn = false; }
     acctBtn.style.color = state.signedIn ? "var(--p-primary-color,#3a7bd5)" : "";
   }
   async function accountFlow() {
     await refreshAuth();
+    if (!isOpen) return;
     if (state.signedIn) {
       // Account sheet: the "default likes folder" (a CivitAI collection every
       // like also lands in) + sign out. Signed-in no longer instant-signs-out.
@@ -2172,73 +2177,79 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       // two need not share a verb in every language.
       const out = el("button", "cmcp-btn", tr("civitai_ui.sign_out", "Sign out"));
       out.addEventListener("click", async () => {
-        await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/logout", { method: "POST" });
-        await refreshAuth(); sheet.close();
-        toast(tr("civitai_ui.signed_out_of_civitai", "Signed out of CivitAI."));
+        try {
+          const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/logout", {
+            method: "POST", signal: AbortSignal.timeout(12000),
+          });
+          if (!r.ok) throw new Error();
+          state.signedIn = false;
+          acctBtn.style.color = "";
+          sheet.close();
+          toast(tr("civitai_ui.signed_out_of_civitai", "Signed out of CivitAI."));
+        } catch {
+          toast(tr("civitai_ui.sign_out_failed", "Could not confirm sign-out. Check the local ComfyUI connection and try again."));
+        }
       });
       wrap.appendChild(out);
       sheet.body.appendChild(wrap);
       return;
     }
-    try {
-      const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/start?origin=" + encodeURIComponent(location.origin));
-      const { authorize_url } = await r.json();
-      window.open(authorize_url, "_blank", "width=520,height=720");
-      // poll for completion — tracked so close() can cancel a pending sign-in.
-      let tries = 0;
-      if (_oauthPollIv) clearInterval(_oauthPollIv);
-      _oauthPollIv = setInterval(async () => {
-        if (!isOpen) { clearInterval(_oauthPollIv); _oauthPollIv = null; return; }
-        await refreshAuth();
-        // Re-check AFTER the await: close() may have fired during the fetch, and
-        // the continuation must not toast/reload a torn-down modal (codex finding).
-        if (!isOpen) { if (_oauthPollIv) { clearInterval(_oauthPollIv); _oauthPollIv = null; } return; }
-        if (state.signedIn || ++tries > 120) {
-          clearInterval(_oauthPollIv); _oauthPollIv = null;
-          if (state.signedIn) {
-            toast(tr("civitai_ui.signed_in_to_civitai", "Signed in to CivitAI."));
-            if (tabDef().fav) reload();
-          } else {
-            // #2044 — this branch used to do NOTHING. Four minutes of polling, then
-            // silence, while the popup showed a bare browser 403 that ComfyUI never
-            // logged. The user is left with no statement that sign-in failed, let
-            // alone why.
-            //
-            // What is ASSERTED here is only what was observed: the token never
-            // arrived. The cause is offered as the known one rather than as a
-            // finding — the popup is cross-origin, so this code cannot read its
-            // status, and claiming a 403 it did not see would be the same overreach
-            // the silence replaced. On a stock ComfyUI it is the right guess:
-            // `create_origin_only_middleware` rejects the cross-site redirect back
-            // from CivitAI with a 403 on the one branch that logs nothing, and it is
-            // installed by default whenever `--enable-cors-header` is absent.
-            //
-            // panel#2044 — the remedy must be one that actually signs the BROWSER in.
-            // An earlier revision pointed at the saved CivitAI API token. That token
-            // (entered in the API Keys card) is for downloads; `py/civitai_proxy.py`
-            // authenticates the browser solely from its OAuth token file and never
-            // reads it. The advice named something that cannot fix what just failed,
-            // so the message says so, naming the card by its own translated label.
-            //
-            // What does fix it is the flag whose ABSENCE causes the 403:
-            // `create_origin_only_middleware` is installed whenever
-            // `--enable-cors-header` is missing, and that middleware is what rejects
-            // the cross-site redirect back from CivitAI.
-            //
-            // It is also the only explanation the user gets after a four-minute wait,
-            // so it does not ride the 3.5s toast default.
-            toast(
-              tr(
-                "civitai_ui.sign_in_timed_out",
-                "CivitAI sign-in did not complete. If the popup showed a 403, ComfyUI's cross-site protection blocked the redirect back — it rejects that request without logging anything. Start ComfyUI with --enable-cors-header to allow it (see panel#2044). A CivitAI token saved in “{card}” does NOT sign the browser in: it covers model downloads and gated workflow files, and browser sign-in uses a separate OAuth token.",
-                { card: tr("panel.api_keys", "API Keys") },
-              ),
-              { ms: 20000 },
-            );
-          }
-        }
-      }, 2000);
-    } catch (e) { toast(tr("civitai_ui.sign_in_failed", "Sign-in failed: {error}", { error: e.message })); }
+    const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"));
+    const wrap = el("div", "cmcp-cv-filters");
+    wrap.appendChild(el("div", null, tr(
+      "civitai_ui.local_sign_in",
+      "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI.",
+    )));
+    const label = el("label", "cmcp-cv-frow");
+    const stay = el("input");
+    stay.type = "checkbox";
+    label.append(stay, document.createTextNode(tr(
+      "civitai_ui.stay_signed_in", "Stay signed in on this computer if CivitAI allows it",
+    )));
+    const submit = el("button", "cmcp-btn cmcp-btn-primary",
+      tr("civitai_ui.continue_sign_in", "Continue to CivitAI"));
+    wrap.append(label, submit);
+    sheet.body.appendChild(wrap);
+    submit.addEventListener("click", async () => {
+      // Keep window.open in the click itself so popup blockers see a user gesture.
+      let popup;
+      try { popup = window.open("about:blank", "_blank", "width=520,height=720"); }
+      catch { /* handled like a blocked window below */ }
+      sheet.close();
+      _loginController?.abort();
+      const controller = new AbortController();
+      _loginController = controller;
+      const result = await signInToCivitai(ctx.api, popup, {
+        staySignedIn: stay.checked, signal: controller.signal,
+      });
+      if (!isOpen || _loginController !== controller) return;
+      _loginController = null;
+      if (result.status === "signed_in") {
+        state.signedIn = true;
+        acctBtn.style.color = "var(--p-primary-color,#3a7bd5)";
+        toast(stay.checked && !result.refreshable
+          ? tr("civitai_ui.session_only", "Signed in. CivitAI did not grant a refresh token. Sign in again when this session expires.")
+          : tr("civitai_ui.signed_in_to_civitai", "Signed in to CivitAI."));
+        if (tabDef().fav) reload();
+      } else if (result.status === "blocked") {
+        toast(tr("civitai_ui.allow_popup", "Allow pop-ups for ComfyUI and try signing in again."), { ms: 12000 });
+      } else if (result.status === "local") {
+        toast(tr("civitai_ui.sign_in_failed", "Sign-in failed: {error}", {
+          error: tr("civitai_ui.open_locally",
+            "Open ComfyUI on this computer using localhost or 127.0.0.1, then sign in again."),
+        }), { ms: 15000 });
+      } else if (result.status !== "cancelled") {
+        toast(
+          tr(
+            "civitai_ui.sign_in_timed_out",
+            "CivitAI sign-in did not complete. Try again in a browser on the ComfyUI computer and allow the return to 127.0.0.1. The download token in {card} cannot sign the browser in.",
+            { card: tr("panel.api_keys", "API Keys") },
+          ),
+          { ms: 20000 },
+        );
+      }
+    }, { once: true });
+    submit.focus();
   }
 
   // ── sub-modal + toast helpers ────────────────────────────────────────
