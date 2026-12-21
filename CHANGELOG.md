@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+- `panel_save_workflow` with `close_stranded_transaction: true` no longer hands back the same "save is behind the canvas" refusal that recommends the flag. When there was no transaction to close, or the save is still behind after closing one, it now says so and names which capture blocker it measured (a stuck undo restore, a stuck graph load, no graph), or that none of the visible ones holds.
+
 ## [1.0.1] - 2026-12-19
 
 ### Fixed

@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 
 import {
   STRANDED_TRANSACTION_STATUS,
+  captureBlockers,
   closeStrandedChangeTransaction,
   inspectChangeTransaction,
   strandedTransactionDisclosure,
@@ -216,4 +217,55 @@ test("#2139 wiring: both save handlers run the opt-in BEFORE the save, and only 
     const reply = src.slice(at, src.indexOf("\n  },", at));
     assert.match(reply, /stranded_transaction: stranded/, `${sig} discloses what it closed`);
   }
+});
+
+test("still-stale: captureBlockers names only the early returns observably holding", () => {
+  const t = makeTracker({ nodes: [] });
+  assert.deepEqual(captureBlockers(t, { graphPresent: true }), []);
+  t.changeCount = 2;
+  t._restoringState = true;
+  t.constructor.isLoadingGraph = true;
+  try {
+    assert.deepEqual(captureBlockers(t, { graphPresent: false }), [
+      "no_graph",
+      "open_transaction:2",
+      "undo_restoring",
+      "graph_loading",
+    ]);
+  } finally {
+    t.constructor.isLoadingGraph = false;
+  }
+});
+
+test("still-stale: depth 0 says the flag cannot help and does not recommend it again", () => {
+  const msg = strandedTransactionRefusalError({
+    status: STRANDED_TRANSACTION_STATUS.STILL_STALE,
+    closedDepth: 0,
+    blockers: [],
+  }).message;
+  assert.match(msg, /no open change transaction to close \(depth 0\)/);
+  assert.match(msg, /isActiveTracker/);
+  assert.match(msg, /Do not retry this flag/);
+  assert.match(msg, /NOTHING was written/);
+  assert.doesNotMatch(msg, /close_stranded_transaction: true/);
+});
+
+test("still-stale: after a close, names the measured stuck flag", () => {
+  const msg = strandedTransactionRefusalError({
+    status: STRANDED_TRANSACTION_STATUS.STILL_STALE,
+    closedDepth: 1,
+    blockers: ["graph_loading"],
+  }).message;
+  assert.match(msg, /1 level\(s\) deep was closed/);
+  assert.match(msg, /MEASURED: a graph load is still flagged in progress/);
+});
+
+test("still-stale wiring: depth 0 and post-capture both re-check staleness instead of passing through", () => {
+  const src = readFileSync(PANEL_JS, "utf8");
+  const helperAt = src.indexOf("async function closeStrandedTransactionForSave(requested)");
+  const helper = src.slice(helperAt, src.indexOf("\nfunction installSavePathGuard(", helperAt));
+  const notStranded = helper.slice(helper.indexOf("NOT_STRANDED"), helper.indexOf('seen.status !== "stranded"'));
+  assert.match(notStranded, /saveWouldPersistStaleSnapshot[\s\S]*STILL_STALE/, "depth 0 + stale refuses with STILL_STALE");
+  const afterCapture = helper.slice(helper.indexOf('verdict !== "captured"'));
+  assert.match(afterCapture, /saveWouldPersistStaleSnapshot\(wf, tracker\.activeState\)[\s\S]*STILL_STALE[\s\S]*strandedTransactionDisclosure/);
 });
