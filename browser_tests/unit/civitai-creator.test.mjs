@@ -241,3 +241,18 @@ test("parseCreatorQuery: empty/whitespace input", () => {
   assert.deepEqual(parseCreatorQuery("   "), { creator: null, query: "" });
   assert.deepEqual(parseCreatorQuery(""), { creator: null, query: "" });
 });
+
+test("search and generation data request the server-held session when available (#2377)", async () => {
+  const { client, calls } = stub([
+    { result: { data: { json: { items: [] } } } },
+    { result: { data: { json: { meta: { steps: 28 }, resources: [{}] } } } },
+  ]);
+  await client.searchMedia("cat");
+  const result = await client.getGenerationData(55);
+  assert.equal(result.meta.steps, 28);
+  assert.equal(result.resourceCount, 1);
+  assert.deepEqual(calls.map((c) => [new URL(c.url).pathname, c.auth, c.method]), [
+    ["/api/trpc/semanticImageSearch.search", true, "GET"],
+    ["/api/trpc/image.getGenerationData", true, "GET"],
+  ]);
+});

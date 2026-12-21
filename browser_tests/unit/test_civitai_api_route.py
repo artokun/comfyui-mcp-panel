@@ -285,6 +285,117 @@ class BrowserHeaderFilter(unittest.TestCase):
         self.assertFalse(cp._host_ok("https://search-new.civitai.com/multi-search"))
         self.assertTrue(cp._host_ok("https://civitai.red/api/trpc/semanticImageSearch.search"))
 
+    def test_api_origin_is_pinned(self):
+        self.assertTrue(cp._host_ok("https://civitai.red/api/v1/images"))
+        for url in ("http://civitai.red/api/trpc/collection.getAllUser",
+                    "https://auth.civitai.com/api/auth/oauth/token",
+                    "https://civitai.red:9999/api/v1/images", "https://civitai.red/"):
+            self.assertFalse(cp._host_ok(url), url)
+
+
+class SearchWithSession(unittest.IsolatedAsyncioTestCase):
+    """Hit the real proxy and a loopback tRPC responder. Never read saved sessions."""
+
+    async def asyncSetUp(self):
+        from unittest.mock import AsyncMock, patch
+
+        self.calls = []
+        self.responses = []
+        routes = web.RouteTableDef()
+        cp.register(routes, web)
+        app = web.Application()
+        app.add_routes(routes)
+
+        async def upstream(request):
+            self.calls.append((request.method, request.path_qs, request.headers.get("Authorization")))
+            status, content = self.responses.pop(0) if self.responses else (200, {"ok": True})
+            if status == 307:
+                raise web.HTTPTemporaryRedirect(location="/api/trpc/second")
+            if status == 0:
+                # Drop a POST before headers (its outcome is unknowable). For
+                # GET drop the response body after headers, so this tests the
+                # proxy loop independently of aiohttp's stale-socket reconnect.
+                if request.method == "GET":
+                    reply = web.StreamResponse(headers={"Content-Length": "128"})
+                    await reply.prepare(request)
+                    await reply.write(b"{")
+                    request.transport.close()
+                    return reply
+                request.transport.close()
+            return web.json_response(content, status=status or 500)
+
+        app.router.add_route("*", "/api/trpc/{name}", upstream)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.token = AsyncMock(return_value="fixture")
+        for mock in (patch.object(cp, "_host_ok", return_value=True),
+                     patch.object(cp, "_valid_access_token", self.token)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def refused(self, code=-32003):
+        return (403, {"error": {"json": {
+            "code": code, "data": {"code": "FORBIDDEN"},
+            "message": "Your API key does not have the required scope for this action",
+        }}})
+
+    async def call(self, endpoint="semanticImageSearch.search", method="GET"):
+        url = self.client.make_url("/api/trpc/" + endpoint + "?input=fixture")
+        return await self.client.post(
+            "/comfyui_mcp_panel/civitai/api",
+            json={"url": str(url), "method": method, "auth": True},
+        )
+
+    async def test_only_a_scoped_search_retries_as_public(self):
+        self.responses = [self.refused(), (200, {"result": "public"})]
+        response = await self.call()
+        self.assertEqual(await response.json(), {"result": "public"})
+        self.assertEqual([c[2] for c in self.calls], ["Bearer fixture", None])
+        self.assertEqual(self.calls[0][:2], self.calls[1][:2])
+
+    async def test_ordinary_reads_keep_their_retry_and_session(self):
+        self.responses = [(429, {}), (503, {}), self.refused(), (200, {"ok": True})]
+        response = await self.call()
+        self.assertEqual(await response.json(), {"ok": True})
+        self.assertEqual([c[2] for c in self.calls], ["Bearer fixture"] * 3 + [None])
+
+    async def test_public_fallback_runs_at_most_once(self):
+        for response in (self.refused(), (503, {}), (0, {})):
+            self.calls = []
+            self.responses = [self.refused(), response]
+            self.assertEqual((await self.call()).status, response[0] or 502)
+            self.assertEqual([c[2] for c in self.calls], ["Bearer fixture", None])
+
+    async def test_other_denials_and_private_reads_never_downgrade(self):
+        for endpoint, reply in (
+            ("semanticImageSearch.search", (403, {"error": "other"})),
+            ("semanticImageSearch.search", self.refused(-32001)),
+            ("semanticImageSearch.search", (401, self.refused()[1])),
+            ("collection.getAllUser", self.refused()),
+            ("image.getGenerationData", self.refused()),
+        ):
+            self.calls = []
+            self.responses = [reply]
+            self.assertEqual((await self.call(endpoint)).status, reply[0])
+            self.assertEqual([c[2] for c in self.calls], ["Bearer fixture"])
+
+    async def test_signed_out_performs_one_search(self):
+        self.token.return_value = None
+        self.responses = [self.refused()]
+        self.assertEqual((await self.call()).status, 403)
+        self.assertEqual([c[2] for c in self.calls], [None])
+
+    async def test_no_replay_of_a_toggle_including_unknown_outcome(self):
+        for status in (401, 403, 429, 503, 307, 0):
+            self.calls = []
+            self.responses = [(status, self.refused()[1])]
+            reply = await self.call("reaction.toggle", "POST")
+            self.assertEqual(reply.status, 502 if status in (0, 307) else status)
+            self.assertEqual([c[2] for c in self.calls], ["Bearer fixture"])
+            if status == 0:
+                self.assertFalse((await reply.json())["retryable"])
+
 
 if __name__ == "__main__":
     unittest.main()
