@@ -154,27 +154,14 @@ export function scopedBatchSeedNote(controls, batchCount) {
     .map((c) => `node ${c.node_id}${c.node_type ? ` (${c.node_type})` : ""} ${c.paired_widget ?? "value"}=${c.mode}`)
     .join("; ");
   const more = controls.length > 5 ? `, and ${controls.length - 5} more` : "";
-  // CONDITIONAL, not absolute (codex). The scan walks every graph level, while a scoped
-  // run executes only what feeds `to_node_id` — so a control on a branch this run never
-  // reaches would otherwise be described as certainly repeating. The panel cannot
-  // cheaply derive the executed set from here, so it says "the ones its scope reaches"
-  // and admits it is listing all of them.
+  // This fallback can include controls on an entirely different branch,
+  // and the queue hooks changed across frontend releases. Report risk only.
   return (
-    `THIS BATCH WILL REUSE THE SAME ${controls.length === 1 ? "VALUE" : "VALUES"} for any of ` +
-    `these controls its scope actually reaches: ${which}${more}. A run scoped with to_node_id ` +
-    `is a PARTIAL execution, and ComfyUI does not advance control_after_generate between the ` +
-    `items of one — measured on frontend 1.48.7 by comparing the submitted prompts, where an ` +
-    `unscoped batch of 3 sent three different seeds and a scoped batch of 3 sent the same seed ` +
-    `three times. A control that repeats can produce duplicate prompts, cache hits and repeated ` +
-    `output files — though not necessarily: another extension's queue-time hook may still vary a ` +
-    `prompt independently, so this says what WILL repeat, not that every later prompt is ` +
-    `identical (#988). Every such control in ` +
-    `the workflow is listed because the panel cannot tell from here which ones this scope ` +
-    `reaches; one outside the executed branch is harmless. This is the frontend's queue ` +
-    `behaviour, not something the panel chose, and the panel does not rewrite your values to ` +
-    `work around it. The prompts are ALREADY QUEUED — interrupt them if this is not what you ` +
-    `wanted. For different results: run batch_count:1 several times, setting the value ` +
-    `yourself between runs, or drop to_node_id so the run is unscoped and ComfyUI advances it.`
+    `This batch may reuse values for controls in the requested branch. The panel could not verify ` +
+    `changes to ${which}${more}. Ignore controls outside this branch. Some frontends, including ` +
+    `1.48.7, skip control_after_generate during partial execution. Repeated values can yield ` +
+    `cache hits. Check the prompts already queued before retrying. To vary results, set the ` +
+    `value between batch_count:1 runs or drop to_node_id for a full run.`
   );
 }
 
@@ -575,25 +562,18 @@ export function rgthreeFixedSeedNote(seeds, batchCount) {
  * reporter's own loop-with-batch:1 patch failed after 114 green tests.) The only thing
  * that can make the value vary is the flag itself.
  *
- * SO WE PASS THE FLAG, AND NOTHING ELSE. This wraps each control widget's OWN
- * `beforeQueued`/`afterQueued` so they receive `isPartialExecution: false`, and the
- * frontend then does every remaining thing: `computeNextControlledValue` picks the next
- * value for randomize / increment / decrement / increment-wrap, honours min/max/step and
- * a combo's filter list, and - the case that breaks a naive fix - returns `undefined`
- * for `fixed`, so a fixed control still submits N identical prompts. There is no seed
- * arithmetic in this module and no mode table: `fixed` is protected by ComfyUI's own
- * `if (mode === 'fixed') return undefined`, not by a panel branch.
- *
- * SCOPE OF THE OVERRIDE. The caller installs this ONLY for a scoped run with
- * `batch_count > 1` - the one case where upstream's refusal turns "give me N renders"
- * into N byte-identical prompts that ComfyUI answers from cache while the tool reports N
- * successes. A scoped run of ONE is left exactly as #8774 made it.
+ * On 1.49 the control hooks consult isPartialExecution. On 1.61 the queue
+ * still passes it, but the built-in hooks ignore it. Both run their hooks
+ * over the whole graph. Forward false for the requested branch of a batch
+ * and let ComfyUI compute its own values. For any other standard controls,
+ * skip only the partial invocation. A single scoped preview advances none.
+ * Full queues and unrelated third-party hooks keep their normal behavior.
  *
  * WHAT IT CANNOT REACH, stated so the note can never over-claim. `app.queuePrompt` also
  * calls `applyPromotedWidgetControl(node, phase, { isPartialExecution })` directly for a
  * subgraph host's PROMOTED widgets - a module function, not a widget property, so there
- * is nothing here to wrap and those still repeat. So do controls whose governed input is
- * fed by a LINK, which the frontend skips on every path. Neither is guessed at:
+ * is nothing here to wrap. Controls whose governed input is fed by a LINK
+ * can also be skipped by the frontend. Neither is guessed at:
  * `observe()` reports what each governed widget ACTUALLY did across the batch, and
  * `scopedBatchDriveNote` warns about every advancing control that did not move.
  *
@@ -601,7 +581,7 @@ export function rgthreeFixedSeedNote(seeds, batchCount) {
  * an unreadable node costs its own entry, never the run.
  */
 
-export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } = {}) {
+export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null, allNodes = [] } = {}) {
   // EXPECTED INVOCATIONS. ComfyUI fires beforeQueued and afterQueued once each per batch
   // item, so a drive that owns the whole batch sees exactly `2 * batchCount` calls. Any
   // other number means something we did not dispatch also ran through these hooks (or a
@@ -612,8 +592,13 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } 
   const armed = [];
   const armedWidgets = new Set();
   const restores = [];
+  const wrapped = new Set();
   if (Array.isArray(nodes)) {
-    for (const node of nodes) {
+    const advancing = new Set(nodes);
+    // Process in-scope controls first. A shared widget must never receive
+    // both an advancement wrapper and a suppressing wrapper.
+    for (const node of new Set([...nodes, ...allNodes])) {
+      const advance = advancing.has(node);
       try {
         const widgets = Array.isArray(node?.widgets) ? node.widgets : [];
         for (let i = 0; i < widgets.length; i++) {
@@ -625,7 +610,7 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } 
           // not controls and never asked for our flag.
           if (!isControlAfterGenerateWidget(w)) continue;
           if (typeof w.beforeQueued !== "function") continue;
-          if (typeof w.afterQueued !== "function") continue;
+          if (typeof w.afterQueued !== "function" || wrapped.has(w)) continue;
           const paired = governedValueWidget(widgets, w, i);
           const target = paired.widget ?? null;
           const entry = {
@@ -662,6 +647,7 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } 
               // `observed: true, advanced: true, from 12345 to 12348` for a scoped batch
               // that had not run a single item.
               if (state.retired || opts?.isPartialExecution !== true) return orig.call(this, opts);
+              if (!advance) return;
               // COUNTED PER CALL, not per sample: `record()` fires on both sides of the
               // original, so counting samples would have meant "4 per item" while the
               // attribution check said 2. Counting the invocation itself is what the
@@ -677,10 +663,7 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } 
           const state = { retired: false, calls: 0 };
           const wrappedBefore = forced(before);
           const wrappedAfter = forced(after);
-          w.beforeQueued = wrappedBefore;
-          w.afterQueued = wrappedAfter;
-          armedWidgets.add(w);
-          restores.push(() => {
+          const restore = () => {
             // RETIRE, NEVER CLOBBER — and this pair of lines is the whole of gate r2 P1-B.
             //
             // Overlapping drives each captured whatever was installed when THEY armed, so
@@ -703,7 +686,19 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null } 
             state.retired = true;
             if (w.beforeQueued === wrappedBefore) w.beforeQueued = before;
             if (w.afterQueued === wrappedAfter) w.afterQueued = after;
-          });
+          };
+          try {
+            w.beforeQueued = wrappedBefore;
+            w.afterQueued = wrappedAfter;
+          } catch {
+            // One read-only phase must not leave its partner suppressed.
+            restore();
+            continue;
+          }
+          restores.push(restore);
+          wrapped.add(w);
+          if (!advance) continue;
+          armedWidgets.add(w);
           armed.push({ entry, seen, widget: w, state });
         }
       } catch {
@@ -816,29 +811,16 @@ export function scopedBatchDriveNote(observations, batchCount) {
   const parts = [];
   if (moved.length) {
     parts.push(
-      `A run scoped with to_node_id is a PARTIAL execution, and ComfyUI does not advance ` +
-        `control_after_generate between the items of one (ComfyUI_frontend #8774) - so a scoped ` +
-        `batch would otherwise submit ${batchCount} byte-identical prompts and answer all but the ` +
-        `first from cache, returning the SAME output file for every one. For this batch the panel ` +
-        `ran ComfyUI's OWN control hooks once per item with the partial-execution flag cleared, ` +
-        `and these advanced exactly as they would on an unscoped run: ${list(moved)}. The values ` +
-        `are ComfyUI's: the panel does not compute seeds, it only passes the flag, so ` +
-        `increment/decrement/increment-wrap and a combo's filter list behave as they do on the ` +
-        `Queue button, and a control set to fixed still repeats on purpose (#1998).`,
+      `ComfyUI's own controls advanced during the scoped batch of ${batchCount}. ` +
+        `The panel observed changes to ${list(moved)}. It lets these hooks run with the ` +
+        `partial-execution flag cleared for older frontends (ComfyUI_frontend #8774).`,
     );
   }
   if (stuck.length) {
     parts.push(
-      `${moved.length ? "" : `This scoped batch was driven with ComfyUI's own control hooks (#1998), but `}` +
-        `these advancing controls did NOT move across the batch, so anything depending on them is ` +
-        `identical for every item and can come back as a cache hit on the first output: ` +
-        `${list(stuck)}. OBSERVED, not inferred - the panel read each governed widget on both ` +
-        `sides of every hook call. The usual causes are a governed input fed by a LINK (ComfyUI ` +
-        `skips the control on every path when the value comes from the link rather than the ` +
-        `widget) and a widget PROMOTED to a subgraph host, which ComfyUI drives through ` +
-        `applyPromotedWidgetControl - a module function rather than a widget property, so the ` +
-        `cleared flag never reaches it. Set those values yourself between runs, or run the ` +
-        `branch unscoped.`,
+      `These controls did NOT move across the batch and may produce cache hits. ` +
+        `The panel observed unchanged values for ${list(stuck)}. Check for a linked input or ` +
+        `promoted widget, or set the values manually between individual runs.`,
     );
   }
   return parts.join(" ");
