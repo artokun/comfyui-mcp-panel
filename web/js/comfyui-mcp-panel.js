@@ -955,6 +955,7 @@ import {
   describeRepaintSourceBinding,
   graphCommandBindingBar,
   graphCommandMayMutateWorkflow,
+  requiresMutationReceipt,
   staleReadMayFollowLiveCanvas,
   MUTATION_BINDING_BAR,
   graphBindingRefusalMessage,
@@ -29501,8 +29502,8 @@ function redactBridgeUrl(u) {
 // replay can arrive on the REPLACEMENT socket while the first execution was
 // still in flight on the old. Each operation additionally owns the epoch
 // stamped on its receiving socket: a retained predecessor-process rid is
-// unknown in the new epoch and therefore fails open instead of replaying or
-// rejecting a prior session's command.
+// unknown in the new epoch. Fresh work can reuse it, but an explicit
+// mutation retry still needs evidence of the original outcome.
 // #646 — a duplicate delivery must not wait FOREVER on an in-flight original.
 //
 // The ledger records a command IN-FLIGHT at begin() and completes it at settleRid(). An
@@ -30267,11 +30268,8 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // original. `retry_of` is excluded from the fingerprint, so the retry
         // fingerprints identically and is answered from the ORIGINAL's ledger
         // entry (settled reply or in-flight promise — the await below handles
-        // both). An unknown/evicted retry_of misses and falls through to
-        // begin + execute fresh — the ledger fails open. A RETAINED retry_of
-        // for a different fingerprint, however, is rejected before execution:
-        // executing it would apply the old command's retry to the active,
-        // wrong workflow.
+        // both). Never apply a mutation again on a missing receipt. A
+        // retained token with a different fingerprint is a definite mismatch.
         const fingerprint = commandFingerprint(msg);
         // Capture THIS frame's session owner before any async executor work.
         // The ledger remains shared across socket supersedes in one process,
@@ -30281,11 +30279,8 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         const commandEpoch = thisSock.__cmcpBridgeEpoch;
         let priorRidReply = commandRidLedger.get(msg.rid, fingerprint, commandEpoch);
         let retryOfHit = false;
-        // Validate retry_of even when this retry rid is already remembered. A
-        // token may have failed open while its original was evicted, then the
-        // delayed original can re-enter the ledger before this retry is
-        // duplicated. Replaying the retry's own old reply must not bypass the
-        // newly-known cross-workflow mismatch.
+        // Check for a mismatched token even on an own-rid cache hit.
+        const mutation = requiresMutationReceipt(msg.cmd);
         if (typeof msg.retry_of === "string") {
           const retryLookup = commandRidLedger.lookupRetry(msg.retry_of, fingerprint, commandEpoch);
           if (retryLookup.status === "mismatch") {
@@ -30323,6 +30318,16 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         if (lateMutation) {
           priorRidReply = lateMutation.reply;
           retryOfHit = lateMutation.retryOfHit;
+        }
+        // #517: a missing receipt leaves the first outcome uncertain.
+        // Answer on the ordinary duplicate path without starting an executor.
+        if (priorRidReply === undefined && mutation && typeof msg.retry_of === "string" && msg.retry_of) {
+          priorRidReply = {
+            rid: msg.rid,
+            ok: false,
+            error: "Original outcome unknown. No matching retry receipt remains. Nothing was repeated. " +
+              "Check the live workflow or queue history before issuing a new command.",
+          };
         }
         // #2003 — a hung READ must not pin retries. The ledger joins an in-flight
         // original so a mutation cannot land twice (#517/#694). graph_outline cannot
@@ -30411,7 +30416,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // mark cannot be told apart from one belonging to a connection that has since been
         // retired — see deliverReply.
         const inFlightMark = rehelloGate.began(msg.cmd);
-        const settleRid = commandRidLedger.begin(msg.rid, fingerprint, commandEpoch);
+        const settleRid = commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation);
         let reply;
         // #584 — an agent-commanded frontend reload must ACK on this socket
         // before the page navigates and tears that socket down. The callback is

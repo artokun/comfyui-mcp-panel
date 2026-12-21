@@ -2827,6 +2827,15 @@ export function graphCommandMayMutateWorkflow(command) {
   return !READ_ONLY_GRAPH_COMMANDS.has(command);
 }
 
+// An explicit retry asks for the original outcome. Losing the request ID
+// after eviction or restart is not permission to add, remove, queue or save
+// again. Keep pure reads (including workflow_list) live on a cache miss.
+export function requiresMutationReceipt(cmd) {
+  if (typeof cmd !== "string") return false;
+  return (cmd.startsWith("graph_") && graphCommandMayMutateWorkflow(cmd)) ||
+    (cmd.startsWith("workflow_") && cmd !== "workflow_list");
+}
+
 /**
  * #2007 — may a classified graph READ proceed after its stamp names a previous
  * instance of the live canvas?
