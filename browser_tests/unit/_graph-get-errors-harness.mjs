@@ -110,6 +110,7 @@ export async function runProductionGraphGetErrors({
   lastExecFailure,
   lastNodeErrors = null,
   storeNodeErrors = null,
+  getPiniaStore = () => (storeNodeErrors ? { lastNodeErrors: storeNodeErrors } : null),
   scan = async () => null,
   fetchSingleNodeInfo = () => {},
   // The extracted executor's default scan is a no-op test double. Give it a
@@ -173,7 +174,7 @@ export async function runProductionGraphGetErrors({
     findNodeByScopedId,
     // The real validation-map union and the real live-graph correlation, so a
     // production-path test drives the SHIPPED pruning rather than a stub of it.
-    getPiniaStore: () => (storeNodeErrors ? { lastNodeErrors: storeNodeErrors } : null),
+    getPiniaStore,
     combineNodeErrorMaps,
     pruneContradictedNodeErrorMaps,
     coerceMessageText: (value) => String(value ?? ""),

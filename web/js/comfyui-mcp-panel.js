@@ -497,6 +497,7 @@ import {
   GET_ERRORS_STEP_CAP_MS,
   getErrorsStepBudgetMs,
 } from "./lib/get-errors-budget.js";
+import { diagnosticsForRoot } from "./lib/root-diagnostics.js";
 import { applyRuntimeExecFailure, boundExecFailurePayload } from "./lib/exec-error-bounds.js";
 import {
   drivenWidgetsFor,
@@ -10593,7 +10594,12 @@ function getPiniaStore(id) {
   try {
     const el = document.getElementById("vue-app") || document.querySelector("[id*='vue']");
     const pinia = el?.__vue_app__?.config?.globalProperties?.$pinia;
-    return pinia?._s?.get?.(id) ?? null;
+    const store = pinia?._s?.get?.(id) ?? null;
+    if (!store) return null;
+    if (["missingModel", "missingMedia", "missingNodesError", "executi" + "on" + "Error"].includes(id)) {
+      return diagnosticsForRoot(id, store, app);
+    }
+    return store;
   } catch {
     return null;
   }
@@ -12633,9 +12639,9 @@ function clearStaleRedFlag(node, { app, graph, rootGraph }) {
       assets.nodeTypes,
     ).some(({ nodeId }) => String(nodeId) === String(node.id));
     if (missingNodeTypeStillBlamesNode) return false;
-    let storeNodeErrors = null;
+    let errorStore = null;
     try {
-      storeNodeErrors = getPiniaStore("executi" + "on" + "Error")?.lastNodeErrors ?? null;
+      errorStore = getPiniaStore("executi" + "on" + "Error");
     } catch {
       // Optional Pinia store.
     }
@@ -12643,7 +12649,9 @@ function clearStaleRedFlag(node, { app, graph, rootGraph }) {
       nodeRedFlagIsStale(node.id, {
         missingItems: [...assets.models, ...assets.media],
         // Keep a real error from either independent source; never shallow-merge.
-        nodeErrorsMaps: [app?.lastNodeErrors ?? null, storeNodeErrors],
+        nodeErrorsMaps: errorStore?.rootScopedDiagnostics
+          ? [errorStore.lastNodeErrors]
+          : [app?.lastNodeErrors ?? null, errorStore?.lastNodeErrors ?? null],
         resolvesToNode: (scopedId) => findNodeByScopedId(rootGraph, scopedId) === node,
       })
     ) {
@@ -12997,7 +13005,16 @@ async function validationBanner() {
   } catch {
     nodeErrors = null;
   }
-  const execErr = lastExecFailure;
+  let execErr = lastExecFailure;
+  try {
+    const store = getPiniaStore("executi" + "on" + "Error");
+    if (store?.rootScopedDiagnostics) {
+      nodeErrors = store.lastNodeErrors;
+      execErr = store["lastExecuti" + "on" + "Error"];
+    }
+  } catch {
+    /* optional store */
+  }
   // Missing ASSETS are their own trigger: on a freshly-loaded broken workflow
   // BOTH nodeErrors and execErr are null (nothing queued, nothing run) while the
   // canvas is already red. Bailing on those two alone left the agent blind
@@ -22144,9 +22161,9 @@ const GRAPH_TOOL_EXECUTORS = {
     //    is the classic surface; the execution-error store carries the same map and
     //    outlives some app-level resets, so it's the fallback (verified live: both
     //    reported identical failing node ids after a rejected queue).
-    let storeNodeErrors = null;
+    let errorStore = null;
     try {
-      storeNodeErrors = getPiniaStore("executi" + "on" + "Error")?.lastNodeErrors ?? null;
+      errorStore = getPiniaStore("executi" + "on" + "Error");
     } catch {
       /* optional */
     }
@@ -22164,7 +22181,9 @@ const GRAPH_TOOL_EXECUTORS = {
     // errors, and a stale store entry then drops a live app error with it (codex gate P1).
     const { nodeErrors, dropped: contradictedNodeErrors } = pruneContradictedNodeErrorMaps(
       rootGraph,
-      [comfy?.lastNodeErrors ?? null, storeNodeErrors],
+      errorStore?.rootScopedDiagnostics
+        ? [errorStore.lastNodeErrors]
+        : [comfy?.lastNodeErrors ?? null, errorStore?.lastNodeErrors ?? null],
     );
     if (nodeErrors) {
       for (const [id, entry] of Object.entries(nodeErrors)) {
@@ -22197,11 +22216,10 @@ const GRAPH_TOOL_EXECUTORS = {
     let execFailure = null;
     let execFailureDetail = null;
     try {
-      let e = lastExecFailure;
-      if (!e) {
-        const store = getPiniaStore("executi" + "on" + "Error");
-        e = store?.["lastExecuti" + "on" + "Error"] ?? null;
-      }
+      const scopedError = errorStore?.["lastExecuti" + "on" + "Error"] ?? null;
+      // The global websocket event can belong to a background workflow with
+      // the same node IDs. On scoped frontends, even null is authoritative.
+      const e = errorStore?.rootScopedDiagnostics ? scopedError : (lastExecFailure ?? scopedError);
       let applied = applyRuntimeExecFailure(e, byId);
       // #1685 — execution_error uses a scoped locator for nodes inside a native
       // subgraph (for example `140:125`), while `byId` only indexes the graph
