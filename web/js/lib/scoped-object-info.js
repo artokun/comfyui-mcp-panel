@@ -352,13 +352,14 @@ function scopedView(present, covered) {
  * @param {object} opts
  * @param {(route: string) => Promise<any>} opts.fetchApi
  * @param {number} [opts.deadlineMs]  wall clock for the whole set (requests run concurrently)
+ * @param {Map<string, Promise>} [opts.pending]  per-class reads shared only by this group
  * @param {object} [opts.timers]      test seam, same shape `bounded-step.js` takes
  * @returns {Promise<{defs: object|null, covered: string[], reason: string}>}
  *   `defs` is non-null ONLY when EVERY requested type was answered definitively.
  */
 export async function fetchTypeScopedObjectInfo(
   types,
-  { fetchApi, deadlineMs = SCOPED_OBJECT_INFO_DEADLINE_MS, timers } = {},
+  { fetchApi, deadlineMs = SCOPED_OBJECT_INFO_DEADLINE_MS, timers, pending } = {},
 ) {
   const wanted = [];
   const seen = new Set();
@@ -404,9 +405,17 @@ export async function fetchTypeScopedObjectInfo(
     };
   }
 
+  // One response body may only be consumed once. Share its decoded verdict
+  // inside the physical whole read, keeping each caller's own deadline and
+  // its own exact set of classes. There is no cross-request cache here.
+  const read = type => {
+    if (!pending) return readOneType(type, fetchApi);
+    if (!pending.has(type)) pending.set(type, readOneType(type, fetchApi));
+    return pending.get(type);
+  };
   const TIMED_OUT = Symbol("scoped-object-info-timeout");
   const settled = await withTimeout(
-    Promise.all(wanted.map((t) => readOneType(t, fetchApi))).then(
+    Promise.all(wanted.map(read)).then(
       (value) => ({ value }),
       (err) => ({ err }),
     ),

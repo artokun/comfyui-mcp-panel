@@ -42,6 +42,7 @@ export function createVerifiedNodeDefCache() {
   // The cache supplies one token per physical request. A joined read is still
   // cached evidence, but a peer accepting that SAME reply is not a refresh.
   const accepted = new WeakMap();
+  const scopedReads = new WeakMap();
 
   function dropEntries() {
     entries.clear();
@@ -51,6 +52,30 @@ export function createVerifiedNodeDefCache() {
   return {
     generation() {
       return generation;
+    },
+
+    // All callers of one failed whole read share their individual class
+    // probes. Retire older per-class and whole proofs once per observed class.
+    // Only invalidations performed by this group advance its own generation.
+    scopedGroup(observation, epoch) {
+      const existing = observation && scopedReads.get(observation);
+      if (existing) return existing;
+      let expected = generation;
+      const observed = new Set();
+      const group = {
+        pending: new Map(),
+        current: currentEpoch => epoch === currentEpoch && expected === generation,
+        accept(classType) {
+          if (expected !== generation || observed.has(classType)) return false;
+          observed.add(classType);
+          entries.delete(classType);
+          generation += 1;
+          expected = generation;
+          return true;
+        },
+      };
+      if (observation) scopedReads.set(observation, group);
+      return group;
     },
 
     observeWhole({ observation, issued, epoch, currentEpoch, provenance, hasDefs, authoritativeEmpty }) {

@@ -738,6 +738,7 @@ function buildShippedOracle({
      let oracleFailures = [];
      let snapshotIneligibility = "";
      let scopedReadLicensed = false;
+     let scopedGroup = null;
      let setWidgetSchemaFromSnapshot = null;
      let setWidgetSchemaProvenance = () => "none";
      const comfyBackendIsDown = () => comfyBackendSocketDown;
@@ -1712,5 +1713,39 @@ test("#2281 a separate refresh or reconnect still retires every caller sharing t
     await Promise.all(clients.map(o => o.getFreshObjectInfo()));
     for (const o of clients) assert.match(o.readProvenance(), /^(retired|reconnected)$/, during);
     assert.equal(snapshot.peek().held, false);
+  }
+});
+
+test("#2280 a pre-response browser fetch failure licenses only a new LIVE class probe", async () => {
+  const fail = async () => { throw new TypeError("Failed to fetch"); };
+  const api = { getNodeDefs: fail, fetchApi: fail };
+  const outcome = await fetchWholeObjectInfo({ ...api, deadlineMs: 2000 });
+  assert.equal(noBackendAnswerEstablished(outcome.outcomes), false);
+  assert.equal(noBackendAnswerEstablished(outcome.outcomes, { freshTypeProbe: true }), true);
+  const snapshot = createObjectInfoSnapshot();
+  snapshot.record(SCHEMA, {
+    observedAtEpoch: 5, currentEpoch: 5, observedAtGeneration: 0, currentGeneration: 0, whole: true,
+  });
+  assert.equal(snapshot.peek().held, true);
+  const o = buildShippedOracle({ api, snapshot, epoch: 5 });
+  assert.equal(await o.getFreshObjectInfo(), null);
+  assert.equal(o.readScopedLicence(), true);
+  assert.equal(o.readProvenance(), "none");
+});
+
+test("#2280 a response, even an unreadable body, cannot be overridden by a narrower probe", async () => {
+  const fail = async () => { throw new TypeError("Failed to fetch"); };
+  for (const fetchApi of [
+    async () => ({ ok: true, status: 200, json: fail }),
+    async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    async () => ({ ok: false, status: 403 }),
+    async () => { throw new TypeError("Failed to fetch this package"); },
+    async () => { throw new Error("Failed to fetch"); },
+  ]) {
+    const o = buildShippedOracle({
+      api: { getNodeDefs: fail, fetchApi }, snapshot: createObjectInfoSnapshot(), oracleDeadlineMs: 2000,
+    });
+    assert.equal(await o.getFreshObjectInfo(), null);
+    assert.equal(o.readScopedLicence(), false, String(fetchApi));
   }
 });
