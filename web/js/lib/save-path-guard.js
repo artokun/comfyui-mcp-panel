@@ -84,7 +84,56 @@
 // Dependency-light: path normalization is imported; the store reads stay in the caller.
 // Unit-testable with plain fixtures.
 
-import { normalizedWorkflowPath } from "./workflow-chat-identity.js";
+import { normalizedWorkflowPath, sameWorkflowObject } from "./workflow-chat-identity.js";
+
+/**
+ * mcp#2914. The native store copies the source JSON verbatim except for a
+ * fresh graph id. Give that new, unloaded record its own panel identity before
+ * openWorkflow reads it. Never infer ownership from the active path at save
+ * time. An in-place write may still be a stale canvas from another tab.
+ *
+ * Returns the identity to cache on the copy only. No disk writes, path aliases
+ * or source edits. A temporary source is a first save and keeps its identity.
+ */
+export function stampNativeSaveAsCopy(source, copy, destinationPath, newUuid = () => crypto.randomUUID()) {
+  try {
+    if (!source || !copy || sameWorkflowObject(source, copy)) return null;
+    if (source.isPersisted !== true || source.isTemporary === true) return null;
+    if (copy.isTemporary !== true || copy.isPersisted !== false || copy.changeTracker) return null;
+    const dest = normalizedWorkflowPath(destinationPath);
+    const from = normalizedWorkflowPath(source.path);
+    if (!dest || !from || dest === from || copy.path !== destinationPath) return null;
+    const content = copy.content;
+    if (typeof content !== "string" || content !== copy.originalContent) return null;
+    const state = JSON.parse(content);
+    const meta = state?.extra?.comfyui_mcp;
+    if (!meta || typeof meta.workflow_uuid !== "string" || !meta.workflow_uuid) return null;
+    const original = source.activeState;
+    if (!Array.isArray(original?.nodes) || typeof state.id !== "string" || !state.id || state.id === original.id) {
+      return null;
+    }
+    // Prove this is the clone the store just made. Compare before touching
+    // either field and preserve every other property, including extension data.
+    if (JSON.stringify({ ...state, id: original.id }) !== JSON.stringify(original)) return null;
+    const uuid = newUuid();
+    if (typeof uuid !== "string" || !uuid || uuid === meta.workflow_uuid) return null;
+    meta.workflow_path = destinationPath;
+    meta.workflow_uuid = uuid;
+    const stamped = JSON.stringify(state);
+    try {
+      copy.content = stamped;
+      copy.originalContent = stamped;
+      if (copy.content === stamped && copy.originalContent === stamped) return uuid;
+    } catch {
+      // Unknown or read-only store. Restore any partial assignment below.
+    }
+    try { copy.content = content; } catch {}
+    try { copy.originalContent = content; } catch {}
+  } catch {
+    // Unsupported record shape. The ordinary save guard still applies.
+  }
+  return null;
+}
 
 export const SAVE_PATH_GUARD_REASON = Object.freeze({
   STAMPED_PATH_FOREIGN: "stamped_path_foreign",
@@ -214,13 +263,10 @@ export function workflowSaveRefusalError(verdict) {
       `"${stamped}" (extra.comfyui_mcp.workflow_path), which is a different workflow that ` +
       `still exists. Writing it would replace that file's content with a graph that does not ` +
       `belong to it — this is the #1667 stale-canvas data-loss guard, and NOTHING was written. ` +
-      `Either this tab's canvas is stale (mounted from another workflow — reload the file from ` +
-      `disk before losing it), or you deliberately built this content under a copied identity. ` +
-      `If the canvas uuid already matches this tab, persist by restamping extra.comfyui_mcp.workflow_path ` +
-      `to "${dest}" — that rebind does not require a clean restore of ImpactSwitch nodes that throw ` +
-      `findInputSlot and stay at construction defaults. Do NOT open-then-restore as the only path: ` +
-      `panel_open_workflow can report identity match, leave those nodes unrestored, and then forbid ` +
-      `save (panel#2194). If the canvas uuid does NOT match this tab, fail closed — that is a ` +
-      `foreign graph and must not overwrite "${dest}".`,
+      `If you deliberately copied this workflow, keep this tab open and use File > Save As ` +
+      `with a new, unused name to preserve your edits. Check the copy before closing this tab. ` +
+      `The canvas may be stale. Do not overwrite the original or reload unsaved edits. ` +
+      `The panel can repair a matching UUID by restamping extra.comfyui_mcp.workflow_path. ` +
+      `For mismatched identities, fail closed. Only use panel_open_workflow after protecting your edits.`,
   );
 }

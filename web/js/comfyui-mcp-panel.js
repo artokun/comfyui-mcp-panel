@@ -220,6 +220,7 @@ import {
 import {
   decideWorkflowSaveVerdict,
   rebindForeignStampIfIdentityMatches,
+  stampNativeSaveAsCopy,
   workflowSaveRefusalError,
 } from "./lib/save-path-guard.js";
 import {
@@ -5159,7 +5160,13 @@ function installSavePathGuard(appRef) {
           }
           throw workflowSaveRefusalError(verdict);
         }
-        return origSaveAs(sourceWf, destPath, ...rest);
+        const copy = origSaveAs(sourceWf, destPath, ...rest);
+        // Both native and panel Save As share this store boundary. Keep the
+        // alias unpublished until persistence, even when the store will open
+        // the copy immediately. First saves and ordinary unstamped files pass through.
+        const copyUuid = stampNativeSaveAsCopy(sourceWf, copy, destPath);
+        if (copyUuid) setWorkflowObjectUuid(copy, copyUuid);
+        return copy;
       };
     } else {
       // Disclosed, never silent — the same rule the missing-store branch above follows.

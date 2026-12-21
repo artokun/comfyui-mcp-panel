@@ -36,6 +36,7 @@ import { dirname, join } from "node:path";
 import {
   decideWorkflowSaveVerdict,
   rebindForeignStampIfIdentityMatches,
+  stampNativeSaveAsCopy,
   workflowSaveRefusalError,
   SAVE_PATH_GUARD_REASON,
 } from "../../web/js/lib/save-path-guard.js";
@@ -144,6 +145,7 @@ test("#1667 the refusal names both paths, states NOTHING was written, and names 
   // Honesty pin: the message must present the two readings, not assert one cause.
   assert.match(err.message, /stale/);
   assert.match(err.message, /deliberately/);
+  assert.match(err.message, /File > Save As.*new, unused name/);
   // #2194 — open-then-restore is no longer the only recovery; a matching uuid
   // restamps the nested path without requiring ImpactSwitch configure to succeed.
   assert.match(err.message, /restamping extra\.comfyui_mcp\.workflow_path/);
@@ -238,6 +240,8 @@ function buildInstaller() {
     "sameWorkflowObject",
     "decideWorkflowSaveVerdict",
     "rebindForeignStampIfIdentityMatches",
+    "stampNativeSaveAsCopy",
+    "setWorkflowObjectUuid",
     "workflowSaveRefusalError",
     "workflowObjectUuid",
     "activeWorkflowRef",
@@ -260,6 +264,8 @@ function buildInstaller() {
         sameWorkflowObject,
         decideWorkflowSaveVerdict,
         rebindForeignStampIfIdentityMatches,
+        stampNativeSaveAsCopy,
+        (wf, uuid) => { wf.uuid = uuid; },
         workflowSaveRefusalError,
         (wf) => wf?.uuid ?? null,
         () => activeWorkflow,
@@ -731,7 +737,7 @@ test("#1563 r4 WIRING: the guard is installed on the COPY point, from the source
     "and it must be the same predicate, not a re-derived one",
   );
   const throwAt = body.indexOf("throw workflowSaveRefusalError(verdict);");
-  const callAt = body.indexOf("return origSaveAs(");
+  const callAt = body.indexOf("const copy = origSaveAs(");
   assert.ok(throwAt > 0 && callAt > throwAt, "the refusal must precede the copy");
 });
 
@@ -1045,4 +1051,73 @@ test("#2133 WIRING: conjunct 1 is a DISJUNCTION at the call site, not a rewritte
   assert.ok(frozenAt > 0, "the frozen snapshot must still exist");
   assert.ok(conjunct1At > frozenAt, "conjunct 1 must read the frozen snapshot");
   assert.ok(conjunct2At > conjunct1At, "and conjunct 2 must still gate the refusal after it");
+});
+
+function nativeCopy() {
+  const path = "workflows/Folder/Original.json";
+  const state = {
+    id: "graph-A", nodes: [{ id: 9, widgets_values: [512] }],
+    extra: { comfyui_mcp: { workflow_path: path, workflow_uuid: "source", note: "keep" }, view: {} },
+  };
+  const content = JSON.stringify({ ...state, id: "graph-B" });
+  return {
+    source: { path, isPersisted: true, isTemporary: false, activeState: state },
+    copy: { path: "workflows/Folder/Copy.json", isPersisted: false, isTemporary: true, content, originalContent: content },
+  };
+}
+
+test("mcp#2914 the store forks only the copy and never writes or changes the source", () => {
+  const { source, copy } = nativeCopy();
+  const before = structuredClone(source);
+  const store = { saveAs: () => copy, saveWorkflow() { assert.fail("no save should run"); } };
+  buildInstaller().buildInstaller()({ extensionManager: { workflow: store } });
+  const result = store.saveAs(source, copy.path);
+  assert.equal(result, copy);
+  assert.deepEqual(source, before);
+  assert.equal(copy.content, copy.originalContent);
+  const state = JSON.parse(copy.content);
+  assert.equal(state.id, "graph-B");
+  assert.deepEqual(state.nodes, source.activeState.nodes);
+  assert.ok(copy.uuid);
+  assert.notEqual(copy.uuid, "source");
+  assert.deepEqual(state.extra, {
+    comfyui_mcp: { workflow_path: copy.path, workflow_uuid: copy.uuid, note: "keep" }, view: {},
+  });
+});
+
+test("mcp#2914 a stale ancestor stamp can be rescued by making a new, independently named copy", () => {
+  const { source, copy } = nativeCopy();
+  source.path = "workflows/Another copy.json";
+  assert.equal(stampNativeSaveAsCopy(source, copy, copy.path, () => "new"), "new");
+  assert.equal(JSON.parse(copy.content).extra.comfyui_mcp.workflow_path, copy.path);
+  assert.equal(source.activeState.extra.comfyui_mcp.workflow_path, "workflows/Folder/Original.json");
+});
+
+test("mcp#2914 no identity is inferred for a first save, existing file, changed graph or unsupported record", () => {
+  for (const alter of [
+    ({ source }) => { source.isTemporary = true; source.isPersisted = false; },
+    ({ copy }) => { copy.isPersisted = true; },
+    ({ copy }) => { copy.isTemporary = false; },
+    ({ source, copy }) => { source.path = copy.path; },
+    ({ copy }) => { copy.changeTracker = {}; },
+    ({ copy }) => { copy.content = "{}"; },
+    ({ copy }) => { copy.content = copy.originalContent = "{"; },
+    ({ source }) => { source.activeState.id = "graph-B"; },
+    ({ source }) => { source.activeState.nodes[0].widgets_values[0] = 1024; },
+    ({ copy, source }) => {
+      delete source.activeState.extra.comfyui_mcp;
+      copy.content = copy.originalContent = JSON.stringify({ ...source.activeState, id: "graph-B" });
+    },
+    ({ copy }) => { Object.defineProperty(copy, "originalContent", { writable: false }); },
+  ]) {
+    const fixture = nativeCopy();
+    alter(fixture);
+    const before = JSON.stringify(fixture);
+    assert.equal(stampNativeSaveAsCopy(fixture.source, fixture.copy, fixture.copy.path), null, String(alter));
+    assert.equal(JSON.stringify(fixture), before, "a rejected or partial stamp must leave both records alone");
+  }
+  const { source, copy } = nativeCopy();
+  assert.equal(stampNativeSaveAsCopy(source, copy, "workflows/Wrong.json"), null);
+  assert.equal(stampNativeSaveAsCopy(source, copy, copy.path, () => "source"), null);
+  assert.equal(stampNativeSaveAsCopy(source, copy, copy.path, () => { throw new Error("unavailable"); }), null);
 });
