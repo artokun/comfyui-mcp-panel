@@ -212,7 +212,11 @@ function finishEntry(state, entry) {
   }));
   for (const record of shallowToDeep(liveRecords)) {
     const widget = resolveWidget(record);
-    if (Object.is(widget.value, record.queueValue)) {
+    const current = widget.value;
+    // Do not replay an unchanged live value. On older frontends even mp4 → mp4
+    // rebuilds SaveVideo's codec as "auto" and detaches format.codec.encoding.
+    // That can erase a concurrent encoding edit or fail this very restore.
+    if (Object.is(current, record.queueValue) && !Object.is(current, record.value)) {
       widget.value = copyStoredValue(record.value);
     }
   }
