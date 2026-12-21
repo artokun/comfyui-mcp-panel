@@ -104,17 +104,14 @@ test("#988 the note fires ONLY for the reported combination", () => {
 
 test("#988 the note names the nodes, the cause, and the two things that DO work", () => {
   const note = scopedBatchSeedNote(findRepeatingControlWidgets([ksampler(42, "randomize")]), 3);
-  assert.match(note, /^THIS BATCH WILL REUSE THE SAME/, "the consequence first");
+  assert.match(note, /may reuse values/, "the warning describes a risk on unknown frontends");
+  assert.doesNotMatch(note, /will reuse/i, "an unobserved control cannot prove repetition");
   assert.match(note, /node 42 \(KSampler\) seed=randomize/, "which widget on which node");
   assert.match(note, /1\.48\.7/, "attributes the behaviour to the build it was measured on");
   assert.match(note, /batch_count:1/, "workaround one");
   assert.match(note, /drop to_node_id/, "workaround two");
-  // Two claims it must NOT make.
-  assert.match(note, /not something the panel chose/, "the cause is the frontend queue loop");
-  // codex: the scan is workflow-wide but the run is scoped, so the claim is conditional.
-  assert.match(note, /any of these controls its scope actually reaches/, "conditional, not absolute");
-  assert.match(note, /ALREADY QUEUED/, "and it does not pretend the caller can still prevent it");
-  assert.match(note, /does not rewrite your values/, "and the panel says what it declined to do");
+  assert.match(note, /outside this branch/, "the scan is workflow-wide but the run is scoped");
+  assert.match(note, /already queued/, "check the existing queue before retrying");
 });
 
 test("#988 the note caps its list but says how many it left out", () => {
@@ -1016,7 +1013,7 @@ test("#1998 P1-2 CALL SITE: the #988 warning is subtracted by ATTRIBUTED widgets
   );
   assert.match(
     src,
-    /driveControlHooksAcrossScopedBatch\(inScope \?\? \[\], \{ batchCount: batch \}\)/,
+    /driveControlHooksAcrossScopedBatch\(inScope \?\? \[\], \{ batchCount: batch, allNodes \}\)/,
     "the drive cannot attribute anything without the batch size",
   );
 });
@@ -1158,4 +1155,70 @@ test("#1998 r2 P1-A the passthrough is what ignores a foreign run — not merely
   assert.equal(o.attributable, false, "an unscoped queue is provably not the run we override");
   assert.equal(o.advanced, false);
   assert.equal(drive.attributedWidgets().size, 0, "and it may not silence #988's warning");
+});
+
+// Frontend 1.61 still passes the flag to widgets, but its built-in value
+// control ignores the flag and advances on partial calls as well.
+function modernControl(id, phase = "afterQueued") {
+  const node = controlledSeedNode(id, "increment");
+  const [seed, control] = node.widgets;
+  control.beforeQueued = () => {};
+  control.afterQueued = () => {};
+  control[phase] = () => { seed.value += 1; };
+  return node;
+}
+
+for (const phase of ["beforeQueued", "afterQueued"]) {
+  test(`#1998 a frontend ignoring isPartialExecution only advances the requested branch at ${phase}`, () => {
+    const inside = modernControl(3, phase);
+    const outside = modernControl(13, phase);
+    const nodes = [inside, outside];
+    const original = outside.widgets[1][phase];
+    const drive = driveControlHooksAcrossScopedBatch([inside], { batchCount: 4, allNodes: nodes });
+    const posted = queueBatch(nodes, { batchCount: 4, isPartialExecution: true, readNodeId: 13 });
+    assert.deepEqual(posted, [12345, 12345, 12345, 12345]);
+    assert.equal(inside.widgets[0].value, 12349);
+    assert.equal(outside.widgets[0].value, 12345);
+    assert.deepEqual(drive.observe().map((o) => o.node_id), ["3"]);
+    assert.deepEqual([...drive.attributedWidgets()], [inside.widgets[1]]);
+    queueBatch(nodes, { batchCount: 1, isPartialExecution: false });
+    assert.equal(outside.widgets[0].value, 12346, "unscoped queues still advance");
+    drive.restore();
+    assert.equal(outside.widgets[1][phase], original);
+    queueBatch(nodes, { batchCount: 1, isPartialExecution: true });
+    assert.equal(outside.widgets[0].value, 12347, "the next native queue uses its own behavior");
+  });
+}
+
+test("#1998 single previews preserve the visible seed without suppressing other pack hooks", () => {
+  const node = modernControl(3);
+  let calls = 0;
+  node.widgets.push({ beforeQueued() { calls++; }, afterQueued() { calls++; } });
+  const drive = driveControlHooksAcrossScopedBatch([], { batchCount: 1, allNodes: [node] });
+  queueBatch([node], { batchCount: 1, isPartialExecution: true });
+  drive.restore();
+  assert.equal(node.widgets[0].value, 12345);
+  assert.equal(calls, 2);
+  assert.deepEqual(drive.observe(), []);
+});
+
+test("#1998 a read-only phase cannot leave a half-installed hook", () => {
+  const node = modernControl(3, "beforeQueued");
+  const control = node.widgets[1];
+  const before = control.beforeQueued;
+  Object.defineProperty(control, "afterQueued", { writable: false });
+  const drive = driveControlHooksAcrossScopedBatch([], { batchCount: 1, allNodes: [node] });
+  assert.equal(control.beforeQueued, before);
+  drive.restore();
+});
+
+test("#1998 one shared control is wrapped and advanced once", () => {
+  const node = modernControl(3);
+  const same = { ...node, id: 4 };
+  const drive = driveControlHooksAcrossScopedBatch([node], { batchCount: 2, allNodes: [same, node] });
+  queueBatch([node], { batchCount: 2, isPartialExecution: true });
+  drive.restore();
+  assert.equal(node.widgets[0].value, 12347);
+  assert.equal(drive.observe().length, 1);
+  assert.equal(drive.observe()[0].attributable, true);
 });

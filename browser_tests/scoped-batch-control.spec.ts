@@ -89,14 +89,15 @@ async function interceptPrompts(page: import('@playwright/test').Page): Promise<
 }
 
 async function readPosted(page: import('@playwright/test').Page): Promise<Posted[]> {
-  return page.evaluate((ksId) => {
+  return page.evaluate(({ ksId, target }) => {
     const posted = (window as any).__posted1998 ?? []
     ;(window as any).__restore1998?.()
     return posted.map((b: any) => ({
       seed: b?.prompt?.[ksId]?.inputs?.seed,
-      scoped: Array.isArray(b?.partial_execution_targets) && b.partial_execution_targets.length > 0
+      scoped: Array.isArray(b?.partial_execution_targets) && b.partial_execution_targets.length === 1 &&
+        String(b.partial_execution_targets[0]) === String(target)
     }))
-  }, KSAMPLER_ID)
+  }, { ksId: KSAMPLER_ID, target: SAVE_IMAGE_ID })
 }
 
 async function runScopedBatch(
@@ -171,9 +172,7 @@ test('mcp#1998 a scoped batch of ONE leaves ComfyUI_frontend #8774 alone', async
   expect(posted[0].seed, 'a single scoped preview must submit exactly the visible seed').toBe(
     START_SEED
   )
-  // …and the widget must be untouched afterwards: upstream disables the control for a
-  // partial execution so iterating on one branch does not churn the seed, and that is
-  // only overridden for a batch.
+  // A single preview must leave the visible seed alone on both frontends.
   const after = await page.evaluate((ksId) => {
     const app = (window as any).app
     const ks = app.rootGraph._nodes.find((n: any) => String(n.id) === ksId)
@@ -230,19 +229,21 @@ test('mcp#1998 the drive stops at the scope — an OFF-SCOPE control is not touc
         .find((n: any) => String(n.id) === id)
         ?.widgets.find((w: any) => w.name === 'seed')?.value
     return {
+      targets: posted.map((b: any) => b?.partial_execution_targets?.map(String)),
       inScope: posted.map((b: any) => b?.prompt?.['3']?.inputs?.seed),
       offScope: posted.map((b: any) => b?.prompt?.['13']?.inputs?.seed),
       offScopeWidget: widget('13')
     }
   })
 
+  expect(seen.targets).toEqual(Array.from({ length: 4 }, () => [String(SAVE_IMAGE_ID)]))
   expect(seen.inScope, 'the branch that RUNS still advances').toEqual([
     707000, 707001, 707002, 707003
   ])
   expect(
-    new Set(seen.offScope).size,
+    seen.offScope,
     `a branch outside the scope must be submitted unchanged, got ${JSON.stringify(seen.offScope)}`
-  ).toBe(1)
+  ).toEqual([808000, 808000, 808000, 808000])
   expect(seen.offScopeWidget, 'and its widget must not have been mutated at all').toBe(808000)
 
   // GATE P1-2, from the same run: node 13 was never armed, so #988's repetition warning
@@ -253,4 +254,27 @@ test('mcp#1998 the drive stops at the scope — an OFF-SCOPE control is not touc
     JSON.stringify(reply?.result?.batch_controls ?? []),
     'and the drive must not claim it'
   ).not.toContain('"node_id":"13"')
+})
+
+test('#2169 a legacy two-argument API wrapper cannot expand a scoped run', async ({
+  page, panel, mockBridge,
+}) => {
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await loadFixtureGraph(page, 'fixed')
+  await interceptPrompts(page)
+  await page.evaluate(() => {
+    const app = (window as any).app
+    const api = (window as any).comfyAPI.api.api
+    const queue = app.queuePrompt.bind(app)
+    const send = api.queuePrompt.bind(api)
+    app.queuePrompt = (...args: any[]) => queue(...args)
+    api.queuePrompt = (number: number, prompt: unknown) => send(number, prompt)
+  })
+  const reply = await mockBridge.command('graph_run', { to_node_id: SAVE_IMAGE_ID }, 45_000)
+  const posted = await readPosted(page)
+  expect(reply.ok, JSON.stringify(reply)).toBeTruthy()
+  expect(posted).toEqual([{ seed: START_SEED, scoped: true }])
 })

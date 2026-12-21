@@ -21255,9 +21255,8 @@ const GRAPH_TOOL_EXECUTORS = {
     // between the items of a PARTIAL execution, so every item after the first is an
     // identical prompt it answers from cache.
     //
-    // Reported, not repaired: rewriting the values would mean re-deriving the
-    // frontend’s widget semantics on the one path where the panel already has to
-    // patch the request body.
+    // Keep the warning for controls the scoped hook driver cannot attribute.
+    // Values are computed by the frontend's own widget callbacks.
     let repeatingControls = [];
     if (partialTargets && batch > 1) {
       try {
@@ -21382,35 +21381,16 @@ const GRAPH_TOOL_EXECUTORS = {
       // undefined`), so every item after the first is a cache hit that returns the
       // FIRST output file - and panel_run reported N successes for one render.
       //
-      // Separating the dispatches does not help: MEASURED on frontend 1.49.6, four
-      // separate `queuePrompt(0, 1, scope)` calls posted the same seed four times,
-      // exactly like one `queuePrompt(0, 4, scope)`. The refusal keys on the scope,
-      // not on the batch position. So the ONE thing that can vary the value is the
-      // flag, and that is the only thing this changes: the control widgets' OWN
-      // hooks run with `isPartialExecution: false` and ComfyUI computes every value
-      // itself - which is why `fixed` still repeats (its own `mode === "fixed"`
-      // returns undefined) and increment/decrement need no panel arithmetic.
-      //
-      // ONLY for batch > 1. A single scoped preview keeps #8774's behaviour exactly:
-      // the user iterating on one branch does not want their seed churned.
-      //
-      // SCOPED TO THE RUN, not to the workflow (gate P1-1). Arming every node advanced
-      // controls on branches this run never executes — MEASURED: a batch scoped to node 9
-      // walked an unrelated KSampler's seed 808000 -> 808004 and reported it as advanced.
-      // That is a silent wrong-target mutation, and it contradicts the very reason for
-      // overriding #8774: the user asked for N renders OF THE SCOPE THEY NAMED.
-      //
-      // `nodesInPartialExecutionScope` returns null when the scope cannot be PROVEN, and
-      // null arms nothing: the batch then repeats exactly as ComfyUI ships it and #988's
-      // warning stands (see the skip below). Never an approximation of the node set.
+      // 1.49 honors the partial flag and repeats the visible seed. On 1.61
+      // the queue still passes that flag but native controls advance on every
+      // branch. Advance only proven upstream controls of a multi-item request.
+      // A single preview or an unprovable scope keeps all visible seeds.
       let controlDrive = null;
       try {
         const inScope =
           batch > 1 ? nodesInPartialExecutionScope(rootGraph, preflightPrompt, partialTargets) : [];
-        // `batchCount` is what lets the drive PROVE the hook calls it observed were its
-        // own: owning the batch means exactly 2 x batchCount invocations. Without it the
-        // drive attributes nothing, which is the fail-closed default (gate r2 P1-A).
-        controlDrive = driveControlHooksAcrossScopedBatch(inScope ?? [], { batchCount: batch });
+        const allNodes = collectAllGraphs(rootGraph).flatMap((g) => g?._nodes ?? []);
+        controlDrive = driveControlHooksAcrossScopedBatch(inScope ?? [], { batchCount: batch, allNodes });
       } catch {
         controlDrive = null; /* the run must survive a failure to arm the drive */
       }

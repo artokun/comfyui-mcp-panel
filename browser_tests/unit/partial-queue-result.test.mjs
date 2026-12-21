@@ -48,7 +48,7 @@ test("#1998: attachControlRepetitionNote attaches repeating_controls_note when c
   // The KEY assertion: repeating_controls_note MUST be in the result
   assert.ok("repeating_controls_note" in result, "repeating_controls_note field must be attached");
   assert.ok(result.repeating_controls_note, "repeating_controls_note must not be empty");
-  assert.match(String(result.repeating_controls_note), /BATCH WILL REUSE/, "note must mention seed repetition");
+  assert.match(String(result.repeating_controls_note), /batch may reuse values/i, "note must mention seed repetition");
   assert.deepEqual(result.repeating_controls, repeatingControls, "repeating_controls must also be attached");
 });
 
