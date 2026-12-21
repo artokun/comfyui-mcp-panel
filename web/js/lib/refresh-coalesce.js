@@ -222,7 +222,11 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
       announceBeforeLocalWork = resolve;
     });
     let announced = false;
+    // The in-flight slot spans both the catalog request and canvas work.
+    // Only the network portion can overlap an independent workflow list.
+    let fetchingAt = null;
     const runControl = {
+      beginCatalogFetch: (epoch) => { fetchingAt = epoch; },
       beforeLocalWork: () => {
         if (!announced) {
           announced = true;
@@ -264,6 +268,7 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
         }
         return result;
       } finally {
+        fetchingAt = null;
         // Clear the slot only if it still points at THIS run (a later run may have
         // already replaced it).
         if (getInFlight() === p) setInFlight(null);
@@ -316,6 +321,8 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
       hasSuccessor,
     };
     handle.attachNextCompletion = attachNextCompletion;
+    p.isFetchingAt = (epoch) =>
+      Number.isInteger(epoch) && fetchingAt === epoch && !announced && !deferredCompletion && !hasSuccessor();
     p.beforeLocalWork = beforeLocalWork;
     p.requestEarlyYield = requestEarlyYield;
     p.result = earlyResult;

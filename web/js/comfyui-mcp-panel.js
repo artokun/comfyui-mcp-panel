@@ -2218,6 +2218,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       typeof a.reloadNodeDefs === "function" && a.reloadNodeDefs.length === 1;
     let nativeReloadDefs = null;
     if (!defs && typeof api?.getNodeDefs === "function") {
+      runControl?.beginCatalogFetch?.(runStartedAtEpoch);
       // #954 — retry a TRANSIENT failure. A refresh issued just after a restart-related
       // operation landed in a reconnect window and came back
       // `object_info_fetch_failed / "Failed to fetch"` while other reads succeeded moments
@@ -5953,6 +5954,35 @@ function liveWorkflowListActive() {
     active,
     activeIdentity: active ? establishedWorkflowReplyIdentity(active) : null,
   };
+}
+
+// mcp#2548 — a slow /object_info fetch does not change the canvas. An
+// already proven workflow can answer the identity probe in this same turn.
+// Registering definitions, rebuilding combos, or restoring a canvas still
+// require the normal reconnect wait. Never mint a UUID for this shortcut.
+function canListDuringCatalogFetch(refresh) {
+  try {
+    if (
+      refresh?.isFetchingAt?.(backendReconnectEpoch) !== true ||
+      postReconnectBindingProofEpoch < backendReconnectEpoch ||
+      tabChannelReadyEpoch !== backendReconnectEpoch ||
+      liveBridgeClient?.isRouteReady?.() !== true
+    ) return false;
+    const { active, activeIdentity } = liveWorkflowListActive();
+    if (!active || !activeIdentity?.uuid || !activeIdentity.routingKey) return false;
+    const tracker = active.changeTracker;
+    if (captureWasSuppressed(tracker)) return false;
+    const { rootGraph } = getGraphCtx();
+    if (!rootGraph || (active.graph && active.graph !== rootGraph)) return false;
+    // Require the tag and tracker to agree already. A graph command's usual
+    // binding check can repair a tag, which would change this read-only probe.
+    return graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: activeIdentity.uuid }) &&
+      graphRootMatchesState({ rootGraph, state: tracker.activeState }) &&
+      refresh === nodeDefRefreshInFlight && sameWorkflowObject(active, activeWorkflowRef()) &&
+      active.changeTracker === tracker;
+  } catch {
+    return false;
+  }
 }
 
 function workflowListReadinessRefusalError(reason) {
@@ -22722,7 +22752,7 @@ const GRAPH_TOOL_EXECUTORS = {
     const reconnectReadinessRequired =
       comfyBackendIsDown() ||
       postReconnectSettleWindow() ||
-      nodeDefRefreshInFlight != null;
+      (nodeDefRefreshInFlight != null && !canListDuringCatalogFetch(nodeDefRefreshInFlight));
     const liveWorkflowListReady = () => {
       if (comfyBackendIsDown() || nodeDefRefreshInFlight != null) return false;
       const { active, activeIdentity } = liveWorkflowListActive();

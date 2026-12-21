@@ -667,3 +667,46 @@ test("#1351: a forced run with nothing in flight is bounded too", async () => {
   assert.ok(Date.now() - started < 400, "force:true is not a way around the bound");
   gate.resolve();
 });
+
+test("mcp#2548 only the current catalog read can overlap workflow identity recovery", async () => {
+  let current = null;
+  const headers = deferred();
+  const registering = deferred();
+  const finished = deferred();
+  const refresh = makeRefreshCoalescer({
+    getInFlight: () => current,
+    setInFlight: (run) => { current = run; },
+    runRegister: async (_, _opts, control) => {
+      control.beginCatalogFetch(4);
+      await headers.promise;
+      await control.beforeLocalWork();
+      registering.resolve();
+      await finished.promise;
+    },
+  });
+  const operation = refresh();
+  const initial = current;
+  assert.equal(initial.isFetchingAt(4), true);
+  assert.equal(initial.isFetchingAt(5), false, "another backend connection must wait");
+  headers.resolve();
+  await registering.promise;
+  assert.equal(initial.isFetchingAt(4), false, "a local rebuild can change the canvas");
+  finished.resolve();
+  await operation;
+  assert.equal(current, null);
+  assert.equal(initial.isFetchingAt(4), false);
+});
+
+test("mcp#2548 preloaded definitions never advertise a pending catalog read", async () => {
+  let current = null;
+  const gate = deferred();
+  const refresh = makeRefreshCoalescer({
+    getInFlight: () => current,
+    setInFlight: (run) => { current = run; },
+    runRegister: async () => { await gate.promise; },
+  });
+  const operation = refresh({ NewNode: {} });
+  assert.equal(current.isFetchingAt(0), false);
+  gate.resolve();
+  await operation;
+});

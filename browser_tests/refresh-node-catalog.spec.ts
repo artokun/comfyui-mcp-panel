@@ -55,3 +55,56 @@ test('manual refresh updates live model choices and keeps the unsaved workflow u
     expect(outline.ok, outline.error).toBe(true)
   }
 })
+
+test('a pending catalog download leaves a proven unsaved workflow identifiable, but an active restore still blocks', async ({
+  page, context, panel, mockBridge
+}) => {
+  test.setTimeout(60000)
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const uuid = await claimFreshCanvas(page, mockBridge)
+  expect(uuid).toBeTruthy()
+  await page.evaluate(() => {
+    const w = window as any
+    const app = w.comfyAPI?.app?.app || w.app
+    const root = app.rootGraph || app.graph
+    root.add((w.LiteGraph || w.comfyAPI.litegraph.LiteGraph).createNode('EmptyLatentImage'))
+    app.extensionManager.workflow.activeWorkflow.changeTracker.captureCanvasState?.()
+  })
+  await settleCanvas(page)
+  await page.waitForTimeout(1700)
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let fetching = false
+  await page.route(/\/object_info(\?.*)?$/, async route => {
+    fetching = true
+    await hold
+    await route.continue()
+  })
+  const setRestoring = (value: boolean) => page.evaluate(flag => {
+    const w = window as any
+    const app = w.comfyAPI?.app?.app || w.app
+    app.extensionManager.workflow.activeWorkflow.changeTracker._restoringState = flag
+  }, value)
+  const refresh = mockBridge.command('refresh_nodes', { workflow_uuid: uuid }, 30000)
+  try {
+    await expect.poll(() => fetching).toBe(true)
+    const listed = await mockBridge.command('workflow_list', {}, 6500)
+    expect(listed.ok, listed.error).toBe(true)
+    expect(listed.result.active.workflow_uuid).toBe(uuid)
+    await setRestoring(true)
+    const busy = await mockBridge.command('workflow_list', {}, 6500)
+    expect(busy.ok).toBe(false)
+    expect(busy.error).toContain('could not verify a live workflow identity')
+  } finally {
+    release()
+    await setRestoring(false)
+  }
+  expect((await refresh).ok).toBe(true)
+  const outline = await mockBridge.command('graph_outline', { workflow_uuid: uuid })
+  expect(outline.ok, outline.error).toBe(true)
+  expect(outline.result.node_count).toBe(1)
+})
