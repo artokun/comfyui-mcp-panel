@@ -8618,7 +8618,12 @@ async function programmaticSave(name) {
   // Either way it is the save transaction's own output, never a later active-canvas read.
   return {
     name: saved || getWorkflowTitle(),
-    producedRecord: details?.activatedRecord || details?.savedRecord || null,
+    // The native store normally resolves void for an in-place save. An
+    // eventual receipt must name the record we actually wrote, even after
+    // the command budget expired. Never adopt a later active tab (#1434).
+    producedRecord: details?.activatedRecord || details?.savedRecord ||
+      (details.mode === "in-place" && preSourcePath && expectWf?.path === preSourcePath &&
+        preSwapUuid && workflowObjectUuid(expectWf) === preSwapUuid ? expectWf : null),
     ...(details.canvasRepainted ? { canvas_repainted: true } : {}),
     ...outcome,
   };

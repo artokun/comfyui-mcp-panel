@@ -581,3 +581,75 @@ test("#1757 recurrence: a lost response whose write DID land is reported as succ
   assert.ok(saved, "read-back proof that the bytes landed is success");
   assert.equal(writes, 1, "must not retry a mutation the probe already found on disk");
 });
+
+for (const outcome of ["miss", "lost", "both replies lost", "landed during rebind", "offline", "changed file", "new edit", "switched", "superseded"]) {
+  test(`#2302 in-place save checks the dispatched snapshot and protects later work: ${outcome}`, async () => {
+    clearRestartConfirmTimeout();
+    const active = persistedTab();
+    active.content = active.originalContent = JSON.stringify({ nodes: [{ id: 1 }] });
+    active.activeState = { nodes: [{ id: 1 }, { id: 2 }] };
+    active.changeTracker.activeState = active.activeState;
+    active.isModified = true;
+    let disk = active.content;
+    const expected = JSON.stringify(active.activeState);
+    let posts = 0;
+    let current = true;
+    const svc = makeStore({
+      active,
+      disk: [active.path],
+      onSaveWorkflow: (wf) => {
+        posts++;
+        wf.content = JSON.stringify(wf.activeState);
+        if (outcome === "lost" || posts === 2) disk = wf.content;
+        if (outcome === "changed file") disk = '{"nodes":[{"id":99}]}';
+        if (outcome === "new edit") wf.activeState.nodes.push({ id: 3 });
+        if (outcome === "switched") svc.activeWorkflow = persistedTab();
+        if (outcome === "superseded") current = false;
+        if (posts === 1 || outcome === "both replies lost") throw failedToFetch();
+      },
+    });
+    const err = await saveAndCatch(svc, undefined, {
+      existsOnDisk: async () => true,
+      operationFence: () => current,
+      readDiskBytes: async () => outcome === "offline" ? null : new TextEncoder().encode(disk),
+      rebindSaveRoute: () => {
+        if (outcome === "landed during rebind") disk = expected;
+      },
+    });
+    const succeeded = ["miss", "lost", "both replies lost", "landed during rebind"].includes(outcome);
+    assert.equal(posts, ["miss", "both replies lost"].includes(outcome) ? 2 : 1);
+    if (succeeded) {
+      assert.equal(err, null);
+      assert.equal(disk, expected);
+      assert.equal(active.originalContent, expected);
+      assert.equal(active.isModified, false);
+    } else {
+      assert.match(err.message, /Failed to fetch/);
+      assert.equal(active.isModified, true);
+      assert.notEqual(disk, expected);
+    }
+  });
+}
+
+test("#1434 in-place completion baselines the posted graph and leaves later edits dirty", async () => {
+  const active = persistedTab();
+  active.content = active.originalContent = '{"nodes":[]}';
+  active.activeState = { nodes: [{ id: 1 }] };
+  active.changeTracker.activeState = active.activeState;
+  const svc = makeStore({
+    active,
+    disk: [active.path],
+    onSaveWorkflow: (wf) => {
+      wf.content = JSON.stringify(wf.activeState);
+      wf.activeState.nodes.push({ id: 2 });
+      // Older frontends reset to the newer canvas on successful completion.
+      wf.changeTracker.initialState = wf.activeState;
+      wf.originalContent = wf.content;
+      wf.isModified = false;
+    },
+  });
+  await saveActiveWorkflow(svc, undefined, { existsOnDisk: async () => true });
+  assert.deepEqual(active.changeTracker.initialState, { nodes: [{ id: 1 }] });
+  assert.equal(active.isModified, true);
+  assert.equal(active.changeTracker.activeState.nodes.length, 2);
+});

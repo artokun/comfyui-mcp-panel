@@ -88,7 +88,11 @@ test("#747 WIRING: BOTH save handlers report the identity, and the FLAG follows 
   assert.ok(saveIdx > 0 && saveAsIdx > saveIdx);
 
   const saveBlock = src.slice(saveIdx, saveAsIdx);
-  const saveAsBlock = src.slice(saveAsIdx, saveAsIdx + 2200);
+  // Stop at the next handler. A fixed character count truncates the final
+  // field in a Windows checkout with CRLF line endings.
+  const end = src.indexOf("\n  },", saveAsIdx);
+  assert.ok(end > saveAsIdx);
+  const saveAsBlock = src.slice(saveAsIdx, end);
 
   // workflow_save is only a Save-As when the outcome says so…
   assert.match(saveBlock, /saveReplyIdentity\([\s\S]*outcome\.saved_as \? replyIdentity : replyIdentity \?\? liveWorkflowListActive\(\)\.activeIdentity/);

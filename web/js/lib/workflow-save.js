@@ -1473,6 +1473,11 @@ export async function saveActiveWorkflow(
     probeSaveLanded,
     existsOnDisk,
     readDiskBytes,
+    stillOwnsSave: () =>
+      svc.activeWorkflow === wf &&
+      normalizePath(wf.path) === currentPath &&
+      normalizeCanvasBinding(canvasBinding, wf) !== "foreign" &&
+      (!operationFence || operationFence({ workflow: wf, targetPath: finalTargetPath }) === true),
   });
   // r10 — thread the save API's own produced record (when it returns one) through
   // details, so the identity carry can prove succession from the replacement
@@ -2394,7 +2399,19 @@ export function explainUserDataStoreFailure(message) {
   );
 }
 
+// Native ComfyWorkflow.save serializes activeState into content before the
+// POST. At entry content still describes the previous file (#2302).
+function activeSaveText(wf) {
+  try {
+    const state = wf?.activeState ?? wf?.changeTracker?.activeState;
+    return state && typeof state === "object" ? JSON.stringify(state) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function saveInPlace(svc, wf, {
+  stillOwnsSave,
   readSaveFailureCause,
   path,
   describeBackendSocket,
@@ -2413,12 +2430,14 @@ async function saveInPlace(svc, wf, {
     throw new Error("workflow save API unavailable on this frontend");
   }
   const write = () => (hasStoreWrite ? svc.saveWorkflow(wf) : wf.save());
-  let expectedText;
+  const expectedText = activeSaveText(wf);
+  let tracker;
+  let baselineText = null;
   try {
-    if (typeof wf?.content === "string" && wf.content) expectedText = wf.content;
-    else if (wf?.activeState != null) expectedText = JSON.stringify(wf.activeState);
+    tracker = wf.changeTracker;
+    if (typeof wf.originalContent === "string") baselineText = wf.originalContent;
   } catch {
-    expectedText = undefined;
+    // Without a baseline the native save can still run once.
   }
   const probe =
     typeof probeSaveLanded === "function"
@@ -2427,6 +2446,7 @@ async function saveInPlace(svc, wf, {
           classifySaveWriteLanded({
             path,
             expectedText,
+            baselineText,
             existsOnDisk,
             readDiskBytes,
           });
@@ -2434,13 +2454,35 @@ async function saveInPlace(svc, wf, {
   try {
     // In-place overwrite of the same graph bytes is idempotent, so one retry
     // after a lost response cannot apply a distinct mutation twice.
-    return await writeWithSameOriginRetry(write, {
+    const record = await writeWithSameOriginRetry(write, {
       rebind: rebindSaveRoute,
       probe,
       recoveredValue: wf,
-      allowUnknownRetry: true,
+      canRetry: () => {
+        try {
+          return stillOwnsSave() &&
+            (typeof probeSaveLanded === "function" ||
+              (expectedText !== null && baselineText !== null &&
+                wf.originalContent === baselineText && activeSaveText(wf) === expectedText));
+        } catch {
+          return false;
+        }
+      },
       url,
     });
+    // Some native stores reset to the live canvas on completion, including
+    // edits made during the POST. Others never update the baseline after a
+    // lost response. Use the committed bytes on the original record only.
+    try {
+      if (expectedText !== null && wf.content === expectedText && wf.changeTracker === tracker &&
+          wf.isPersisted === true && stillOwnsSave() &&
+          (wf.originalContent === baselineText || wf.originalContent === expectedText)) {
+        markCopyPersisted(wf);
+      }
+    } catch {
+      // A missing store getter cannot undo a confirmed write.
+    }
+    return record;
   } catch (err) {
     // #1757 — FIRST, because it is the shape that carries no status at all. A
     // transport failure never produced an HTTP response, so `explainUserDataStoreFailure`

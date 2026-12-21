@@ -79,6 +79,7 @@ test("#1757 classifySaveWriteLanded reports missed / landed / unknown without gu
       path: "workflows/Foo.json",
       existsOnDisk: async () => true,
       expectedText: "{\"nodes\":[]}",
+      baselineText: "{\"nodes\":[1]}",
       readDiskBytes: async () => "{\"nodes\":[1]}",
     }),
     "missed",
@@ -119,4 +120,13 @@ test("#1757 writeWithSameOriginRetry recovers when the probe says the write land
     { probe: async () => "landed", recoveredValue: { path: "workflows/Foo.json" }, afterRestartConfirmTimeout: false },
   );
   assert.deepEqual(recovered, { path: "workflows/Foo.json" });
+});
+
+test("#2302 never retry an unverified outcome, even after a restart timeout", async () => {
+  let writes = 0;
+  await assert.rejects(writeWithSameOriginRetry(async () => {
+    writes++;
+    throw new TypeError("Failed to fetch");
+  }, { probe: async () => "unknown", afterRestartConfirmTimeout: true }), /Failed to fetch/);
+  assert.equal(writes, 1);
 });
