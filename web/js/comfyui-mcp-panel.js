@@ -40063,7 +40063,6 @@ function buildPanel() {
     collapseThinking(s, tr("panel.see_thinking", "See thinking"));
     renderRichText(s.replyEl, s.commitText); // streamed plain text → final markdown
     s.el.classList.remove("streaming");
-    record({ role: "agent", text: s.commitText }); // thinking is ephemeral
     scrollLog();
   }
 
@@ -40073,7 +40072,12 @@ function buildPanel() {
   function commitStream(id, text) {
     const s = streamBubbles.get(id);
     if (!s) return false;
+    if (s.commitText != null) return true;
     s.commitText = stripAgentDirectedBlocks(text);
+    // The say frame commits this message to the displayed conversation now.
+    // A history repaint or chat switch can detach the preview before the next
+    // animation frame. Only rendering should wait for the typewriter.
+    record({ role: "agent", text: s.commitText });
     s.replyTarget = s.commitText; // authoritative — guarantees the typewriter reaches the end
     // CRITICAL: the typewriter (pumpStreams) runs on requestAnimationFrame, which
     // the browser PAUSES in a hidden/background tab. If the user switched away
@@ -40446,6 +40450,7 @@ function buildPanel() {
     releaseChatAudio();
     for (const el of [...log.children]) el.remove();
     streamBubbles.clear(); // drop any in-flight streaming previews (DOM is gone)
+    animating.clear(); // never finish painting a detached preview into another chat
     // Drop live A2UI card handles — their DOM was just removed. Without this,
     // a ui_update against a card from a previous view would silently repaint a
     // DETACHED element (and mutate+persist the background thread's record) while
