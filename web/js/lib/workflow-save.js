@@ -430,15 +430,36 @@ function recordOutcome(details, mode, { sourcePath, targetPath: tPath, copiedFro
   if (sourceExternal !== undefined) details.sourceExternal = sourceExternal;
 }
 
-/** #330 — decide whether to ground (auto-save) the active workflow BEFORE an agent
- *  turn. Grounding must run on EVERY turn that targets an unsaved tab, not only a
- *  brand-new chat: continuing an existing chat inside an unsaved tab still leaves
- *  the user's edits unprotected until they hit disk. `freshChat` is accepted (the
- *  call site has it) but is DELIBERATELY NOT a factor — a future change that
- *  reintroduces a fresh-chat-only gate would flip this contract and fail its test. */
-export function shouldGroundBeforeTurn(wf, { freshChat } = {}) {
-  void freshChat; // intentionally ignored — grounding is per-turn, see #330
-  return needsGrounding(wf);
+// Frontend 1.61 can activate a fresh blank tab when the previous temporary
+// tab is saved. Saving that replacement on every turn repeats the cycle.
+// A stale empty tracker must never hide new live edits, groups or subgraphs.
+function emptyTemporaryCanvas(wf, getRootGraph) {
+  try {
+    const live = getRootGraph?.();
+    const states = [wf?.activeState, wf?.changeTracker?.activeState];
+    if (!states.some(state => Array.isArray(state?.nodes)) && !wf?.isModified) {
+      states.push(wf?.initialState);
+    }
+    let observed = false;
+    for (const state of [...states, live]) {
+      if (!state) continue;
+      const nodes = state === live ? state._nodes ?? state.nodes : state.nodes;
+      if (!Array.isArray(nodes)) return false;
+      if (nodes.length || state.groups?.length || state._groups?.length ||
+          state.definitions?.subgraphs?.length || state.reroutes?.length) return false;
+      observed = true;
+    }
+    return observed;
+  } catch {
+    return false;
+  }
+}
+
+/** #330: protect unsaved edits on both fresh and continued turns.
+ * #2354: skip only a demonstrably empty canvas. Explicit saves are separate. */
+export function shouldGroundBeforeTurn(wf, { freshChat, getRootGraph } = {}) {
+  void freshChat;
+  return needsGrounding(wf) && !emptyTemporaryCanvas(wf, getRootGraph);
 }
 
 /** #330 safety gate: is a per-turn grounding SAVE actually safe to perform?
@@ -468,6 +489,17 @@ export async function groundingIsSafe(wf, existsOnDisk) {
   let exists = null;
   try {
     exists = await existsOnDisk(raw);
+    // After a first save the frontend may expose a workflows-relative path.
+    // A 404 for that spelling says nothing about the canonical userdata file.
+    // Keep this check local to automatic saves: another path's existence
+    // must never serve as permission to overwrite the original.
+    if (exists === false && !isExternalWorkflowPath(raw) && !isUrlDerivedWorkflowPath(raw)) {
+      const path = normalizePath(raw);
+      const canonical = path.startsWith(WORKFLOWS_ROOT + "/") ? path : WORKFLOWS_ROOT + "/" + path;
+      if (!isUnderWorkflowsRoot(canonical)) return false;
+      if (canonical !== raw) exists = await existsOnDisk(canonical);
+    }
+    if (wf.path !== raw || wf.isPersisted === true) return false;
   } catch {
     exists = null; // probe failed ⇒ unknown ⇒ refuse
   }
@@ -536,11 +568,13 @@ const _groundingChain = new Map(); // svc -> tail Promise<void>
  *  fail safe on any gap); this module only guarantees the timing and the inputs. */
 async function groundOnce(
   svc,
-  { existsOnDisk, autoWorkflowName, reconcileSavedCopy, canvasBinding, identityProbe, onGrounded, carryIdentity } = {},
+  { existsOnDisk, autoWorkflowName, reconcileSavedCopy, canvasBinding, identityProbe, onGrounded, carryIdentity, getRootGraph } = {},
 ) {
   try {
     const wf = svc?.activeWorkflow;
     if (!needsGrounding(wf)) return null;
+    // A prior queued turn may have left a blank replacement active (#2354).
+    if (getRootGraph && !shouldGroundBeforeTurn(wf, { getRootGraph })) return null;
     // #847 — probe the identity of the EXACT workflow this transaction is about to save,
     // SYNCHRONOUSLY with reading it, before any await can change what is active.
     //
