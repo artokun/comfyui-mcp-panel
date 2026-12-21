@@ -726,6 +726,7 @@ import {
   trackerExposesCaptureComparator,
   trackerSnapshotBehindCanvas,
 } from "./lib/change-tracker-snapshot.js";
+import { recoverFirstSaveEdit } from "./lib/workflow-first-save.js";
 import { flushSourceCanvasBeforeSwitch } from "./lib/flush-source-before-switch.js";
 import {
   decideLiveCanvasCapture,
@@ -8341,7 +8342,7 @@ async function repaintSaveAsCanvas(copy, targetPath, { canvasFence, firstSaveSta
 // nodes but captureCanvasState still checks a separate canvas owner. The
 // frontend binds it during loadGraphData. Do this only after the first save
 // consumed the temporary tab and the identity carry actually succeeded.
-async function rebindFirstSaveCanvas(savedRecord, uuid, generation) {
+async function rebindFirstSaveCanvas(savedRecord, uuid, generation, source) {
   try {
     if (!savedRecord || !uuid || !_loadGraphDataForkInstalled) return false;
     const stillOwnsCanvas = (workflow) =>
@@ -8351,11 +8352,17 @@ async function rebindFirstSaveCanvas(savedRecord, uuid, generation) {
       workflowObjectUuid(savedRecord) === uuid;
     if (!stillOwnsCanvas(savedRecord)) return false;
     const state = savedRecord.changeTracker?.activeState;
-    if (!firstSaveRebindReady(savedRecord, app, state)) return false;
-    return await repaintSaveAsCanvas(savedRecord, savedRecord.path, {
-      canvasFence: stillOwnsCanvas,
-      firstSaveState: state,
-    });
+    if (firstSaveRebindReady(savedRecord, app, state)) {
+      const painted = await repaintSaveAsCanvas(savedRecord, savedRecord.path, {
+        canvasFence: stillOwnsCanvas,
+        firstSaveState: state,
+      });
+      if (painted) return true;
+    }
+    if (stillOwnsCanvas(savedRecord)) {
+      recoverFirstSaveEdit(source, savedRecord, app, uuid, state);
+    }
+    return false;
   } catch {
     // The file has landed. Do not turn a binding failure into a write retry.
     return false;
@@ -8546,7 +8553,7 @@ async function programmaticSave(name) {
   // indeterminate case degrades to "unverified" (classifyOriginalOnDisk enforces this),
   // so a transient classification or a never-existed phantom source never false-alarms.
   if (details.mode === "first-save") {
-    details.canvasRepainted = await rebindFirstSaveCanvas(details.savedRecord, preSwapUuid, saveAsGeneration);
+    details.canvasRepainted = await rebindFirstSaveCanvas(details.savedRecord, preSwapUuid, saveAsGeneration, expectWf);
   }
   if (outcome.saved_as && details.sourcePath) {
     if (details.sourceExternal) {
@@ -8857,7 +8864,7 @@ async function groundUnsavedWorkflow() {
       carryIdentity: async ({ svc: groundSvc, preWf, savedRecord }) => {
         const preSwapUuid = preWf ? workflowObjectUuid(preWf) || workflowStableUuid(preWf) : null;
         carryIdentityAcrossSaveSwap({ svc: groundSvc, preWf, preSwapUuid, savedAs: false, savedRecord });
-        await rebindFirstSaveCanvas(savedRecord, preSwapUuid, generation);
+        await rebindFirstSaveCanvas(savedRecord, preSwapUuid, generation, preWf);
       },
       onGrounded: ({ savedName, identity }) => {
         // One implementation, shared with the tests (codex) — see groundedWorkflowPath.

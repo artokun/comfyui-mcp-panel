@@ -1,3 +1,4 @@
+import { retainFirstSaveGraphId } from "./workflow-first-save.js";
 import { rawWorkflowObject } from "./workflow-chat-identity.js";
 import { describeSaveFailureCause } from "./userdata-failure-cause.js";
 // #1757 — a save write whose request never COMPLETED has no status and no body to
@@ -2031,6 +2032,7 @@ function resolveSaveAsCopy(
             ),
           );
         }
+        if (firstSave) retainFirstSaveGraphId(svc, wf, copy);
         await svc.saveWorkflow(copy);
       } catch (err) {
         // P2 — distinguish a CONFIRMED pre-commit failure (409 conflict, or the
