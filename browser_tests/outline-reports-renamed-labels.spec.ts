@@ -30,6 +30,8 @@ test('the outline reports a widget the user renamed', async ({ page, panel, mock
     const LG = w.LiteGraph || w.comfyAPI?.litegraph?.LiteGraph
     const n = LG.createNode('EmptyLatentImage')
     ;(app?.canvas?.graph ?? app?.graph).add(n)
+    // Node defaults vary by backend version. Set the values under test.
+    for (const w of n.widgets) if (w.name === 'width' || w.name === 'height') w.value = 512
     // What a UI rename does: sets a DISPLAY label, leaving the addressable name alone.
     const wdg = (n.widgets || []).find((x: any) => x.name === 'width')
     if (wdg) wdg.label = 'Frame Width'

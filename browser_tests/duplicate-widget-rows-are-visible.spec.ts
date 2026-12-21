@@ -32,17 +32,15 @@ async function makeDuplicateRowNode(page: import('@playwright/test').Page) {
     const LG = w.LiteGraph || w.comfyAPI?.litegraph?.LiteGraph
     const n = LG.createNode('EmptyLatentImage')
     ;(app?.canvas?.graph ?? app?.graph).add(n)
-    // Clone a real widget so the row keeps whatever type/options the canvas needs to
-    // draw it, then give both copies the SAME name — the rgthree shape.
-    const proto = (n.widgets || [])[0]
-    const row = (label: string, toggled: boolean) => ({
-      ...proto,
-      name: dupName,
-      label,
-      value: { toggled },
-    })
-    n.widgets.push(row('Enable MODEL FL2', true))
-    n.widgets.push(row('Enable MODEL REF', false))
+    // The current frontend normalizes duplicate names during insertion.
+    // Register distinct custom rows, then apply the extension's shared name.
+    const rows = [['Enable MODEL FL2', true], ['Enable MODEL REF', false]] as const
+    const widgets = rows.map(([label, toggled]) => n.addCustomWidget({
+      type: 'custom', name: label, label, value: { toggled }, draw() {}
+    }))
+    for (const widget of widgets) {
+      Object.defineProperty(widget, 'name', { configurable: true, value: dupName })
+    }
     return { id: String(n.id), rows: n.widgets.filter((x: any) => x?.name === dupName).length }
   }, DUP)
 }
