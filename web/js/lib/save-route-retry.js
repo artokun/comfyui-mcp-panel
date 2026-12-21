@@ -6,14 +6,9 @@
  * PR #1769 explained that transport failure. It did not rebind the same-origin
  * userdata route or retry the write, so a dirty tab stayed unpersistable.
  *
- * In-place overwrite of the SAME graph bytes is idempotent, so one retry after
- * a lost response cannot duplicate a distinct mutation. Save-as is not: the
- * copy is created with overwrite:false, and a second attempt can 409. Callers
- * set `allowUnknownRetry` only on the in-place path.
- *
- * A write is retried only when a read-back says it missed, or when the probe
- * is unknown AND this is the in-place / restart-timeout path. Blind save-as
- * retries are refused.
+ * #2302: a transport failure can mean the server committed the write.
+ * Confirm the dispatched bytes. Retry only an in-place save whose original
+ * file is still present and unchanged. An unreadable file is not a miss.
  */
 
 import { isTransportFailure } from "./manager-fetch-failure.js";
@@ -106,6 +101,7 @@ export function resolveSameOriginUserDataUrl(path, { origin, apiUrl } = {}) {
 export async function classifySaveWriteLanded({
   path,
   expectedText,
+  baselineText,
   existsOnDisk,
   readDiskBytes,
 } = {}) {
@@ -117,7 +113,7 @@ export async function classifySaveWriteLanded({
     } catch {
       return "unknown";
     }
-    if (exists === false) return "missed";
+    if (exists === false) return baselineText === undefined ? "missed" : "unknown";
     if (exists !== true) return "unknown";
   }
   if (typeof readDiskBytes !== "function") return "unknown";
@@ -129,8 +125,10 @@ export async function classifySaveWriteLanded({
     return "unknown";
   }
   if (disk == null) return "unknown";
-  if (typeof disk === "string") return disk === expectedText ? "landed" : "missed";
-  return diskBytesEqualText(disk, expectedText) ? "landed" : "missed";
+  const matches = (text) => typeof disk === "string" ? disk === text : diskBytesEqualText(disk, text);
+  if (matches(expectedText)) return "landed";
+  if (typeof baselineText !== "string" || !matches(baselineText)) return "unknown";
+  return "missed";
 }
 
 function attachUrl(err, url) {
@@ -173,7 +171,7 @@ async function classifyProbe(probe) {
  * @param {() => unknown} [opts.rebind]
  * @param {() => Promise<unknown>} [opts.probe]
  * @param {unknown} [opts.recoveredValue] returned when the probe says the write landed
- * @param {boolean} [opts.allowUnknownRetry] in-place only: overwrite of the same bytes
+ * @param {() => boolean} [opts.canRetry] recheck ownership and payload after any awaited probes
  * @param {boolean} [opts.afterRestartConfirmTimeout] skip the module flag; tests inject this
  * @param {() => boolean} [opts.consumeTimeout]
  * @param {string} [opts.url] userdata URL attached to a final transport error
@@ -182,7 +180,6 @@ export async function writeWithSameOriginRetry(write, opts = {}) {
   const rebind = opts.rebind;
   const probe = opts.probe;
   const recoveredValue = opts.recoveredValue;
-  const allowUnknownRetry = opts.allowUnknownRetry === true;
   const url = typeof opts.url === "string" && opts.url ? opts.url : null;
   const consumeTimeout =
     typeof opts.consumeTimeout === "function" ? opts.consumeTimeout : consumeRestartConfirmTimeout;
@@ -201,29 +198,17 @@ export async function writeWithSameOriginRetry(write, opts = {}) {
     const landed = await classifyProbe(probe);
     if (landed === "landed") return recoveredValue;
 
-    const retryUnknown = landed === "unknown" && (timedOut || allowUnknownRetry);
-    if (landed !== "missed" && !retryUnknown) throw err;
-
+    // The first POST may have completed during the rebind. Re-read the
+    // canonical file even if the first probe still saw the old version.
     await safeRebind(rebind);
-
-    if (landed === "unknown") {
-      const landedAgain = await classifyProbe(probe);
-      if (landedAgain === "landed") return recoveredValue;
-      if (landedAgain === "missed") {
-        try {
-          return await write();
-        } catch (err2) {
-          attachUrl(err2, url);
-          throw err2;
-        }
-      }
-      if (!timedOut && !allowUnknownRetry) throw err;
-    }
-
+    const afterRebind = await classifyProbe(probe);
+    if (afterRebind === "landed") return recoveredValue;
+    if (afterRebind !== "missed" || (opts.canRetry && !opts.canRetry())) throw err;
     try {
       return await write();
     } catch (err2) {
       attachUrl(err2, url);
+      if (isTransportFailure(err2) && await classifyProbe(probe) === "landed") return recoveredValue;
       throw err2;
     }
   }
