@@ -53,6 +53,7 @@ function buildWorkflowChanged({ working, backend = "grok" } = {}) {
   const deferred = [];
   const wf = { key: "new-workflow.json", filename: "new-workflow.json" };
   const onWorkflowMaybeChanged = new Function(
+    "pendingFirstSaveSource",
     "activeWorkflowRef",
     "workflowTabId",
     "currentWorkflowId",
@@ -61,6 +62,7 @@ function buildWorkflowChanged({ working, backend = "grok" } = {}) {
     "deferDedicatedWorkflowSwitch",
     `${WORKFLOW_CHANGED}\nreturn onWorkflowMaybeChanged;`,
   )(
+    () => null,
     () => wf,
     () => "wf:new-workflow.json",
     "wf:old-workflow.json",

@@ -10,6 +10,7 @@
  * read-tool guard throws on, and prove it NEVER fires for a genuinely-empty graph.
  */
 import test from "node:test";
+import { pendingFirstSaveSource } from "../../web/js/lib/workflow-save.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -210,6 +211,7 @@ function buildDirtyStaleRouteHarness({
   const uuidStore = rawKeyedUuidStore(objectUuids);
   let minted = 0;
   const stableUuidA = new Function(
+    "pendingFirstSaveSource",
     "app",
     "getTabId",
     "savedWorkflowPath",
@@ -224,6 +226,7 @@ function buildDirtyStaleRouteHarness({
     "sameWorkflowObject",
     `${stableSource}\nreturn workflowStableUuid;`,
   )(
+    pendingFirstSaveSource,
     { graph: rootB },
     () => "fallback-tab",
     () => null,
@@ -348,6 +351,7 @@ function buildSavedSuccessorHarness({
         ? [vueProxyOf(replaced), successor]
         : [successor];
   const stableUuid = new Function(
+    "pendingFirstSaveSource",
     "app",
     "getTabId",
     "savedWorkflowPath",
@@ -372,6 +376,7 @@ function buildSavedSuccessorHarness({
     "sameWorkflowObject",
     `${stableSource}\nreturn workflowStableUuid;`,
   )(
+    pendingFirstSaveSource,
     { extensionManager: { workflow: { openWorkflows } } },
     () => "fallback-tab",
     (wf) => (wf?.isPersisted === true && wf?.isTemporary !== true && typeof wf?.path === "string" ? wf.path : null),
