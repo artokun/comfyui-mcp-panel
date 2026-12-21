@@ -42,6 +42,7 @@ test('closing a refused unsaved workflow rebinds the active canvas', async ({
   expect(refusedSave.error || '').toMatch(/separator|slash|path/i)
 
   const refusedClose = await mockBridge.command('workflow_close', {
+    workflow_uuid: before.result.active.workflow_uuid,
     path: unsavedRoute
   })
   expect(refusedClose.ok).toBe(false)
@@ -53,6 +54,7 @@ test('closing a refused unsaved workflow rebinds the active canvas', async ({
   expect((stillOpen.result?.open || []).some((row: any) => row?.routing_key === unsavedRoute)).toBe(true)
 
   const closed = await mockBridge.command('workflow_close', {
+    workflow_uuid: before.result.active.workflow_uuid,
     path: unsavedRoute,
     force: true
   })
@@ -63,6 +65,7 @@ test('closing a refused unsaved workflow rebinds the active canvas', async ({
   expect(closed.result?.workflow_uuid).toBeTruthy()
   expect(closed.result?.graph_binding).toBe('bound')
 
+  mockBridge.forgetWorkflowUuid()
   const after = await mockBridge.command('workflow_list', {})
   expect(after.ok).toBe(true)
   expect(after.result?.active?.routing_key).toBe(closed.result?.active?.routing_key)

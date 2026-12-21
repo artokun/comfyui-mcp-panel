@@ -1,4 +1,5 @@
 import { tr } from "./i18n.js";
+import { trackerGraphLoading } from "./change-tracker-snapshot.js";
 // #1124 — rgthree's Seed node mutates the outgoing prompt WITHOUT a beforeQueued
 // hook, so collectVolatileInputs needs a second volatility signal. The measured
 // facts about that pack (sentinels, node predicate, mute/bypass early-return, the
@@ -2530,7 +2531,7 @@ export function graphStampRevision(app) {
     restoring = false;
   }
   try {
-    loading = !!tracker?.constructor?.isLoadingGraph;
+    loading = !!trackerGraphLoading(tracker);
   } catch {
     loading = false;
   }

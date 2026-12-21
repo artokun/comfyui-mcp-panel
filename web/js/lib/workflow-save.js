@@ -557,7 +557,7 @@ const _groundingChain = new Map(); // svc -> tail Promise<void>
  *  active workflow changed during the async probe, so we never authorize on tab A
  *  and write to tab B). Best-effort: any refusal/hiccup ⇒ null (leave ungrounded).
  *
- *  `carryIdentity` is an OPTIONAL callback fired synchronously after a successful
+ *  `carryIdentity` is an OPTIONAL callback awaited after a successful
  *  grounding save, inside this serialized transaction, with the pre-save workflow
  *  and the save's own PROVEN produced record (`details.savedRecord`). Grounding a
  *  never-persisted tab is a first save, and a first save SWAPS the active
@@ -609,7 +609,9 @@ async function groundOnce(
     // already protected the user's work; the drift re-hello heals a missed carry.
     if (savedName && typeof carryIdentity === "function") {
       try {
-        carryIdentity({ svc, preWf: wf, savedRecord: details?.savedRecord ?? null });
+        // Keep the first-save rebind inside the serialized turn. The next
+        // command must see the successor as ComfyUI's capture owner.
+        await carryIdentity({ svc, preWf: wf, savedRecord: details?.savedRecord ?? null });
       } catch {
         /* identity bookkeeping must never fail a save that protected user work */
       }
@@ -1898,8 +1900,8 @@ function resolveSaveAsCopy(
           if (repainted && !canvasFenceAllows("repaint-after", copy)) {
             throw markPreCommit(
               new Error(
-                `refusing to save "${effectiveName}": the active tab or Save-As canvas ` +
-                  `generation changed during repaint. Nothing was written; retry (#939).`,
+                `refusing to save "${effectiveName}": the Save-As copy could not be proven active ` +
+                  `after repaint. Check the active tab before retrying. No destination was written (#939)`,
               ),
             );
           }

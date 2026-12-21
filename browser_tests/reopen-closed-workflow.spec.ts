@@ -100,3 +100,55 @@ test('a saved workflow reopens after its tab was closed', async ({
     await deleteSavedWorkflow(page, savedName)
   }
 })
+
+test('#1575 a freshly saved library workflow is readable on the first open', async ({
+  page, panel, mockBridge
+}) => {
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await claimFreshCanvas(page, mockBridge)
+
+  // A library import writes through the userdata API while the store is
+  // already mounted. Give it no panel metadata or previously loaded tracker.
+  const name = `cmcp-e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const path = `workflows/${name}.json`
+  const created = await page.evaluate(async path => {
+    const { api } = (window as any).comfyAPI.api
+    const workflow = {
+      last_node_id: 7, last_link_id: 0,
+      nodes: [{
+        id: 7, type: 'EmptyLatentImage', pos: [60, 44], size: [315, 106],
+        flags: {}, order: 0, mode: 0, inputs: [],
+        outputs: [{ name: 'LATENT', type: 'LATENT', links: null }],
+        properties: { 'Node name for S&R': 'EmptyLatentImage' },
+        widgets_values: [704, 576, 1]
+      }],
+      links: [], groups: [], config: {}, extra: {}, version: 0.4
+    }
+    const res = await api.fetchApi(`/userdata/${encodeURIComponent(path)}?overwrite=false`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workflow)
+    })
+    return res.status
+  }, path)
+  expect(created).toBeGreaterThanOrEqual(200)
+  expect(created).toBeLessThan(300)
+  const opened = await mockBridge.command('workflow_open', { path })
+  expect(opened.ok, opened.error).toBe(true)
+  const listed = await mockBridge.command('workflow_list')
+  expect(listed.result.active.path).toBe(path)
+  const uuid = listed.result.active.workflow_uuid
+  expect(uuid).toBeTruthy()
+  const outline = await mockBridge.command('graph_outline', { workflow_uuid: uuid })
+  expect(outline.ok, outline.error).toBe(true)
+  expect(outline.result.outline).toContain('width=704')
+  const edit = await mockBridge.command('graph_set_widget', {
+    node_id: '7', widget: 'width', value: 832, workflow_uuid: uuid
+  })
+  expect(edit.ok, edit.error).toBe(true)
+  const saved = await mockBridge.command('workflow_save', { workflow_uuid: uuid })
+  expect(saved.ok, saved.error).toBe(true)
+  const disk = await page.request.get(`/api/userdata/${encodeURIComponent(path)}`)
+  expect((await disk.json()).nodes[0].widgets_values[0]).toBe(832)
+})

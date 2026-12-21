@@ -99,7 +99,7 @@ test('an in-place save persists a value the tracker never saw', async ({
     expect(trackerLagged, 'precondition: the tracker must not have seen the change').toBe(true)
 
     const saved = await mockBridge.command('workflow_save', {})
-    expect(saved.ok, 'the in-place save must succeed').toBe(true)
+    expect(saved.ok, saved.error).toBe(true)
 
     // THE BYTES, not the panel's account of them. Before #878 this was the node's
     // default — the file quietly disagreeing with the screen.
@@ -112,3 +112,98 @@ test('an in-place save persists a value the tracker never saw', async ({
     await deleteSavedWorkflow(page, name)
   }
 })
+
+test('#2353 grounding keeps the same workflow editable across turns and saves the actual new values', async ({
+  page, panel, mockBridge
+}) => {
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const original = await claimFreshCanvas(page, mockBridge)
+  const add = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+  expect(add.ok, add.error).toBe(true)
+  const nodeId = add.result.added.id
+  let path = ''
+  const persisted = new Set<string>()
+  page.on('request', request => {
+    if (request.method() !== 'POST') return
+    const url = new URL(request.url())
+    if (url.searchParams.get('overwrite') !== 'false') return
+    const pathname = decodeURIComponent(url.pathname)
+    if (pathname.startsWith('/api/userdata/workflows/')) persisted.add(pathname)
+  })
+
+  for (const width of [576, 640, 768]) {
+    const message = mockBridge.waitForUserMessage()
+    await panel.sendMessage(`Change width to ${width}`)
+    await message
+    const active = (await mockBridge.command('workflow_list')).result?.active
+    expect(active.workflow_uuid).toBe(original)
+    if (!path) path = active.path
+    expect(active.path).toBe(path)
+    const edited = await mockBridge.command('graph_set_widget', {
+      node_id: nodeId, widget: 'width', value: width, workflow_uuid: original
+    })
+    expect(edited.ok, edited.error).toBe(true)
+    const saved = await mockBridge.command('workflow_save', { workflow_uuid: original })
+    expect(saved.ok, saved.error).toBe(true)
+    expect(saved.result?.workflow_uuid).toBe(original)
+    expect(saved.result?.first_save).not.toBe(true)
+    const onDisk = await readWidgetsFromDisk(page, saved.result.workflow, 'EmptyLatentImage')
+    expect(onDisk.widgets).toContain(width)
+    mockBridge.replyStreamed(`Width is ${width}.`)
+    await expect(panel.agentBubbles.last()).toContainText(`Width is ${width}.`)
+  }
+  expect([...persisted]).toEqual([`/api/userdata/${path}`])
+})
+
+for (const hook of ['loadGraphData', 'loadGraphDataNow']) {
+  test(`#2353 a late edit at ${hook} survives a delayed first-save rebind`, async ({
+    page, panel, mockBridge
+  }) => {
+    await panel.goto()
+    await panel.setBridgeUrl(mockBridge.url)
+    await panel.openSidebar()
+    await panel.connect()
+    const original = await claimFreshCanvas(page, mockBridge)
+    const add = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+    expect(add.ok, add.error).toBe(true)
+    const nodeId = add.result.added.id
+    const edit = await mockBridge.command('graph_set_widget', {
+      node_id: nodeId, widget: 'width', value: 704, workflow_uuid: original
+    })
+    expect(edit.ok, edit.error).toBe(true)
+    const modern = await page.evaluate(({ id, hook }) => {
+      const app = (window as any).comfyAPI.app.app
+      const workflow = app.extensionManager.workflow.activeWorkflow
+      if (!workflow.adoptGraph || typeof workflow.changeTracker?.isLoadingGraph !== 'boolean') return false
+      const load = app[hook]
+      if (typeof load !== 'function') return false
+      app[hook] = function (...args: any[]) {
+        if (args[4]?.__cmcpFirstSaveState) {
+          // Emulate an extension changing a live value before it forwards the load.
+          // There is no dirty event. The tracker and disk still say 704.
+          app[hook] = load
+          const node = app.graph.getNodeById(id)
+          node.widgets.find((w: any) => w.name === 'width').value = 1337
+        }
+        return load.apply(this, args)
+      }
+      return true
+    }, { id: nodeId, hook })
+    test.skip(!modern, 'This frontend has no workflow-owned graph to rebind')
+    const name = `cmcp-e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const first = await mockBridge.command('workflow_save_as', { name, workflow_uuid: original })
+    expect(first.ok, first.error).toBe(true)
+    expect(first.result.saved).toBe(true)
+    expect(first.result.canvas_repainted).not.toBe(true)
+    const current = await page.evaluate(id => {
+      const app = (window as any).comfyAPI.app.app
+      return app.graph.getNodeById(id).widgets.find((w: any) => w.name === 'width').value
+    }, nodeId)
+    expect(current).toBe(1337)
+    const onDisk = await readWidgetsFromDisk(page, name, 'EmptyLatentImage')
+    expect(onDisk.widgets?.[0]).toBe(704)
+  })
+}

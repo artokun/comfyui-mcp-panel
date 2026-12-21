@@ -719,6 +719,9 @@ import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
   trackerCaptureSuppressed,
+  trackerGraphLoading,
+  unchangedCaptureMatches,
+  firstSaveRebindReady,
   trackerExposesCaptureComparator,
   trackerSnapshotBehindCanvas,
 } from "./lib/change-tracker-snapshot.js";
@@ -4275,7 +4278,14 @@ function captureCanvasIntoTracker(wf) {
     // canvas — unless a no-op window swallowed the call. Re-sample here as well as at
     // call time: an asynchronous capture does its work later, so the window that
     // matters may open after the first sample (codex).
-    return suppressed || captureWasSuppressed(tracker) ? "unverified" : "captured";
+    if (suppressed || captureWasSuppressed(tracker)) return "unverified";
+    try {
+      const current = window.comfyAPI?.app?.app ?? (typeof app !== "undefined" ? app : null);
+      const graph = current?.rootGraph ?? current?.graph;
+      return unchangedCaptureMatches(tracker, graph, after.value) ? "captured" : "unverified";
+    } catch {
+      return "unverified";
+    }
   };
   // Even asking whether the result is thenable can throw, if `then` is an accessor.
   let isThenable = false;
@@ -4321,15 +4331,15 @@ function captureCanvasIntoTracker(wf) {
 function captureWasSuppressed(tracker) {
   try {
     // SHAPE FIRST. Every field below is present on a real tracker (`changeCount = 0`,
-    // `_restoringState = false`, and the `isLoadingGraph` static). If one is missing,
+    // `_restoringState = false`, and a local or static loading flag). If one is missing,
     // the frontend is not the shape these checks were validated against — and reading
     // a renamed field's `undefined` as "not suppressed" would silently delete a
     // refusal signal rather than degrade safely (codex). An unrecognised tracker is
     // therefore SUPPRESSED: unproven, so the destructive callers confirm.
     if (typeof tracker?._restoringState === "undefined") return true;
     if (typeof tracker?.changeCount === "undefined") return true;
-    if (typeof tracker?.constructor?.isLoadingGraph === "undefined") return true;
-    // The three conditions themselves live in ONE place (panel#1563), so this
+    if (trackerGraphLoading(tracker) !== false || tracker?.preview) return true;
+    // The suppression checks live in ONE place (panel#1563), so this
     // question and the retry's question can never disagree about what upstream's
     // early return reads. Only the DEFAULT for an unreadable tracker differs, and
     // that difference is the shape-first block above: here an unknown tracker is
@@ -4584,6 +4594,16 @@ function installCreateBoundaryFork(appRef) {
     const origLoadGraphData = appRef.loadGraphData;
     const orig = (...args) => origLoadGraphData.call(appRef, ...args);
     appRef.loadGraphData = function (graphData, clean, restoreView, workflow, options = {}) {
+      // Another extension can suspend a Save-As load before it reaches ComfyUI.
+      // A late load can reactivate its destination, hiding the intervening switch
+      // from the post-load check. Recheck before changing any identity or graph.
+      if (options?.__cmcpSaveAsActiveOnly && !sameWorkflowObject(activeWorkflowRef(), workflow)) {
+        throw new Error("The Save-As canvas owner changed before the graph load.");
+      }
+      if (options?.__cmcpFirstSaveState &&
+          !firstSaveRebindReady(workflow, appRef, options.__cmcpFirstSaveState)) {
+        throw new Error("The first-save canvas changed while the graph load was pending.");
+      }
       // Set when a CREATION mints a stamp without a workflow object to key on —
       // registered against the tab the load activates, after orig (below).
       let ownerlessStampUuid = null;
@@ -8084,7 +8104,7 @@ const MAX_SAVE_AS_CANVAS_RECONCILIATIONS = 3;
  * payload, repaint through the production load path, then require all three observations
  * (active record, root uuid, root path) to agree. The save adapter captures the copy only
  * after this returns true; a failed or partial repaint is a pre-commit refusal. */
-async function repaintSaveAsCanvas(copy, targetPath, { canvasFence } = {}) {
+async function repaintSaveAsCanvas(copy, targetPath, { canvasFence, firstSaveState } = {}) {
   const ownsWorkflow = (workflow, phase = "repaint") => {
     if (typeof canvasFence !== "function") return true;
     try {
@@ -8140,12 +8160,25 @@ async function repaintSaveAsCanvas(copy, targetPath, { canvasFence } = {}) {
       const restore = await loadGraphDataWithCompletionProof({
         liteGraph: LGForSaveAs,
         graph: app?.graph,
-        load: () => app.loadGraphData(saveAsPayload, true, true, workflow, { __cmcpKeepInstance: true }),
+        load: () => app.loadGraphData(saveAsPayload, true, true, workflow, {
+          __cmcpKeepInstance: true,
+          __cmcpSaveAsActiveOnly: true,
+          // ComfyUI queues loads internally. Its isReady check runs before
+          // graph mutation, including after async beforeLoadGraph extensions.
+          // isCurrent also runs after configuration, when comparing against
+          // the pre-load snapshot is no longer meaningful.
+          ...(firstSaveState ? {
+            __cmcpFirstSaveState: firstSaveState,
+            isReady: () => ownsWorkflow(workflow) && firstSaveRebindReady(workflow, app, firstSaveState),
+            isCurrent: () => ownsWorkflow(workflow),
+          } : {}),
+        }),
       });
       // This is the required post-await re-read. `canvasFence` includes both the
       // active workflow record and this Save-As operation's monotonic generation.
       const ownerChanged = !ownsWorkflow(workflow, "repaint-after");
       if (ownerChanged) return { ok: false, ownerChanged: true };
+      if (firstSaveState && restore.value === false) return { ok: false, ownerChanged: false };
       const rootGraph = app?.graph;
       const rootMeta = rootGraph?.extra?.[WORKFLOW_META_NAMESPACE];
       const canvasIsRoot = app?.canvas?.graph == null || app.canvas.graph === rootGraph;
@@ -8242,7 +8275,8 @@ async function repaintSaveAsCanvas(copy, targetPath, { canvasFence } = {}) {
   for (let reconciliation = 0; reconciliation <= MAX_SAVE_AS_CANVAS_RECONCILIATIONS; reconciliation += 1) {
     const result = await repaintOne(workflow, workflowPath);
     if (result.ok) return true;
-    if (!result.ownerChanged) return false;
+    // A first save is already persisted. A late switch belongs to the user.
+    if (firstSaveState || !result.ownerChanged) return false;
 
     const current = activeWorkflowRef();
     if (!current || sameWorkflowObject(current, workflow)) return false;
@@ -8269,6 +8303,31 @@ async function repaintSaveAsCanvas(copy, targetPath, { canvasFence } = {}) {
     workflowPath = currentPath;
   }
   return false;
+}
+
+// On frontends with workflow-owned graphs, adoptGraph transfers the live
+// nodes but captureCanvasState still checks a separate canvas owner. The
+// frontend binds it during loadGraphData. Do this only after the first save
+// consumed the temporary tab and the identity carry actually succeeded.
+async function rebindFirstSaveCanvas(savedRecord, uuid, generation) {
+  try {
+    if (!savedRecord || !uuid || !_loadGraphDataForkInstalled) return false;
+    const stillOwnsCanvas = (workflow) =>
+      generation === saveAsCanvasGeneration &&
+      sameWorkflowObject(workflow, savedRecord) &&
+      sameWorkflowObject(activeWorkflowRef(), savedRecord) &&
+      workflowObjectUuid(savedRecord) === uuid;
+    if (!stillOwnsCanvas(savedRecord)) return false;
+    const state = savedRecord.changeTracker?.activeState;
+    if (!firstSaveRebindReady(savedRecord, app, state)) return false;
+    return await repaintSaveAsCanvas(savedRecord, savedRecord.path, {
+      canvasFence: stillOwnsCanvas,
+      firstSaveState: state,
+    });
+  } catch {
+    // The file has landed. Do not turn a binding failure into a write retry.
+    return false;
+  }
 }
 
 /** Programmatically save the active workflow — NO Save/Rename dialog.
@@ -8454,6 +8513,9 @@ async function programmaticSave(name) {
   // same path) that is now CONFIRMED gone is a genuine data-loss event → throw. Every
   // indeterminate case degrades to "unverified" (classifyOriginalOnDisk enforces this),
   // so a transient classification or a never-existed phantom source never false-alarms.
+  if (details.mode === "first-save") {
+    details.canvasRepainted = await rebindFirstSaveCanvas(details.savedRecord, preSwapUuid, saveAsGeneration);
+  }
   if (outcome.saved_as && details.sourcePath) {
     if (details.sourceExternal) {
       outcome.original_on_disk = "unverified";
@@ -8721,6 +8783,7 @@ async function groundUnsavedWorkflow() {
     // probe, so we can't authorize on tab A and overwrite tab B), single-flighted so
     // concurrent turns can't create duplicate copies. Only a provably never-persisted
     // source is saved; anything unprovable is left for a manual Ctrl+S.
+    const generation = saveAsCanvasGeneration;
     const saved = await groundActiveWorkflow(app?.extensionManager?.workflow, {
       getRootGraph: () => app?.rootGraph ?? app?.graph,
       existsOnDisk: workflowExistsOnDisk,
@@ -8759,9 +8822,10 @@ async function groundUnsavedWorkflow() {
       // here is known by CAUSATION (the panel called this save and awaited it —
       // see the #847 note in workflow-chat-identity.js), which is what makes
       // seeding safe rather than inferred.
-      carryIdentity: ({ svc: groundSvc, preWf, savedRecord }) => {
+      carryIdentity: async ({ svc: groundSvc, preWf, savedRecord }) => {
         const preSwapUuid = preWf ? workflowObjectUuid(preWf) || workflowStableUuid(preWf) : null;
         carryIdentityAcrossSaveSwap({ svc: groundSvc, preWf, preSwapUuid, savedAs: false, savedRecord });
+        await rebindFirstSaveCanvas(savedRecord, preSwapUuid, generation);
       },
       onGrounded: ({ savedName, identity }) => {
         // One implementation, shared with the tests (codex) — see groundedWorkflowPath.
@@ -10373,7 +10437,7 @@ function assertGraphBoundToActiveWorkflow(
   // ⇒ true, so an unknown frontend proves nothing and the empty gate stays closed.
   let graphLoading = true;
   try {
-    const flag = activeWorkflow?.changeTracker?.constructor?.isLoadingGraph;
+    const flag = trackerGraphLoading(activeWorkflow?.changeTracker);
     graphLoading = typeof flag === "boolean" ? flag : true;
   } catch {
     graphLoading = true;

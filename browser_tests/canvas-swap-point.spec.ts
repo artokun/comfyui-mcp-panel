@@ -32,6 +32,7 @@ interface Ev {
   path: string | null
   nodes: number | null
   graphEverReplaced: boolean
+  ownedGraph: string | null | undefined
 }
 
 async function instrument(page: import('@playwright/test').Page): Promise<void> {
@@ -62,6 +63,7 @@ async function instrument(page: import('@playwright/test').Page): Promise<void> 
         path: active?.path ?? null,
         nodes: app?.graph?._nodes?.length ?? null,
         graphEverReplaced: replaced,
+        ownedGraph: typeof active?.adoptGraph === 'function' ? idOf(active.graph) : undefined,
       })
     }
 
@@ -151,8 +153,7 @@ test('what is observable when the canvas is swapped (#833/#817)', async ({ page 
     .catch(() => undefined)
 
   // Drive EVERY swap route reachable from here, not just one (codex P0): a blank
-  // create, a second one (tab switch to a different workflow), and an explicit
-  // open of an existing workflow.
+  // create and a second one (tab switch to a different workflow).
   const drive = async (fn: string) => {
     const before = await page.evaluate(() => ((window as any).__ev as Ev[]).length)
     await page.evaluate(async (f) => {
@@ -188,18 +189,23 @@ test('what is observable when the canvas is swapped (#833/#817)', async ({ page 
   console.log('[#833] LOG:', JSON.stringify(log.map((e) => [e.kind, e.id, e.stack.join('/'), e.path, e.nodes])))
   expect(log.length, 'nothing was observed at all').toBeGreaterThan(0)
 
-  // ── FACT 1 — the canvas object is never replaced. ───────────────────────────
-  // Directly refutes every identity scheme based on an object reference, which
-  // is the family `changeTracker.graph` belonged to.
-  expect(
-    log.some((e) => e.graphEverReplaced),
-    'app.graph was REPLACED at some point — the identity work on #833/#817 assumes it is ' +
-      'reused and re-filled, so that assumption needs redoing',
-  ).toBe(false)
-  expect(
-    new Set(log.map((e) => e.graph).filter(Boolean)).size,
-    'more than one graph object was seen',
-  ).toBe(1)
+  // #2353 — legacy frontends refill a shared graph. Current frontends give
+  // each new workflow a graph and adopt it by the end of loadGraphData.
+  // Prove the expected binding on each frontend, including both new tabs.
+  const exits = log.filter(e => e.kind === 'load:exit')
+  expect(exits.length).toBeGreaterThanOrEqual(2)
+  if (exits.some(e => e.ownedGraph !== undefined)) {
+    const ownership = exits.slice(-2)
+    for (const exit of ownership) {
+      expect(exit.graph).toBeTruthy()
+      expect(exit.ownedGraph, 'the active tab must own the root at load exit').toBe(exit.graph)
+    }
+    expect(ownership[0].graph).not.toBe(ownership[1].graph)
+    expect(ownership[0].path).not.toBe(ownership[1].path)
+  } else {
+    expect(log.some(e => e.graphEverReplaced), 'legacy shared root was replaced').toBe(false)
+    expect(new Set(log.map(e => e.graph).filter(Boolean)).size).toBe(1)
+  }
 
   // ── FACT 2 — every store activation we saw was NESTED INSIDE a loadGraphData ─
   // Correlated by CALL ID, not by label position: `stack` holds the ids of the
