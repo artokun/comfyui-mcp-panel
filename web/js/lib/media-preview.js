@@ -844,17 +844,12 @@ export async function composeShowMediaReply(items, deps = {}) {
  */
 async function buildSampledPreview(job, deps) {
   const {
-    buildVideoStoryboard,
-    uploadBlobToInput,
-    storyboardFrameCount,
     imageViewUrl,
     paintImage,
     humanizeBytes,
     fetchMediaBytes,
     coerceMessageText,
-    videoStoryboardEnabled,
     warn,
-    timeoutMs,
     sizeProbeTimeoutMs,
     setTimer,
     clearTimer,
@@ -871,40 +866,7 @@ async function buildSampledPreview(job, deps) {
     timers,
   );
 
-  const canSample =
-    videoStoryboardEnabled &&
-    typeof buildVideoStoryboard === "function" &&
-    typeof uploadBlobToInput === "function" &&
-    typeof storyboardFrameCount === "function";
-
-  const sheetPromise = canSample
-    ? withTimeout(
-        produceSheet(job, {
-          buildVideoStoryboard,
-          uploadBlobToInput,
-          storyboardFrameCount,
-          warn,
-        }),
-        timeoutMs,
-        () => {
-          warn("[cmcp] show_media: sampled preview timed out for", job.name);
-          return {
-            ref: null,
-            frames: null,
-            cells: null,
-            why: `sampling it took longer than ${Math.round(timeoutMs / 1000)}s and was abandoned`,
-          };
-        },
-        timers,
-      )
-    : Promise.resolve({
-        ref: null,
-        frames: null,
-        cells: null,
-        why: videoStoryboardEnabled
-          ? "this panel build cannot sample video frames"
-          : "storyboard previews are turned off in the panel's settings",
-      });
+  const sheetPromise = sampleVideoSheet(job, deps);
 
   const [sizeBytes, sheet] = await Promise.all([sizePromise, sheetPromise]);
   const size = sizeClause(sizeBytes, humanizeBytes);
@@ -977,6 +939,54 @@ async function buildSampledPreview(job, deps) {
       `To actually look at the sheet, call get_image with ${refClause(outcome.ref, coerceMessageText)}.` +
       sheetVisibility,
   };
+}
+
+/** Bound the full sampling and temp upload for both show_media and CivitAI. */
+export function sampleVideoSheet(job, {
+  buildVideoStoryboard,
+  uploadBlobToInput,
+  storyboardFrameCount,
+  videoStoryboardEnabled = true,
+  warn = () => {},
+  timeoutMs = MEDIA_PREVIEW_TIMEOUT_MS,
+  setTimer,
+  clearTimer,
+}) {
+  const timers = { setTimer, clearTimer };
+  const canSample =
+    videoStoryboardEnabled &&
+    typeof buildVideoStoryboard === "function" &&
+    typeof uploadBlobToInput === "function" &&
+    typeof storyboardFrameCount === "function";
+
+  return canSample
+    ? withTimeout(
+        produceSheet(job, {
+          buildVideoStoryboard,
+          uploadBlobToInput,
+          storyboardFrameCount,
+          warn,
+        }),
+        timeoutMs,
+        () => {
+          warn("[cmcp] show_media: sampled preview timed out for", job.name);
+          return {
+            ref: null,
+            frames: null,
+            cells: null,
+            why: `sampling it took longer than ${Math.round(timeoutMs / 1000)}s and was abandoned`,
+          };
+        },
+        timers,
+      )
+    : Promise.resolve({
+        ref: null,
+        frames: null,
+        cells: null,
+        why: videoStoryboardEnabled
+          ? "this panel build cannot sample video frames"
+          : "storyboard previews are turned off in the panel's settings",
+      });
 }
 
 /** Sample + upload. Resolves `{ref, frames, cells, why}`; never throws. */
