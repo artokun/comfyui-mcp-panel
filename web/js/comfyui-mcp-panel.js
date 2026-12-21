@@ -1683,8 +1683,8 @@ const COMBO_NO_ANSWER = Symbol("combo-timeout");
  * a throwing or revoked Proxy, rejects with a Symbol, or is itself a throwing getter all
  * throw — each exactly as the unbounded original did.
  */
-async function boundedGetNodeDefs(timeoutMs = NODE_DEFS_FETCH_TIMEOUT_MS) {
-  if (typeof api?.getNodeDefs !== "function") return null;
+async function boundedGetNodeDefs(timeoutMs = NODE_DEFS_FETCH_TIMEOUT_MS, source = api) {
+  if (typeof source?.getNodeDefs !== "function") return null;
   // REIFY BEFORE BOUNDING. `withTimeout` never rejects by contract — it degrades a
   // rejection through `onTimeout()` exactly as it does a timeout — so wrapping the call
   // directly would collapse "it threw" into "it never answered" and lose the error. The
@@ -1693,7 +1693,7 @@ async function boundedGetNodeDefs(timeoutMs = NODE_DEFS_FETCH_TIMEOUT_MS) {
   // and broke four of them. Same shape #1161's oracle uses, for the same reason.
   const settled = await withTimeout(
     Promise.resolve()
-      .then(() => api.getNodeDefs())
+      .then(() => source.getNodeDefs())
       .then((value) => ({ value }), (err) => ({ err })),
     timeoutMs,
     () => NODE_DEFS_NO_ANSWER,
@@ -2207,6 +2207,16 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
     // getNodeDefs) — this is the OBSERVABLE proof of a real server fetch that gates
     // combo trust below. Decoupled from registerNodesFromDefs so the trust signal
     // doesn't hinge on that method existing (codex #2).
+    // Recent frontends accept their own normalized definitions in
+    // reloadNodeDefs(defs). Reuse them for the native combo, extension and
+    // node-library hooks without a second /object_info that can stall.
+    // Legacy reloadNodeDefs() always fetches. Keep its native path, as well
+    // as the path for raw preloaded and HTTP fallback payloads.
+    const supportsNativeReload =
+      typeof a.getNodeDefs === "function" &&
+      typeof a.fetchReloadedNodeDefs === "function" &&
+      typeof a.reloadNodeDefs === "function" && a.reloadNodeDefs.length === 1;
+    let nativeReloadDefs = null;
     if (!defs && typeof api?.getNodeDefs === "function") {
       // #954 — retry a TRANSIENT failure. A refresh issued just after a restart-related
       // operation landed in a reconnect window and came back
@@ -2341,7 +2351,10 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
             lastAttemptTimedOut = false;
             let result;
             try {
-              result = await boundedGetNodeDefs(nodeDefsBudgetLeft(runDeadline, NODE_DEFS_FETCH_SHARE));
+              result = await boundedGetNodeDefs(
+                nodeDefsBudgetLeft(runDeadline, NODE_DEFS_FETCH_SHARE),
+                supportsNativeReload ? a : api,
+              );
             } catch (err) {
               sawRealError = true;
               lastRealError = err;
@@ -2486,6 +2499,8 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
               (o) => o?.route === "http" && o?.kind === TRANSPORT_OUTCOME.NO_ANSWER,
             );
         }
+      } else if (supportsNativeReload) {
+        nativeReloadDefs = defs;
       }
       // Rethrown here rather than at the catch, so the phase attribution, the verdict's
       // reason and its detail are untouched for the case where both routes failed.
@@ -2711,7 +2726,12 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       comboWaitMs = Math.min(comboBudgetLeft, NODE_DEFS_RUN_BUDGET_MS);
       const comboWaitCapped = comboWaitMs < comboBudgetLeft;
       const comboPromise = Promise.resolve()
-        .then(() => a.refreshComboInNodes())
+        .then(async () => {
+          if (!nativeReloadDefs) return a.refreshComboInNodes();
+          if (await a.reloadNodeDefs(nativeReloadDefs) === false) {
+            throw new Error("The frontend declined the node definition reload");
+          }
+        })
         .then(() => COMBO_OK, (err) => ({ err }));
       const comboSettled = await withTimeout(
         comboPromise,

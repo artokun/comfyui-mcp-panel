@@ -379,7 +379,7 @@ test("#1180: a whole refresh RUN, not each phase, is what fits the budget", () =
   // cannot rescue anything with the time the first route was just denied.
   assert.match(
     src,
-    /boundedGetNodeDefs\(nodeDefsBudgetLeft\(runDeadline, NODE_DEFS_FETCH_SHARE\)\)/,
+    /boundedGetNodeDefs\(\s*nodeDefsBudgetLeft\(runDeadline, NODE_DEFS_FETCH_SHARE\),\s*supportsNativeReload \? a : api,\s*\)/,
     "the fetch phase must draw its bound from the run deadline",
   );
   assert.match(
