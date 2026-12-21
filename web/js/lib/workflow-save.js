@@ -1,3 +1,4 @@
+import { rawWorkflowObject } from "./workflow-chat-identity.js";
 import { describeSaveFailureCause } from "./userdata-failure-cause.js";
 // #1757 — a save write whose request never COMPLETED has no status and no body to
 // explain it, and used to leave the tool with the browser's bare "Failed to fetch".
@@ -23,6 +24,16 @@ import {
 // byte-level) difference a decoded-string compare would miss cannot authorize a
 // destructive overwrite. See diskBytesEqualText for why raw bytes are required.
 import { diskBytesEqualText } from "./workflow-open-staleness.js";
+
+// The first save temporarily opens a copy while the original tab is still
+// present. Polls during the POST must not fork that copy's identity. Key by the
+// actual saveAs result (including Vue proxies), never by its path or graph UUID.
+// This is a read barrier only. Actual succession still needs the post-save proof.
+const pendingFirstSaves = new WeakMap();
+
+export function pendingFirstSaveSource(workflow) {
+  return pendingFirstSaves.get(rawWorkflowObject(workflow))?.source ?? null;
+}
 
 // The one hard rule here exists because of a silent data-loss bug (issue #226):
 // "save this workflow as X" MUST write a NEW file and leave the original file on
@@ -1107,7 +1118,9 @@ export async function saveActiveWorkflow(
     // (#566 codex P0 — "whatever is active after the await" is NOT succession
     // evidence; a mid-trio switch to a foreign tab must thread/consume NOTHING).
     const producedRecord = {};
+    const firstSave = cls === "never-persisted" ? { source: wf, copy: null } : null;
     const atomicCopy = resolveSaveAsCopy(svc, {
+      firstSave,
       reconcileSavedCopy,
       producedRecord,
       canvasBinding,
@@ -1185,14 +1198,21 @@ export async function saveActiveWorkflow(
       const sourceNorm = normalizePath(sourcePath);
       const sourceOnDiskBefore = await probeSourceOnDisk(existsOnDisk, sourceNorm);
       assertExpect(); // #330: the extra pre-copy probe must not open a switch window
-      const activeName = await withConflictRollback(
-        svc,
-        wf,
-        effectiveName,
-        finalTargetPath,
-        () => atomicCopy(wf, effectiveName, finalTargetPath),
-        { named: !!desired },
-      );
+      let activeName;
+      try {
+        activeName = await withConflictRollback(
+          svc,
+          wf,
+          effectiveName,
+          finalTargetPath,
+          () => atomicCopy(wf, effectiveName, finalTargetPath),
+          { named: !!desired },
+        );
+      } finally {
+        if (firstSave?.copy && pendingFirstSaves.get(firstSave.copy) === firstSave) {
+          pendingFirstSaves.delete(firstSave.copy);
+        }
+      }
       // BACKSTOP: fail LOUDLY only if the copy actually REMOVED a source we CONFIRMED
       // (disk 200) was present and is now CONFIRMED absent (disk 404) — classifyOriginalOnDisk
       // "lost". Every indeterminate case (no oracle / unknown pre or post / in-memory-only
@@ -1596,6 +1616,7 @@ async function probeSourceOnDisk(existsOnDisk, normPath) {
 function resolveSaveAsCopy(
   svc,
   {
+    firstSave,
     reconcileSavedCopy,
     producedRecord,
     canvasBinding,
@@ -1867,6 +1888,10 @@ function resolveSaveAsCopy(
         return resolvedName();
       };
       try {
+        if (firstSave && typeof copy === "object" && rawWorkflowObject(copy) !== rawWorkflowObject(wf)) {
+          firstSave.copy = rawWorkflowObject(copy);
+          pendingFirstSaves.set(firstSave.copy, firstSave);
+        }
         await svc.openWorkflow(copy);
         // The store-level open moves the active pointer without repainting the shared
         // canvas. For a persisted Save-As the production panel therefore supplies a

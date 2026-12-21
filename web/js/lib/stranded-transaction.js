@@ -222,22 +222,16 @@ function stillStaleMessage({ closedDepth = 0, blockers = [] } = {}) {
     closedDepth > 0
       ? `a stranded transaction ${closedDepth} level(s) deep was closed and the capture ran, but ` +
         `the snapshot is STILL behind the live canvas`
-      : `there was no open change transaction to close (depth 0), so the stranded-transaction ` +
-        `cause is ruled out — this flag cannot help here`;
+      : `there was no open change transaction to close (depth 0). The panel could not verify a fresh snapshot`;
   const named = blockers
     .filter((b) => !b.startsWith("open_transaction:"))
     .map((b) => BLOCKER_TEXT[b] ?? b);
   const cause = named.length
-    ? `MEASURED: ${named.join("; ")}. While that holds ComfyUI skips every capture, so no save ` +
-      `can include the canvas's changes; wait and retry, and if it persists that flag is stuck.`
-    : `None of the observable capture blockers holds (no open transaction, no undo restore, no ` +
-      `graph load, app.graph present). What remains is upstream's isActiveTracker check, which ` +
-      `this panel cannot read, or a live canvas that is not this workflow's graph at all — the ` +
-      `same disagreement a [root-shape-mismatch] refusal reports.`;
+    ? `MEASURED: ${named.join(", ")}. Wait for that to finish, then save normally in this tab.`
+    : `ComfyUI may still have the wrong tracker bound to the canvas (isActiveTracker). ` +
+      `Do not retry this flag. Check that this tab owns the canvas before saving again.`;
   return (
-    `close_stranded_transaction did NOT save: ${what}. ${cause} NOTHING was written and the ` +
-    `canvas is intact. Do not retry this flag. Keep the tab open, copy the work out (select ` +
-    `all, copy), and do not re-open the workflow from disk or close the tab — both replace the ` +
-    `only copy of those changes (panel#2139).`
+    `close_stranded_transaction did NOT save. ${what}. ${cause} NOTHING was written. ` +
+    `Keep the tab open. Reopening from disk can discard unsaved edits (panel#2139).`
   );
 }

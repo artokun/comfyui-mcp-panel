@@ -280,3 +280,52 @@ test("#2353 do not force-close a modern workflow's transaction during a load or 
     assert.equal(tracker.changeCount, 1);
   }
 });
+
+for (const depth of [0, 2]) {
+  test(`#2383 depth ${depth} checks canvas ownership before and after asynchronous capture`, async () => {
+    const src = readFileSync(PANEL_JS, "utf8");
+    const start = src.indexOf("async function closeStrandedTransactionForSave(requested)");
+    const body = src.slice(start, src.indexOf("\nfunction installSavePathGuard(", start));
+    for (const change of ["foreign", "tab", "tracker", "graph", "owner", "idle"]) {
+      const root = {};
+      const app = { graph: root };
+      const tracker = makeTracker({ nodes: [] });
+      tracker.changeCount = depth;
+      const wf = { changeTracker: tracker, graph: root, uuid: "first" };
+      let active = wf;
+      let calls = 0;
+      const deps = {
+        app, window: { comfyAPI: { app: { app } } },
+        activeWorkflowRef: () => active,
+        sameWorkflowObject: (a, b) => a === b,
+        workflowObjectUuid: (w) => w.uuid,
+        describeLiveCanvasBinding: () => change === "foreign" ? "foreign" : "bound",
+        saveWouldPersistStaleSnapshot: (_w, state) => state.nodes.length !== 1,
+        captureBlockers, closeStrandedChangeTransaction, inspectChangeTransaction,
+        strandedTransactionDisclosure, strandedTransactionRefusalError, STRANDED_TRANSACTION_STATUS,
+        withTimeout: (p) => p,
+        captureCanvasIntoTracker: () => {
+          calls++;
+          return { verdict: "pending", settled: Promise.resolve().then(() => {
+            tracker.activeState = { nodes: [{ id: 1 }] };
+            if (change === "tab") active = { ...wf };
+            if (change === "tracker") wf.changeTracker = { ...tracker };
+            if (change === "graph") app.graph = {};
+            if (change === "owner") wf.uuid = "other";
+            return "captured";
+          }) };
+        },
+      };
+      const recover = new Function(...Object.keys(deps),
+        `${body}\nreturn closeStrandedTransactionForSave;`)(...Object.values(deps));
+      if (change === "idle") {
+        const disclosure = await recover(true);
+        assert.equal(Boolean(disclosure), depth > 0);
+      } else {
+        await assert.rejects(recover(true), /nothing was written/i, change);
+      }
+      assert.equal(calls, change === "foreign" ? 0 : 1);
+      if (change === "foreign") assert.equal(tracker.changeCount, depth);
+    }
+  });
+}

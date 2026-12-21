@@ -902,6 +902,7 @@ import { revealInteractiveCard } from "./lib/interactive-card-reveal.js";
 import { waitForAdultConsentAnswer } from "./lib/adult-consent-wait.js";
 import {
   saveActiveWorkflow,
+  pendingFirstSaveSource,
   shouldGroundBeforeTurn,
   groundActiveWorkflow,
   describeSaveOutcome,
@@ -4962,13 +4963,10 @@ function saveWouldPersistStaleSnapshot(wf, state) {
   }
 }
 
-// panel#2139 / panel#2284 — the EXPLICIT recovery for a stranded ChangeTracker
-// transaction (see lib/stranded-transaction.js). Runs only when the caller passed
-// `close_stranded_transaction: true` AND the active tracker is inside an open
-// transaction AND the save would be refused as behind the canvas. A save that is
-// still stale with nothing to close, or still stale after closing, is refused with
-// the measured capture blockers (STILL_STALE) rather than handed to the default
-// refusal that recommends this flag again. Otherwise null: the save path decides.
+// Explicit recovery only (#2139, #2284). An open transaction can be
+// closed only on the active canvas and only when the save would be stale.
+// At depth zero we can still ask the native tracker to capture a pending
+// change. Recheck both ownership and the captured bytes before saving.
 async function closeStrandedTransactionForSave(requested) {
   if (requested !== true) return null;
   const wf = activeWorkflowRef();
@@ -4983,12 +4981,30 @@ async function closeStrandedTransactionForSave(requested) {
     }
     return captureBlockers(tracker, { graphPresent });
   };
+  const root = app?.rootGraph ?? app?.graph;
+  const owner = workflowObjectUuid(wf);
+  const ownsCanvas = () =>
+    !!root && (app?.rootGraph ?? app?.graph) === root &&
+    sameWorkflowObject(activeWorkflowRef(), wf) && wf.changeTracker === tracker &&
+    workflowObjectUuid(wf) === owner && describeLiveCanvasBinding(wf) === "bound" &&
+    (!wf.graph || wf.graph === root);
+  // Leave room for the bounded save itself in the 15s command window.
+  const verdictOf = (capture) => capture?.verdict === "pending"
+    ? withTimeout(capture.settled, 500, () => "unverified")
+    : capture?.verdict;
   const seen = inspectChangeTransaction(tracker);
   if (seen.status === STRANDED_TRANSACTION_STATUS.NOT_STRANDED) {
-    // Nothing to close. If the save would still be refused stale, say so with what
-    // was measured — falling through lands on the default refusal, which names this
-    // very flag as the way out and sends the caller round in a loop.
+    // This runs before prepareForSave. An undo that finished since the
+    // last refusal can leave a valid, idle tracker one edit behind.
     if (!saveWouldPersistStaleSnapshot(wf, tracker.activeState)) return null;
+    if (blockers().length === 0 && ownsCanvas()) {
+      const verdict = await verdictOf(captureCanvasIntoTracker(wf));
+      if (
+        verdict === "captured" && ownsCanvas() && blockers().length === 0 &&
+        Array.isArray(tracker.activeState?.nodes) &&
+        !saveWouldPersistStaleSnapshot(wf, tracker.activeState)
+      ) return null;
+    }
     throw strandedTransactionRefusalError({
       status: STRANDED_TRANSACTION_STATUS.STILL_STALE,
       closedDepth: 0,
@@ -4997,13 +5013,17 @@ async function closeStrandedTransactionForSave(requested) {
   }
   if (seen.status !== "stranded") throw strandedTransactionRefusalError(seen);
   if (!saveWouldPersistStaleSnapshot(wf, tracker.activeState)) return null;
+  if (!ownsCanvas()) {
+    throw new Error("Could not verify that this workflow owns the canvas. The transaction remains open. Nothing was written.");
+  }
   const outcome = closeStrandedChangeTransaction(tracker, {
     capture: () => captureCanvasIntoTracker(wf),
   });
-  let verdict = outcome.capture?.verdict;
-  if (verdict === "pending") verdict = await outcome.capture.settled;
-  if (verdict !== "captured") {
-    throw strandedTransactionRefusalError({ status: "capture_failed", capture: { verdict } });
+  const verdict = await verdictOf(outcome.capture);
+  if (verdict !== "captured" || !ownsCanvas() || blockers().length || !Array.isArray(tracker.activeState?.nodes)) {
+    throw strandedTransactionRefusalError({
+      status: "capture_failed", capture: { verdict: verdict === "captured" ? "unverified" : verdict },
+    });
   }
   // "captured" includes an UNCHANGED snapshot with no observable suppression flag —
   // which is also what upstream's unobservable early returns (`!isActiveTracker`)
@@ -5218,6 +5238,9 @@ function workflowStableUuid(wf = activeWorkflowRef(), { embed = false, commit = 
   if (!identityObject || typeof identityObject !== "object") return getTabId();
   const path = savedWorkflowPath(wf);
   const objectUuid = workflowObjectUuid(identityObject);
+  // Reading an in-flight copy (even just to advertise a reconnect) must
+  // neither grant it the source's authority nor register a competing owner.
+  if (!objectUuid && pendingFirstSaveSource(wf)) return null;
 
   // #570 P0/P1 — UNSAVED workflow: the per-instance identity is the in-session objectUuid
   // (the LIVE-object WeakMap — a copy/import does NOT share it), else the EMBEDDED graph.extra
@@ -5630,7 +5653,9 @@ function assertActiveWorkflowCommandTarget(msg, targetsNonActive = false) {
 }
 
 function workflowStorageKey({ embed = false } = {}) {
-  return `workflow:${workflowStableUuid(activeWorkflowRef(), { embed })}`;
+  const wf = activeWorkflowRef();
+  // Keep chat on the source while its provisional destination is in flight.
+  return `workflow:${workflowStableUuid(pendingFirstSaveSource(wf) ?? wf, { embed })}`;
 }
 
 function workflowTabId(wf = activeWorkflowRef()) {
@@ -30496,6 +30521,20 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // out-of-band disk change would discard it with no conflict reported. REFUSE
             // (nothing applied, safe to retry) rather than queue: refusing cannot reorder
             // or double-apply, and the section lasts a fraction of a second.
+            // First-save opens its copy before the write settles. Give overlapping
+            // commands (including workflow_list) a bounded wait for the verified
+            // handoff. Resolve and fence the live target from scratch afterwards.
+            if (pendingFirstSaveSource(activeWorkflowRef())) {
+              const steps = [20, 40, 80, 160, 320, 500];
+              if (msg.cmd === "workflow_list") steps.push(500, 500, 500);
+              for (const ms of steps) {
+                await new Promise((resolve) => setTimeout(resolve, ms));
+                if (!pendingFirstSaveSource(activeWorkflowRef())) break;
+              }
+              if (pendingFirstSaveSource(activeWorkflowRef())) {
+                throw new Error("The first save is still in progress. This command was not applied. Keep this workflow open and wait for the save to finish.");
+              }
+            }
             const reloadGuard = activeWorkflowReloadGuard();
             const appliedOpenReceipt = latestOpenReceipt(openReceipts);
             let switchFenceActive = null;
@@ -40729,6 +40768,9 @@ function buildPanel() {
   // So everything below commits unconditionally, exactly as it did before #1095, and only
   // the hello waits. See lib/rehello-gate.js.
   function onWorkflowMaybeChanged() {
+    // The 600 ms poll must not move history or re-hello on the temporary
+    // destination. A switch to any other tab is still observed normally.
+    if (pendingFirstSaveSource(activeWorkflowRef())) return;
     // #1839 P1(b) — the durable run-completion ledger is partitioned against the
     // LIVE bridge route, and that route moves without a remount. Re-check it
     // here, BEFORE the unchanged-route early return below: `wfid` is the saved

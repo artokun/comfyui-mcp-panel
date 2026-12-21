@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   handOffOwnedGraph,
+  pendingFirstSaveSource,
   isDefaultWorkflowName,
   saveActiveWorkflow,
   describeSaveOutcome,
@@ -113,6 +114,52 @@ function makeService({ files = [], active } = {}) {
     }
   }
   return svc
+}
+
+for (const mode of ['first', 'copy', 'open error', 'save error', 'conflict']) {
+  test(`first-save identity is scoped to the temporary destination and released on ${mode}`, async () => {
+    const persisted = mode === 'copy'
+    const active = {
+      path: persisted ? 'workflows/Original.json' : undefined,
+      filename: persisted ? 'Original.json' : 'Unsaved Workflow.json',
+      directory: 'workflows',
+      isPersisted: persisted,
+      isTemporary: !persisted
+    }
+    const svc = makeService({ files: persisted ? [active.path] : [], active })
+    const { openWorkflow, saveWorkflow } = svc
+    let destination
+    const seen = []
+    function observe(copy) {
+      destination = copy
+      seen.push({
+        source: pendingFirstSaveSource(active),
+        copy: pendingFirstSaveSource(copy),
+        proxy: pendingFirstSaveSource({ __v_raw: copy }),
+        other: pendingFirstSaveSource({ ...copy })
+      })
+    }
+    svc.openWorkflow = async copy => {
+      observe(copy)
+      if (mode === 'open error') throw new Error('open failed')
+      await openWorkflow(copy)
+    }
+    svc.saveWorkflow = async copy => {
+      await Promise.resolve()
+      observe(copy)
+      if (mode === 'save error') throw new Error('save failed')
+      if (mode === 'conflict') throw Object.assign(new Error('conflict'), { status: 409 })
+      await saveWorkflow(copy)
+    }
+    const saved = saveActiveWorkflow(svc, 'First', {})
+    if (['first', 'copy'].includes(mode)) assert.equal(await saved, 'First')
+    else await assert.rejects(saved)
+    const src = persisted ? null : active
+    const expected = { source: null, copy: src, proxy: src, other: null }
+    assert.deepEqual(seen, mode === 'open error' ? [expected] : [expected, expected])
+    assert.equal(pendingFirstSaveSource(destination), null)
+    assert.equal(pendingFirstSaveSource({ __v_raw: destination }), null)
+  })
 }
 
 test('isDefaultWorkflowName flags placeholder names only', () => {
