@@ -55,6 +55,7 @@ import { REFRESH_JOIN_ABANDONED } from "./refresh-coalesce.js";
 import {
   uploadInputConfig,
   uploadInputAccepts,
+  parseAnnotatedFilepath,
   uploadConfigOf,
   inventoryHasExactValue,
   applyComboInventory,
@@ -1696,12 +1697,31 @@ async function runSetWidgetBody(
     // serves ANY input file, so accept ONLY a value whose extension is a loadable asset
     // of THIS input's upload kind (e.g. an image extension for an image_upload combo),
     // never a stray `.txt` the LoadImage combo would never list.
-    if (!uploadInputAccepts(cfg, value)) return false;
+    // #435: MaskEditor on 1.49/1.51 serializes "file.png [input]".
+    // Probe the exact input filename, but keep the original widget value
+    // when adding the option. This probe cannot confirm output/temp files.
+    let probeValue = value;
+    if (
+      authTarget?.type === "LoadImage" &&
+      uploadDefInputName() === "image" &&
+      cfg.image_upload &&
+      typeof value === "string" &&
+      value.endsWith(" [input]")
+    ) {
+      const { name } = parseAnnotatedFilepath(value);
+      if (
+        name.includes("\\") ||
+        /^[a-z]:/i.test(name) ||
+        name.split("/").some((part) => !part || part === "." || part === "..")
+      ) return false;
+      probeValue = name;
+    }
+    if (!uploadInputAccepts(cfg, probeValue)) return false;
     const uploadWidget = findUploadWidget();
     if (!uploadWidget) return false;
     let exists = false;
     try {
-      exists = await confirmServerAsset(value);
+      exists = await confirmServerAsset(probeValue);
     } catch {
       exists = false;
     }

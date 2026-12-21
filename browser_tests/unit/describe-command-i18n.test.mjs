@@ -397,3 +397,18 @@ test("#1492: the disclosure is TRANSLATED — it renders from the shipped catalo
   assert.doesNotMatch(card.text, /panel\./, "and never a raw key");
   __setCatalogForTest("en", {});
 });
+
+test("#435: the MaskEditor warning names the safe editing path, even without an inner callback", () => {
+  __setCatalogForTest("en", {});
+  for (const skipped of [true, false]) {
+    const result = skippedInnerCallback({
+      mask_editor_uses_shared_image: true,
+      inner_callback_not_invoked: skipped,
+    });
+    Object.assign(result.set, { widget: "image", value: "new.png" });
+    const card = describeCommand("graph_set_widget", {}, { ok: true, result });
+    assert.equal(card.icon, "pi-exclamation-triangle");
+    assert.match(card.text, /MaskEditor still use the shared image.*standalone LoadImage/);
+    assert.doesNotMatch(card.text, /another node's mode/);
+  }
+});
