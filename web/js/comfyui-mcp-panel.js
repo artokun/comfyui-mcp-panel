@@ -35860,6 +35860,15 @@ function buildPanel() {
     }
   }
   seedFromSettings();
+  // A late ComfyUI settings read can change the saved bridge while startup
+  // onChange events are muted. Refresh only the untouched seed. In particular,
+  // preserve an Advanced edit even if the user typed the default URL.
+  const seededBridgeUrl = urlInput.value;
+  let bridgeUrlEdited = false;
+  urlInput.addEventListener("input", () => {
+    bridgeUrlEdited = true;
+    lastAutoUrl = "";
+  });
   autostartToggle.checked = getSetting(SETTING_AUTOSTART_MCP) !== false;
   renderConnectionGuidance();
   // Resolve only after ComfyUI's startup onChange volley has settled. Reload
@@ -35869,6 +35878,9 @@ function buildPanel() {
     ? Promise.resolve()
     : new Promise((resolve) => {
       setTimeout(() => {
+        if (!bridgeUrlEdited && urlInput.value === seededBridgeUrl) {
+          urlInput.value = configuredBridgeUrlFor(selectedBackend);
+        }
         settingsArmed = true;
         resolve();
       }, 2500);
@@ -44971,6 +44983,9 @@ function buildPanel() {
 
   async function startMcpThenConnect() {
     const generation = ++launcherStartGeneration;
+    // The decision to start a launcher must see the same pin as the handshake.
+    await settingsHydrated;
+    if (generation !== launcherStartGeneration) return;
     const initial = await readOrchestratorStatus();
     if (generation !== launcherStartGeneration) return;
     const advertised = await fetchAdvertisedBridge();
@@ -44986,7 +45001,9 @@ function buildPanel() {
       statusBridgeUrl: initial?.bridge_url,
     });
     if (!plan.spawn) {
-      if (plan.url && plan.url !== client.currentUrl()) {
+      // connectAgent persists a manual pin. Marking it as automatic here
+      // would let a later advertisement replace it during a reconnect.
+      if ((!wanted || isDefaultBridgeUrl(wanted)) && plan.url && plan.url !== client.currentUrl()) {
         client.setUrl(plan.url, { persist: false });
         lastAutoUrl = plan.url;
       }
@@ -47924,7 +47941,9 @@ function buildPanel() {
   };
   panelHooks.applyBridgeUrl = (url) => {
     const u = (url || "").trim();
-    if (!u || u === urlInput.value.trim()) return;
+    if (!u) return;
+    lastAutoUrl = "";
+    if (u === urlInput.value.trim()) return;
     urlInput.value = u;
     saveBridgeUrl(u);
     if (client.isConnected()) {
