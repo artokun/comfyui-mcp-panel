@@ -43,6 +43,7 @@ import {
   createObjectInfoSnapshot,
   noBackendAnswerEstablished,
 } from "../../web/js/lib/object-info-snapshot.js";
+import { OBJECT_INFO_SNAPSHOT_PROBE_DEADLINE_MS } from "../../web/js/lib/object-info-probe-budget.js";
 import { createVerifiedNodeDefCache } from "../../web/js/lib/verified-node-def-cache.js";
 import {
   fetchTypeScopedObjectInfo,
@@ -300,6 +301,7 @@ const EXECUTOR_DEPS = [
   "withTimeout",
   "OBJECT_INFO_SEED_WAIT_MS",
   "OBJECT_INFO_DEADLINE_MS",
+  "OBJECT_INFO_SNAPSHOT_PROBE_DEADLINE_MS",
   "REFRESH_JOIN_ABANDONED",
   "COMBO_REFRESH_NEVER_RAN",
   "verifiedNodeDefCache",
@@ -457,6 +459,7 @@ function realGraphSetWidget({
     clearStaleRedFlag: () => {},
     snapshotAuthorizationNote: () => "",
     ...setWidgetCommandBudgetDeps(),
+    OBJECT_INFO_SNAPSHOT_PROBE_DEADLINE_MS,
     verifiedNodeDefCache,
     fetchTypeScopedObjectInfo,
     SCOPED_OBJECT_INFO_DEADLINE_MS,
