@@ -950,7 +950,7 @@ test("#1180: the shipped combo phase is bounded, and its outcomes stay apart", (
   assert.ok(combo.length > 0, "could not locate the combo phase");
   assert.match(
     combo,
-    /const comboPromise = Promise\.resolve\(\)\s*\.then\(\(\) => a\.refreshComboInNodes\(\)\)/,
+    /const comboPromise = Promise\.resolve\(\)\s*\.then\(async \(\) => \{\s*if \(!nativeReloadDefs\) return a\.refreshComboInNodes\(\);\s*if \(await a\.reloadNodeDefs\(nativeReloadDefs\) === false\)/,
     "the combo refresh itself must be the promise handed to the bound",
   );
   assert.match(

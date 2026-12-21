@@ -99,16 +99,7 @@ function buildRun({
     refuseStaleBundleRefresh: async () => null,
   };
   const factory = new Function(...names, `
-    const boundedGetNodeDefs = async (ms = NODE_DEFS_FETCH_TIMEOUT_MS) => {
-      if (typeof api?.getNodeDefs !== "function") return null;
-      const settled = await withTimeout(
-        Promise.resolve().then(() => api.getNodeDefs()).then((value) => ({ value }), (err) => ({ err })),
-        ms, () => NODE_DEFS_NO_ANSWER,
-      );
-      if (settled === NODE_DEFS_NO_ANSWER) return NODE_DEFS_NO_ANSWER;
-      if ("err" in settled) throw settled.err;
-      return settled.value;
-    };
+    ${extractFunction("async function boundedGetNodeDefs(")}
     let nodeDefsRefreshConfirmed = false;
     ${body}
     return { registerComfyNodeDefs, getConfirmed: () => nodeDefsRefreshConfirmed };`);
@@ -496,4 +487,55 @@ test("#1562: a later bounded caller upgrades an already-queued trailing run", as
   await first;
   await unboundedTrailing;
   assert.equal(localWorkStarted, 1, "the upgraded trailing run still completes its registration");
+});
+
+test("reuse the frontend's normalized definitions for its reload without a second catalog read", async () => {
+  const defs = { Loader: { name: "Loader", input: {}, category: "Translated" } };
+  const events = [];
+  const appValue = {
+    async getNodeDefs() { events.push("get"); return defs; },
+    async registerNodesFromDefs(payload) {
+      assert.equal(payload, defs);
+      events.push("register");
+    },
+    async fetchReloadedNodeDefs() { events.push("refetch"); },
+    async reloadNodeDefs(payload) {
+      assert.equal(this, appValue);
+      assert.equal(payload, defs);
+      events.push("reload");
+      return true;
+    },
+    async refreshComboInNodes() { events.push("duplicate"); },
+  };
+  const apiValue = { async getNodeDefs() { events.push("raw"); return defs; } };
+  const { registerComfyNodeDefs: run } = buildRun({ appValue, apiValue });
+  const result = await run();
+  assert.equal(result.refreshed, true, JSON.stringify(result));
+  assert.deepEqual(events, ["get", "register", "reload"]);
+
+  events.length = 0;
+  const preloaded = await run(defs, { preloadedWholeSchema: true });
+  assert.equal(preloaded.refreshed, true);
+  assert.deepEqual(events, ["register", "duplicate"], "no raw preloaded input to the normalized API");
+
+  events.length = 0;
+  appValue.reloadNodeDefs = async function () { events.push("legacy"); };
+  await run();
+  assert.deepEqual(events, ["raw", "register", "duplicate"], "preserve legacy extension hooks");
+});
+
+test("a declined native combo reload never confirms combo freshness", async () => {
+  const defs = { Loader: { name: "Loader", input: {} } };
+  const appValue = {
+    async getNodeDefs() { return defs; },
+    async registerNodesFromDefs() {},
+    async fetchReloadedNodeDefs() {},
+    async reloadNodeDefs(_payload) { return false; },
+    async refreshComboInNodes() {},
+  };
+  const apiValue = { async getNodeDefs() { return defs; } };
+  const { registerComfyNodeDefs: run, getConfirmed } = buildRun({ appValue, apiValue });
+  const result = await run();
+  assert.equal(getConfirmed(), false);
+  assert.equal(result.refreshed, false, JSON.stringify(result));
 });
