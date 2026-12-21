@@ -139,3 +139,26 @@ test("#2281 the same concurrent class lookup retires per-class proofs once and n
   assert.equal(b.current(1), false);
   assert.equal(b.accept("NotInOriginalRead"), false);
 });
+
+test("#2280 a scoped success shortens one immediate probe, never a later generation", () => {
+  const cache = createVerifiedNodeDefCache();
+  const group = cache.scopedGroup({}, 3);
+  group.noteSuccess(100);
+  assert.equal(cache.takeShortProbe(3, 101), false);
+  group.accept("KSampler");
+  group.noteSuccess(100);
+  assert.equal(cache.takeShortProbe(3, 101), true);
+  assert.equal(cache.takeShortProbe(3, 102), false);
+  group.noteSuccess(200);
+  assert.equal(cache.takeShortProbe(4, 201), false);
+  group.noteSuccess(300);
+  assert.equal(cache.takeShortProbe(3, 299), false);
+  group.noteSuccess(400);
+  assert.equal(cache.takeShortProbe(3, 15400), false);
+  group.noteSuccess(500);
+  cache.beginReplacement();
+  group.noteSuccess(501);
+  assert.equal(cache.takeShortProbe(3, 502), false);
+  cache.retainAfterReplacementFailure({ epoch: 3 });
+  assert.equal(cache.takeShortProbe(3, 503), false);
+});

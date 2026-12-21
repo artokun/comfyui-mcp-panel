@@ -19386,12 +19386,13 @@ const GRAPH_TOOL_EXECUTORS = {
               fetchApi: typeof api?.fetchApi === "function" ? (route, init) => api.fetchApi(route, init) : null,
               deadlineMs: budget.bounded(
                 reuseSnapshot &&
-                  typeof objectInfoSnapshot.isReusable === "function" &&
-                  objectInfoSnapshot.isReusable({
-                    epoch: backendReconnectEpoch,
-                    generation: verifiedNodeDefCache.generation(),
-                    socketDown: comfyBackendIsDown(),
-                  })
+                  (verifiedNodeDefCache.takeShortProbe(backendReconnectEpoch) ||
+                    (typeof objectInfoSnapshot.isReusable === "function" &&
+                      objectInfoSnapshot.isReusable({
+                        epoch: backendReconnectEpoch,
+                        generation: verifiedNodeDefCache.generation(),
+                        socketDown: comfyBackendIsDown(),
+                      })))
                   ? OBJECT_INFO_SNAPSHOT_PROBE_DEADLINE_MS
                   : OBJECT_INFO_DEADLINE_MS,
               ),
@@ -19596,7 +19597,10 @@ const GRAPH_TOOL_EXECUTORS = {
         // live map, which re-enters this same handler and re-stamps on every exit path it
         // has. `set-widget.js` therefore reads the BRAND on the payload rather than trusting
         // this variable to survive; see `provenanceOf` there.
-        if (scoped.defs) setWidgetSchemaProvenance = () => "scoped";
+        if (scoped.defs) {
+          scopedGroup.noteSuccess();
+          setWidgetSchemaProvenance = () => "scoped";
+        }
         return scoped;
       },
       // What the last oracle attempt observed, so a refusal can say which routes were

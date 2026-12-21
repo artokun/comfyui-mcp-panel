@@ -35,16 +35,22 @@ function usableEpoch(epoch) {
   return Number.isFinite(epoch);
 }
 
+// A successful per-type read after a failed catalog read can shorten the
+// next probe in a burst. This stores no schema and grants no write authority.
+const SCOPED_PROBE_HINT_MS = 15000;
+
 export function createVerifiedNodeDefCache() {
   const entries = new Map();
   let generation = 0;
   let replacementPending = false;
+  let probeHint = null;
   // The cache supplies one token per physical request. A joined read is still
   // cached evidence, but a peer accepting that SAME reply is not a refresh.
   const accepted = new WeakMap();
   const scopedReads = new WeakMap();
 
   function dropEntries() {
+    probeHint = null;
     entries.clear();
     replacementPending = false;
   }
@@ -52,6 +58,15 @@ export function createVerifiedNodeDefCache() {
   return {
     generation() {
       return generation;
+    },
+
+    // Take once at physical request start. If neither route works next time,
+    // restore the full budget without waiting for the hint to expire.
+    takeShortProbe(epoch, now = performance.now()) {
+      const hint = probeHint;
+      probeHint = null;
+      return !!hint && hint.epoch === epoch && hint.generation === generation &&
+        now >= hint.at && now - hint.at < SCOPED_PROBE_HINT_MS;
     },
 
     // All callers of one failed whole read share their individual class
@@ -65,6 +80,11 @@ export function createVerifiedNodeDefCache() {
       const group = {
         pending: new Map(),
         current: currentEpoch => epoch === currentEpoch && expected === generation,
+        noteSuccess(now = performance.now()) {
+          if (expected === generation && observed.size && usableEpoch(epoch) && Number.isFinite(now)) {
+            probeHint = { epoch, generation, at: now };
+          }
+        },
         accept(classType) {
           if (expected !== generation || observed.has(classType)) return false;
           observed.add(classType);
