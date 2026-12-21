@@ -74,7 +74,9 @@ test('an ordinary value stays bare — the cost falls only on bracketed ones', a
   await claimFreshCanvas(page, mockBridge)
 
   const text = await outlineWith(page, mockBridge, ({ graph, LG }: any) => {
-    graph.add(LG.createNode('EmptyLatentImage'))
+    const n = LG.createNode('EmptyLatentImage')
+    graph.add(n)
+    for (const w of n.widgets) if (w.name === 'width' || w.name === 'height') w.value = 512
   })
   expect(text, 'unbracketed values are unchanged').toContain('width=512 height=512 batch_size=1')
 })
@@ -150,6 +152,7 @@ test('a title ending in a backslash cannot eat its closing quote', async ({
     const n = LG.createNode('EmptyLatentImage')
     n.title = 'ends with a backslash \\'
     graph.add(n)
+    n.widgets.find((w: any) => w.name === 'width').value = 512
   })
   expect(text, 'the trailing backslash must be doubled').toContain('backslash \\\\"')
   // The widgets still render after the title, which they could not if the quote had been

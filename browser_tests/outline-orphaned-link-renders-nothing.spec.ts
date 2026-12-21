@@ -55,6 +55,12 @@ test('an outgoing link whose target slot was removed renders NOTHING in the outl
     // The compaction: the slot the link landed on is REMOVED and the tail shifts up,
     // with no disconnect. `vae` now sits at index 0 — the index the link still records.
     decode.inputs.splice(0, 1)
+    // On 1.61, input.link is derived from the old graph index. Model the
+    // extension's replacement slot with an explicit, disconnected backlink,
+    // leaving the link record and origin output exactly as the bug requires.
+    if (decode.inputs[0]?.link === linkId) {
+      Object.defineProperty(decode.inputs[0], 'link', { configurable: true, value: null })
+    }
     const after = {
       slot0: decode.inputs?.[0]?.name ?? null,
       backlinked: (decode.inputs ?? []).some((i: any) => i?.link === linkId),
