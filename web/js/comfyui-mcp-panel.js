@@ -19331,6 +19331,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // happens after those awaits — re-asks and gets the truth about then.
         const {
           value: outcome,
+          observation,
           provenance: readProvenance,
           provenanceNow,
         } = await readThroughCache(
@@ -19384,32 +19385,16 @@ const GRAPH_TOOL_EXECUTORS = {
             : false;
         const observedDefs =
           outcome && typeof outcome === "object" && outcome[CACHE_OUTCOME] === true ? outcome.defs : outcome;
-        const generationAtIssuance = liveSchemaGeneration ?? snapshotFence.generation;
-        const generationIsCurrent = verifiedNodeDefCache.generation() === generationAtIssuance;
-        // object-info-cache deliberately returns a retired/reconnected payload to its waiter
-        // so the caller can explain the refusal. It is not current authority, however: do
-        // not hand that old map to runSetWidget's type guard after a same-epoch refresh or a
-        // reconnect crossed the request. The cache verdict and this generation fence are both
-        // acceptance gates; the response may still be disclosed, never authorized.
-        const schemaResponseIsCurrent =
-          generationIsCurrent && readProvenance !== "retired" && readProvenance !== "reconnected";
+        const { current: schemaResponseIsCurrent, acceptedLive } = verifiedNodeDefCache.observeWhole({
+          observation, issued: liveSchemaGeneration ?? snapshotFence.generation,
+          epoch: snapshotFence.epoch, currentEpoch: backendReconnectEpoch,
+          provenance: readProvenance, hasDefs: !!observedDefs, authoritativeEmpty,
+        });
         const defs = observedDefs;
         oracleFailures = defs ? [] : (outcome?.failures ?? []);
-        if ((defs || authoritativeEmpty) && readProvenance === "live" && generationIsCurrent) {
-          if (authoritativeEmpty) {
-            // Do not let a prior whole payload or last-observed membership snapshot answer
-            // after the backend has authoritatively said that no classes exist.
-            objectInfoCache.invalidate();
-            objectInfoSnapshot.clear();
-          } else {
-            // A live cache read has already stored this fresh whole answer. Clear the
-            // detached membership proof before replacing it so a failed record cannot
-            // leave the previous schema eligible for timeout fallback.
-            objectInfoSnapshot.clear();
-          }
-          if (typeof verifiedNodeDefCache !== "undefined") {
-            verifiedNodeDefCache.clear(); // #1709 — a live whole deny-all answer retires per-class proofs too.
-          }
+        if (acceptedLive) {
+          if (authoritativeEmpty) objectInfoCache.invalidate();
+          objectInfoSnapshot.clear();
         }
         if (defs) {
           // #1126 — ONE fact, from the one component that can establish it. The cache says
@@ -19434,7 +19419,7 @@ const GRAPH_TOOL_EXECUTORS = {
           // epoch — so the snapshot could retain a schema the panel itself had just superseded.
           // Reading the cache's verdict closes that without weakening `record`, whose own
           // checks stay as defence in depth for callers that do not have a verdict to offer.
-          if (readProvenance === "live" && generationIsCurrent) {
+          if (acceptedLive) {
             const currentGeneration = verifiedNodeDefCache.generation();
             objectInfoSnapshot.record(defs, {
               observedAtEpoch: backendReconnectEpoch,
@@ -19883,6 +19868,7 @@ const GRAPH_TOOL_EXECUTORS = {
     const { graph } = getGraphCtx();
     const node = resolveNode(graph, node_id);
     let oracleFailures = [];
+    const observedAtEpoch = backendReconnectEpoch;
     const observedAtGeneration = verifiedNodeDefCache.generation();
     let liveSchemaGeneration = null;
     // #1126 — the cache's own verdict, exactly as graph_set_widget takes it. This route files
@@ -19890,7 +19876,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // NOT the question, because an `invalidate()` from a refresh/install/download retires a
     // response mid-flight without moving the reconnect epoch, and `record`'s epoch check alone
     // would then file a schema the panel itself had just superseded.
-    const { value: outcome, provenance: readProvenance } = await objectInfoCache.readWithProvenance(
+    const { value: outcome, observation, provenance: readProvenance } = await objectInfoCache.readWithProvenance(
       async () =>
         (() => {
           liveSchemaGeneration = verifiedNodeDefCache.generation();
@@ -19910,32 +19896,18 @@ const GRAPH_TOOL_EXECUTORS = {
     // #1223 — this command already paid for a WHOLE /object_info; dropping it leaves the
     // next render-time widget edit refused for want of the map just read. Same argument the
     // history note below already makes for its own trust root.
-    const generationAtIssuance = liveSchemaGeneration ?? observedAtGeneration;
-    const generationIsCurrent = verifiedNodeDefCache.generation() === generationAtIssuance;
-    // A retired/reconnected payload is returned for diagnostics by the burst cache, not for
-    // authorization. A remove-widget call must not use the old declared-input set after the
-    // same refresh/reconnect fence that retired its request.
-    const schemaResponseIsCurrent =
-      generationIsCurrent && readProvenance !== "retired" && readProvenance !== "reconnected";
-    const defs = schemaResponseIsCurrent ? observedDefs : null;
+    const { current, acceptedLive } = verifiedNodeDefCache.observeWhole({
+      observation, issued: liveSchemaGeneration ?? observedAtGeneration,
+      epoch: observedAtEpoch, currentEpoch: backendReconnectEpoch,
+      provenance: readProvenance, hasDefs: !!observedDefs, authoritativeEmpty,
+    });
+    const defs = current ? observedDefs : null;
     oracleFailures = defs ? [] : (outcome?.failures ?? []);
-    if ((defs || authoritativeEmpty) && readProvenance === "live" && generationIsCurrent) {
-      if (authoritativeEmpty) {
-        // The cache deliberately keeps the prior usable payload when a fresh read is empty;
-        // this marker is the point at which that old payload and its snapshot stop being
-        // admissible evidence.
-        objectInfoCache.invalidate();
-        objectInfoSnapshot.clear();
-      } else {
-        // The live cache read installed the definitive non-empty whole answer. Retire the
-        // detached membership proof before recording its replacement as well.
-        objectInfoSnapshot.clear();
-      }
-      if (typeof verifiedNodeDefCache !== "undefined") {
-        verifiedNodeDefCache.clear(); // #1709 — this whole live answer, including deny-all, supersedes per-class proofs.
-      }
+    if (acceptedLive) {
+      if (authoritativeEmpty) objectInfoCache.invalidate();
+      objectInfoSnapshot.clear();
     }
-    if (defs && readProvenance === "live" && generationIsCurrent) {
+    if (defs && acceptedLive) {
       const currentGeneration = verifiedNodeDefCache.generation();
       objectInfoSnapshot.record(defs, {
         observedAtEpoch: backendReconnectEpoch,
