@@ -4730,6 +4730,18 @@ export function applyWidgetWrite(
                   }),
                 }
               : {}),
+            // #435. The editor reads the shared LoadImage node's preview, not
+            // the host's per-instance value. Even a callback-free widget can
+            // leave the editor pointed at another file. Do not change siblings.
+            ...(instanceScoped && w?.name === "image" && targetNode?.type === "LoadImage" && previous !== verifiedValue
+              ? {
+                  mask_editor_uses_shared_image: true,
+                  mask_editor_note:
+                    "The queued image changed only for this instance. The inner LoadImage preview and MaskEditor " +
+                    "still use the shared image. Open the selected file in a standalone LoadImage, edit it there, " +
+                    "then set the saved mask filename on this instance.",
+                }
+              : {}),
             // #1492 — the side effects this write did NOT run, stated as DATA next to
             // the scope decision that caused it. Emitted ONLY when a callback was
             // actually observed on the shared inner widget (or could not be read at

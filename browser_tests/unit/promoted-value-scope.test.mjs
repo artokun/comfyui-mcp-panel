@@ -1247,3 +1247,32 @@ test("#1492: an UNREADABLE inner callback discloses too — only ABSENCE license
     "and the note reports what was observed rather than claiming a callback exists",
   );
 });
+
+test("#435: instance LoadImage warns about MaskEditor without touching its shared image or sibling", () => {
+  for (const hasCallback of [false, true]) {
+    const sg = makeReusableSubgraph({ definitionValue: "old.png", innerHasCallback: hasCallback });
+    sg.inner.type = "LoadImage";
+    Object.assign(sg.inner.widgets[0], { name: "image", type: "text" });
+    const host = sg.instance(76);
+    const sibling = sg.instance(77);
+    for (const wrapper of [host, sibling]) {
+      Object.assign(sg.store.get(wrapper.widgetId), { name: "image", type: "text" });
+      wrapper.input.name = "image";
+      wrapper.input.widget.name = "image";
+      wrapper.input._subgraphSlot.name = "image";
+    }
+    const opts = { resolveSource: () => ({ sourceNodeId: "10", sourceWidgetName: "image" }) };
+    const set = applyWidgetWrite(host.node, "image", "new.png", opts);
+    assert.equal(set.promoted_from.value_scope, "instance");
+    assert.equal(set.promoted_from.mask_editor_uses_shared_image, true);
+    assert.match(set.promoted_from.mask_editor_note, /MaskEditor.*standalone LoadImage/);
+    assert.equal(sg.queuedValue(host), "new.png");
+    assert.equal(sg.queuedValue(sibling), "old.png");
+    assert.equal(sg.definition(), "old.png");
+    assert.deepEqual(sg.events.innerCallback, []);
+
+    const reset = applyWidgetWrite(host.node, "image", "old.png", opts);
+    assert.equal(reset.promoted_from.mask_editor_uses_shared_image, undefined);
+    assert.equal(reset.promoted_from.mask_editor_note, undefined);
+  }
+});

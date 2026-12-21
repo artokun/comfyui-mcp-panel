@@ -183,3 +183,52 @@ test("a TOP-LEVEL uploaded file the refresh CAN list is accepted by refresh, nev
   assert.equal(res.server_confirmed, undefined, "top-level file accepted by refresh, not the probe");
   assert.equal(probed, false, "no server probe when the refresh already lists the value");
 });
+
+test("#435: MaskEditor input annotation survives a confirmed LoadImage write", async () => {
+  const widget = { name: "image", type: "combo", options: { values: ["example.png"] }, value: "example.png" };
+  const node = { id: 191, type: "LoadImage", widgets: [widget] };
+  const value = "clipspace-painted-masked-123.png [input]";
+  const probes = [];
+  const result = await runSetWidget(node, "image", value, {
+    registry: REGISTRY,
+    ...freshOracle,
+    refreshCombos: refreshFromFreshDefs,
+    confirmServerAsset: async (v) => {
+      probes.push(v);
+      return v === "clipspace-painted-masked-123.png";
+    },
+  });
+  assert.deepEqual(probes, ["clipspace-painted-masked-123.png"]);
+  assert.equal(result.server_confirmed, true);
+  assert.equal(result.set.value, value);
+  assert.equal(widget.value, value);
+});
+
+test("#435: a suffix never bypasses file confirmation, type, extension or input-root checks", async () => {
+  for (const [value, expected] of [
+    ["missing.png [input]", ["missing.png"]],
+    ["bad.txt [input]", []],
+    ["name.png[ input]", []],
+    ["pic.png[input]", []],
+    ["pic.png [temp]", []],
+    ["pic.png [output]", []],
+    ["../pic.png [input]", []],
+    ["/pic.png [input]", []],
+  ]) {
+    const widget = { name: "image", type: "combo", options: { values: ["example.png"] }, value: "example.png" };
+    const node = { id: 191, type: "LoadImage", widgets: [widget] };
+    const probes = [];
+    await assert.rejects(runSetWidget(node, "image", value, {
+      registry: REGISTRY,
+      ...freshOracle,
+      refreshCombos: refreshFromFreshDefs,
+      confirmServerAsset: async (v) => {
+        probes.push(v);
+        return v !== "missing.png";
+      },
+    }));
+    assert.deepEqual(probes, expected, value);
+    assert.equal(widget.value, "example.png");
+    assert.deepEqual(widget.options.values, ["example.png"]);
+  }
+});

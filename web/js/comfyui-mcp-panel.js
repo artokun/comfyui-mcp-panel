@@ -19763,6 +19763,23 @@ const GRAPH_TOOL_EXECUTORS = {
     // The creation and its rollback both live inside this call now, at the synchronous write
     // boundary — see `prepareWriteTarget` above. There is nothing to undo out here.
     const result = await runSetWidget(node, widget, value, setWidgetOpts);
+    // A successful queue-time edit can leave MaskEditor on a different file.
+    // Warn the person at the canvas even if the agent's reply is collapsed.
+    if (result?.set?.promoted_from?.mask_editor_uses_shared_image === true) {
+      try {
+        app?.extensionManager?.toast?.add?.({
+          severity: "warn",
+          summary: "MaskEditor",
+          detail: tr(
+            "panel.set_widget_mask_editor_shared_image",
+            "The inner preview and MaskEditor still use the shared image. Open the selected file in a standalone LoadImage, edit it there, then set the saved mask on this instance.",
+          ),
+          life: 6000,
+        });
+      } catch {
+        // The receipt and activity card also carry this warning.
+      }
+    }
     // #1498 — the PANEL owns this widget's value from here on, so the turn's
     // MANUAL CANVAS CHANGES claim about it is spent: leaving it armed would make the
     // next graph read report the model's OWN write back to it as the user editing
@@ -33200,6 +33217,7 @@ function describeCommand(cmd, msg, reply) {
       // "Set …" success the one line a user reads says the opposite. Read as DATA off the
       // field the lib emits on exactly that path; never pattern-matched from the note's
       // prose, which is English-only here and would disarm the check in 11 of 12 locales.
+      const maskEditorShared = r.set?.promoted_from?.mask_editor_uses_shared_image === true;
       const innerCallbackNotInvoked = r.set?.promoted_from?.inner_callback_not_invoked === true;
       // One base clause for every variant, so a translated warning line can never drift
       // from the plain one — the disclosure is appended, exactly as the English did.
@@ -33223,7 +33241,7 @@ function describeCommand(cmd, msg, reply) {
             detail: wasPrevious,
           }
         : {
-            icon: innerCallbackNotInvoked || writeDisclosed || unvalidatedUnreadable ? "pi-exclamation-triangle" : "pi-sliders-h",
+            icon: maskEditorShared || innerCallbackNotInvoked || writeDisclosed || unvalidatedUnreadable ? "pi-exclamation-triangle" : "pi-sliders-h",
             text:
               setLine +
               (unvalidatedUnreadable
@@ -33248,12 +33266,17 @@ function describeCommand(cmd, msg, reply) {
                       " — requested value verified in effect, but an exception was thrown while applying it; side effects may not have run or completed",
                     )
                 : "") +
-              (innerCallbackNotInvoked
-                ? tr(
-                    "panel.set_widget_inner_callback_not_invoked",
-                    " — value in effect on this subgraph instance, but the shared inner node's own callback did NOT run; anything it drives (another node's mode, dependent widgets) may still be stale",
+              (maskEditorShared
+                ? " — " + tr(
+                    "panel.set_widget_mask_editor_shared_image",
+                    "The inner preview and MaskEditor still use the shared image. Open the selected file in a standalone LoadImage, edit it there, then set the saved mask on this instance.",
                   )
-                : ""),
+                : innerCallbackNotInvoked
+                  ? tr(
+                      "panel.set_widget_inner_callback_not_invoked",
+                      " — value in effect on this subgraph instance, but the shared inner node's own callback did NOT run; anything it drives (another node's mode, dependent widgets) may still be stale",
+                    )
+                  : ""),
             detail: wasPrevious,
           };
     }
