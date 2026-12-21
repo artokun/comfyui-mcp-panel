@@ -91,14 +91,28 @@ def _proxy_error(web, message, status, retryable=False):
     )
 
 
-# Only these hosts may be proxied (SSRF guard).
-_ALLOWED_HOSTS = frozenset(
-    {
-        "civitai.red",
-        "image.civitai.com",
-        "auth.civitai.com",
-    }
-)
+# The JSON client uses this one API origin. CDN and OAuth requests have
+# dedicated handlers and must never be selected by a browser-provided URL.
+_API_ORIGIN = "civitai.red"
+_SEARCH_PATH = "/api/trpc/semanticImageSearch.search"
+
+
+def _search_scope_denied(text):
+    """Only CivitAI's specific tRPC missing-scope response, not a generic 403."""
+    if len(text) > 65536:
+        return False
+    try:
+        error = json.loads(text)["error"]
+        error = error.get("json", error)
+        return (
+            error.get("code") == -32003
+            and error.get("data", {}).get("code") == "FORBIDDEN"
+            and error.get("message", "").strip().rstrip(".")
+            == "Your API key does not have the required scope for this action"
+        )
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return False
+
 
 # Request headers the BROWSER may contribute to a proxied /api call. Everything
 # else in the spec's ``headers`` is dropped: the browser must never be able to
@@ -183,7 +197,12 @@ def _pkce_pair():
 
 def _host_ok(url):
     try:
-        return urlparse(url).hostname in _ALLOWED_HOSTS
+        target = urlparse(url)
+        return (
+            target.scheme == "https"
+            and target.netloc.lower() == _API_ORIGIN
+            and target.path.startswith("/api/")
+        )
     except Exception:
         return False
 
@@ -307,7 +326,7 @@ def register(routes, web):
     from yarl import URL  # aiohttp's own URL type (for manual redirect joins)
 
     def _session():
-        return ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+        return ClientSession(timeout=aiohttp.ClientTimeout(total=30), cookie_jar=aiohttp.DummyCookieJar())
 
     async def _authed_headers(session, want_auth):
         headers = dict(_API_HEADERS)
@@ -320,15 +339,20 @@ def register(routes, web):
     @routes.post("/comfyui_mcp_panel/civitai/api")
     async def _civitai_api(request):
         # Body: {url, method?, headers?, body?, auth?}. `url` must be an allow-listed
-        # CivitAI host. Retries 503/429 with backoff (mirrors the mobile _get()).
+        # CivitAI API URL. Only reads can be retried. A second toggle undoes the first.
         try:
             spec = await request.json()
         except Exception:
             return _proxy_error(web, "the panel sent an invalid JSON request spec", 400)
+        if not isinstance(spec, dict):
+            return _proxy_error(web, "invalid request spec", 400)
         url = spec.get("url")
         if not isinstance(url, str) or not _host_ok(url):
             return _proxy_error(web, "that URL host is not on the CivitAI allow-list", 400)
-        method = (spec.get("method") or "GET").upper()
+        method = spec.get("method", "GET")
+        if not isinstance(method, str) or method.upper() not in ("GET", "POST"):
+            return _proxy_error(web, "unsupported request method", 400)
+        method = method.upper()
         extra = _browser_headers(spec.get("headers"))
         body = spec.get("body")
 
@@ -339,12 +363,19 @@ def register(routes, web):
             if body is not None:
                 data = body if isinstance(body, str) else json.dumps(body)
                 headers.setdefault("content-type", "application/json")
-            for attempt in range(3):
+            read = method == "GET"
+            public_fallback = False
+            # At most three normal read attempts plus a single signed-out
+            # semantic search (#2377). Never replay writes after an uncertain result.
+            for attempt in range(4):
+                retry = read and not public_fallback and attempt < 2
                 try:
                     async with session.request(
-                        method, url, data=data, headers=headers
+                        method, url, data=data, headers=headers, allow_redirects=False
                     ) as resp:
-                        if resp.status in (429, 503) and attempt < 2:
+                        if 300 <= resp.status < 400:
+                            return _proxy_error(web, "unexpected CivitAI API redirect", 502)
+                        if resp.status in (429, 503) and retry:
                             import asyncio
 
                             await asyncio.sleep(0.35 * (2**attempt))
@@ -373,6 +404,16 @@ def register(routes, web):
                             # Upstream named a charset this Python doesn't know;
                             # decode permissively rather than 500 on the panel.
                             text = buf.decode("utf-8", errors="replace")
+                        if (
+                            read
+                            and resp.status == 403
+                            and "Authorization" in headers
+                            and urlparse(url).path == _SEARCH_PATH
+                            and _search_scope_denied(text)
+                        ):
+                            del headers["Authorization"]
+                            public_fallback = True
+                            continue
                         # NOTE: the body is forwarded VERBATIM with the upstream
                         # status — the panel's client is what turns it into a
                         # user-facing sentence (bounded, credential-redacted,
@@ -385,7 +426,9 @@ def register(routes, web):
                             content_type="application/json",
                         )
                 except Exception as e:  # network flake
-                    if attempt == 2:
+                    if not retry:
+                        if not read:
+                            return _proxy_error(web, "CivitAI did not confirm the change. Check its status before trying again.", 502)
                         return _proxy_error(web, "could not reach CivitAI: " + str(e), 502, retryable=True)
         return _proxy_error(web, "could not reach CivitAI", 502, retryable=True)
 

@@ -6,7 +6,7 @@
 // <img>/<video> src and fetchable as Blobs for share-with-agent.
 //
 // NOTE (parity, no NSFW gate): all browsing levels are freely selectable; there
-// is no sign-in clamp. OAuth only enables the Favorites tab.
+// is no sign-in clamp. The proxy attaches OAuth only to requests that opt in.
 
 import { coerceMessageText } from "./lib/chat-serialize.js";
 import { tr } from "./lib/i18n.js";
@@ -935,7 +935,8 @@ export class CivitaiClient {
    *  (the endpoint civitai.com's own gallery search uses). Sent with auth:true so
    *  a signed-in user's browsing level applies; the proxy attaches the OAuth
    *  bearer server-side only when a session exists, and signed out CivitAI
-   *  clamps the results to its SFW default. The cursor is opaque: pass back the
+   *  clamps the results to its SFW default. If the token lacks search scope, the
+   *  proxy falls back to that public search once. The cursor is opaque: pass back the
    *  `nextCursor` of the previous page; null means the results are exhausted. */
   async searchMedia(query, { type = "image", levels = [1], limit = 100, cursor, username } = {}) {
     const input = {
@@ -1139,7 +1140,7 @@ export class CivitaiClient {
 
   async getGenerationData(imageId) {
     const enc = encodeURIComponent(JSON.stringify({ json: { id: imageId } }));
-    const data = await this._get(`${API}/trpc/image.getGenerationData?input=${enc}`);
+    const data = await this._get(`${API}/trpc/image.getGenerationData?input=${enc}`, { auth: true });
     const j = data.result?.data?.json || {};
     return {
       meta: j.meta || {},

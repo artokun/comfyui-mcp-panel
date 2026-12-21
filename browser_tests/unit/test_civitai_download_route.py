@@ -20,6 +20,7 @@ import asyncio
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py"))
 
@@ -83,7 +84,12 @@ def _build_app(mock_base):
 
 class DownloadRouteIntegration(unittest.TestCase):
     def _run(self, coro):
-        return asyncio.new_event_loop().run_until_complete(coro)
+        # A developer's sign-in must never follow the fixture download to
+        # its loopback responder. Restore the production URL between tests.
+        with patch.object(cp, "_load_tokens", return_value=None), patch.object(
+            cp, "_DOWNLOAD_BASE", cp._DOWNLOAD_BASE
+        ):
+            return asyncio.run(coro)
 
     async def _client(self, mock_base, *, allow_local_redirect=False):
         app = _build_app(mock_base)
