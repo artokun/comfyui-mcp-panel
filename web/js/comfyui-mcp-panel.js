@@ -36973,6 +36973,63 @@ function buildPanel() {
   const toolbarSpacer = document.createElement("span");
   toolbarSpacer.className = "cmcp-spacer";
   toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
+  // Fit the utility strip to any panel width: keep as many
+  // whole labels as fit, dropping them from the right (the active tab keeps its
+  // label longest), then icons only, then tighter icons, then a second row.
+  // Never a row of "M…" "C…" stubs.
+  {
+    const NOLABEL = "cmcp-tb-nolabel";
+    let raf = 0;
+    let mo = null;
+    const labelled = () =>
+      [...toolbar.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
+    // Which buttons lose their label when only k labels are kept.
+    const dropOrder = (btns) => {
+      const order = btns.map((b, i) => i).reverse();
+      const act = btns.findIndex((b) => b.classList.contains("cmcp-toolbtn-active"));
+      if (act >= 0) { order.splice(order.indexOf(act), 1); order.push(act); }
+      return order;
+    };
+    // Measure a hidden copy at its natural (max-content) width, so shrinking
+    // buttons can't hide the overflow. It sits in the same container, so the
+    // panel's container queries apply to it too.
+    const overflows = (dropped, compact = false) => {
+      const probe = toolbar.cloneNode(true);
+      probe.className = "cmcp-toolbar cmcp-tb-measure" + (compact ? " cmcp-tb-compact" : "");
+      probe.setAttribute("aria-hidden", "true");
+      probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:max-content;left:0;top:0";
+      const pb = [...probe.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
+      pb.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
+      toolbar.parentElement.appendChild(probe);
+      const need = probe.getBoundingClientRect().width;
+      probe.remove();
+      return need > toolbar.getBoundingClientRect().width + 1;
+    };
+    const apply = (btns, dropped, compact, wrap) => {
+      btns.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
+      toolbar.classList.toggle("cmcp-tb-compact", compact);
+      toolbar.classList.toggle("cmcp-tb-wrap", wrap);
+      mo?.takeRecords(); // our own class changes must not re-trigger the fit
+    };
+    const fit = () => {
+      raf = 0;
+      if (!toolbar.isConnected || toolbar.clientWidth === 0) return;
+      const btns = labelled();
+      const order = dropOrder(btns);
+      const dropped = new Set();
+      for (let k = 0; k <= order.length; k++) {
+        if (k > 0) dropped.add(order[k - 1]);
+        if (!overflows(dropped)) return apply(btns, dropped, false, false);
+      }
+      // All icons: try tighter spacing before wrapping onto a second row.
+      apply(btns, dropped, true, overflows(dropped, true));
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(fit); };
+    if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(toolbar);
+    mo = new MutationObserver((muts) => { if (muts.some((m) => m.target !== toolbar)) schedule(); });
+    mo.observe(toolbar, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden"] });
+    schedule();
+  }
   setActiveToolbarTab(null);
 
   // Feature-flag the newer toolbar surfaces (Apps / Training / RunPod). Hidden by
