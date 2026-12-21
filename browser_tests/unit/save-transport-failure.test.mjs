@@ -653,3 +653,62 @@ test("#1434 in-place completion baselines the posted graph and leaves later edit
   assert.equal(active.isModified, true);
   assert.equal(active.changeTracker.activeState.nodes.length, 2);
 });
+
+for (const outcome of [
+  "confirmed", "reply lost", "false success", "changed file", "unreadable",
+  "expired", "expired after retry", "different tracker", "different payload", "new edit", "HTTP error",
+]) {
+  test(`#2302 second route requires two proven misses and canonical read-back: ${outcome}`, async () => {
+    clearRestartConfirmTimeout();
+    const active = persistedTab();
+    active.path = "workflows/편집 중.json";
+    active.filename = "편집 중.json";
+    const baseline = JSON.stringify({ nodes: [{ id: 1 }], links: [] });
+    active.originalContent = active.content = baseline;
+    active.activeState = { nodes: [{ id: 2 }], links: [] };
+    active.changeTracker.activeState = active.activeState;
+    active.isModified = true;
+    const expected = JSON.stringify(active.activeState);
+    let disk = baseline;
+    let writes = 0;
+    let recovery;
+    const svc = makeStore({
+      active,
+      disk: [active.path],
+      onSaveWorkflow: (wf) => {
+        writes++;
+        wf.content = JSON.stringify(wf.activeState);
+        if (outcome === "different payload") wf.content = baseline;
+        if (writes === 2) {
+          if (outcome === "changed file") disk = '{"nodes":[{"id":99}],"links":[]}';
+          if (outcome === "different tracker") wf.changeTracker = { ...wf.changeTracker };
+          if (outcome === "new edit") wf.activeState.nodes.push({ id: 3 });
+          if (outcome === "HTTP error") throw Object.assign(new Error("Conflict"), { status: 409 });
+        }
+        throw failedToFetch();
+      },
+    });
+    const err = await saveAndCatch(svc, undefined, {
+      existsOnDisk: async () => true,
+      retryAllowed: () => outcome !== "expired" && !(outcome === "expired after retry" && writes === 2),
+      readDiskBytes: async () => outcome === "unreadable" && writes === 2 ? null : new TextEncoder().encode(disk),
+      recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
+        recovery = { path, baselineText, expectedText, allowed: canRetry() };
+        if (outcome !== "false success") disk = expectedText;
+        if (outcome === "reply lost") throw failedToFetch();
+        return true;
+      },
+    });
+    assert.equal(writes, ["expired", "different payload"].includes(outcome) ? 1 : 2);
+    const recovered = ["confirmed", "reply lost"].includes(outcome);
+    if (recovered || outcome === "false success") {
+      assert.deepEqual(recovery, { path: active.path, baselineText: baseline, expectedText: expected, allowed: true });
+    } else {
+      assert.equal(recovery, undefined);
+    }
+    assert.equal(err === null, recovered);
+    assert.equal(active.isModified, !recovered);
+    assert.equal(active.originalContent, recovered ? expected : baseline);
+    assert.equal(disk, recovered ? expected : outcome === "changed file" ? '{"nodes":[{"id":99}],"links":[]}' : baseline);
+  });
+}

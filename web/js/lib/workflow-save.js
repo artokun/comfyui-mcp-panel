@@ -731,6 +731,8 @@ export async function saveActiveWorkflow(
     // timed-out restart confirmation (or any transport miss). Injected as a
     // function so tests drive the shipped write without a live `api` object.
     rebindSaveRoute,
+    retryAllowed,
+    recoverMissedSave,
     // Optional override for the post-transport read-back. Omitted ⇒ built from
     // existsOnDisk / readDiskBytes against the bytes this write was about to send.
     probeSaveLanded,
@@ -1470,6 +1472,8 @@ export async function saveActiveWorkflow(
     path: finalTargetPath,
     describeBackendSocket,
     rebindSaveRoute,
+    retryAllowed,
+    recoverMissedSave,
     probeSaveLanded,
     existsOnDisk,
     readDiskBytes,
@@ -2416,6 +2420,8 @@ async function saveInPlace(svc, wf, {
   path,
   describeBackendSocket,
   rebindSaveRoute,
+  retryAllowed,
+  recoverMissedSave,
   probeSaveLanded,
   existsOnDisk,
   readDiskBytes,
@@ -2452,18 +2458,23 @@ async function saveInPlace(svc, wf, {
           });
   const url = resolveSameOriginUserDataUrl(path);
   try {
-    // In-place overwrite of the same graph bytes is idempotent, so one retry
-    // after a lost response cannot apply a distinct mutation twice.
+    // Do not start another write after the command has expired. A late
+    // response can still prove that the original save succeeded.
     const record = await writeWithSameOriginRetry(write, {
       rebind: rebindSaveRoute,
       probe,
       recoveredValue: wf,
+      recoverMissed: typeof recoverMissedSave === "function" && baselineText && expectedText
+        ? (canRetry) => recoverMissedSave({ path, baselineText, expectedText, canRetry })
+        : undefined,
       canRetry: () => {
         try {
-          return stillOwnsSave() &&
+          return stillOwnsSave() && (!retryAllowed || retryAllowed()) &&
+            wf.changeTracker === tracker &&
             (typeof probeSaveLanded === "function" ||
               (expectedText !== null && baselineText !== null &&
-                wf.originalContent === baselineText && activeSaveText(wf) === expectedText));
+                wf.originalContent === baselineText && wf.content === expectedText &&
+                activeSaveText(wf) === expectedText));
         } catch {
           return false;
         }

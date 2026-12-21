@@ -171,6 +171,7 @@ async function classifyProbe(probe) {
  * @param {() => unknown} [opts.rebind]
  * @param {() => Promise<unknown>} [opts.probe]
  * @param {unknown} [opts.recoveredValue] returned when the probe says the write landed
+ * @param {Function} [opts.recoverMissed] conditional server write after two verified transport misses
  * @param {() => boolean} [opts.canRetry] recheck ownership and payload after any awaited probes
  * @param {boolean} [opts.afterRestartConfirmTimeout] skip the module flag; tests inject this
  * @param {() => boolean} [opts.consumeTimeout]
@@ -208,7 +209,18 @@ export async function writeWithSameOriginRetry(write, opts = {}) {
       return await write();
     } catch (err2) {
       attachUrl(err2, url);
-      if (isTransportFailure(err2) && await classifyProbe(probe) === "landed") return recoveredValue;
+      if (!isTransportFailure(err2)) throw err2;
+      const status = await classifyProbe(probe);
+      if (status === "landed") return recoveredValue;
+      if (status === "missed" && opts.canRetry?.() && typeof opts.recoverMissed === "function") {
+        try {
+          await opts.recoverMissed(opts.canRetry);
+        } catch {
+          // A missing route or another lost response cannot prove anything.
+        }
+        // Only a read through ComfyUI's own userdata API can confirm the file.
+        if (await classifyProbe(probe) === "landed") return recoveredValue;
+      }
       throw err2;
     }
   }
