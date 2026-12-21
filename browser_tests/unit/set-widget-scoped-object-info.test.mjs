@@ -575,15 +575,15 @@ test("#1560/#2249: the panel wires scoped authority after a non-definitive whole
   assert.match(oracle, /outcomes: outcome\?\.outcomes,\s*\}\);/, "uses the oracle's outcome list");
   assert.match(
     oracle,
-    /schemaResponseIsCurrent && authoritativeEmpty !== true && noBackendAnswerEstablished\(outcome\?\.outcomes\)/,
-    "uses the shared fail-closed silence predicate and rejects authoritative answers",
+    /schemaResponseIsCurrent && authoritativeEmpty !== true &&\s+noBackendAnswerEstablished\(outcome\?\.outcomes, \{ freshTypeProbe: true \}\)/,
+    "requires a non-definitive whole response before a live probe",
   );
   assert.match(src, /if \(!scopedReadLicensed\) \{/, "an authoritative whole answer is never overruled");
   assert.match(src, /let scopedReadLicensed = false;/, "and it licenses nothing until a read establishes it");
   assert.match(src, /fetchTypeScopedObjectInfo\(types, \{/, "the panel calls the type-scoped reader");
   assert.match(src, /deadlineMs: budget\.remaining\(\)/, "the scoped check gets the command's entire remaining time");
-  assert.match(src, /const scopedGeneration = verifiedNodeDefCache\.generation\(\)/, "fences the scoped request at issuance");
-  assert.match(src, /scopedGeneration !== verifiedNodeDefCache\.generation\(\)/, "rejects a scoped answer after schema invalidation");
+  assert.match(src, /!scopedGroup\?\.current\(scopedEpoch\)/, "fences the scoped request at issuance");
+  assert.match(src, /!scopedGroup\.current\(scopedEpoch\)/, "rejects a scoped answer after schema invalidation");
   assert.match(src, /setWidgetSchemaProvenance = \(\) => "scoped"/, "the reply is told which route answered");
   // The scoped payload must never be filed as a whole observation, in either store.
   const wiring = src.slice(src.indexOf("fetchScopedObjectInfo: async (types)"), src.indexOf("fetchScopedObjectInfo: async (types)") + 1800);
@@ -1033,4 +1033,23 @@ test("#1573: a LIVE type-scoped map that declared the list empty is never report
     "the schema that said EMPTY was fetched live, per class — which is why the old wording was false",
   );
   assert.equal(widget.value, "", "fails closed either way; only the wording changed");
+});
+
+test("#2281 shared class probes keep separate coverage and deadlines", async () => {
+  const pending = new Map();
+  const backend = largeInstall({ defined: ["CLIPTextEncode", "KSampler"] });
+  const ask = (types, deadlineMs = 2000) =>
+    fetchTypeScopedObjectInfo(types, { pending, fetchApi: backend.fetchApi, deadlineMs });
+  const [a, b, both, expired] = await Promise.all([
+    ask(["CLIPTextEncode"]), ask(["KSampler"]), ask(["CLIPTextEncode", "KSampler"]),
+    ask(["CLIPTextEncode"], 0),
+  ]);
+  assert.deepEqual(backend.perClassCalls(), ["/object_info/CLIPTextEncode", "/object_info/KSampler"]);
+  assert.deepEqual(a.covered, ["CLIPTextEncode"]);
+  assert.deepEqual(b.covered, ["KSampler"]);
+  assert.deepEqual(both.covered, ["CLIPTextEncode", "KSampler"]);
+  assert.equal(expired.defs, null);
+  assert.throws(() => a.defs.KSampler);
+  assert.throws(() => b.defs.CLIPTextEncode);
+  assert.ok(both.defs.CLIPTextEncode && both.defs.KSampler);
 });

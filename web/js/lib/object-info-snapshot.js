@@ -107,8 +107,11 @@ const EMPTY_DEF = Object.freeze({});
  * NOT_ATTEMPTED is neutral — a route nobody asked establishes nothing in either direction,
  * so it neither licenses nor disqualifies. A list of nothing but NOT_ATTEMPTED therefore
  * licenses nothing, which is why the `contacted` flag exists separately.
+ *
+ * freshTypeProbe is for a new live read only. A network failure before a
+ * response is never grounds to reuse a stored snapshot.
  */
-export function noBackendAnswerEstablished(outcomes) {
+export function noBackendAnswerEstablished(outcomes, { freshTypeProbe = false } = {}) {
   if (!Array.isArray(outcomes) || outcomes.length === 0) return false;
   let contacted = false;
   for (const entry of outcomes) {
@@ -117,6 +120,10 @@ export function noBackendAnswerEstablished(outcomes) {
     // in anything at all, so an unrecognised shape is disqualifying (codex-style guard).
     const kind = entry && typeof entry === "object" ? entry.kind : undefined;
     if (kind === TRANSPORT_OUTCOME.NO_ANSWER || kind === TRANSPORT_OUTCOME.NOTHING_RETURNED) {
+      contacted = true;
+      continue;
+    }
+    if (freshTypeProbe && kind === TRANSPORT_OUTCOME.THREW && entry.networkFailure === true) {
       contacted = true;
       continue;
     }

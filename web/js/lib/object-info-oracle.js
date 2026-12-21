@@ -298,8 +298,9 @@ async function runTransport(attempt, remainingMs, timers) {
  *
  * The distinction the tags exist to carry: SILENCE is not the same evidence as an ANSWER.
  * A route that times out establishes only that nothing came back in time; a route that
- * THREW, returned a non-OK status, or handed back an unusable body establishes that
- * something on the other end responded. `object-info-snapshot.js` licenses its fallback on
+ * THREW, returned a non-OK status, or handed back an unusable body disqualifies
+ * stored schema evidence. A pre-response network error can still permit a new
+ * live class read. `object-info-snapshot.js` licenses its fallback on
  * exactly that difference, so the tags must stay a faithful record of the outcome rather
  * than a summary of it. One tag per attempted route, in order, mirroring `failures`.
  */
@@ -646,9 +647,18 @@ export async function fetchWholeObjectInfo({
   // The route is passed, never DERIVED FROM THE SENTENCE. Sniffing the prose for a prefix
   // is the very coupling the tags exist to remove — it would re-break the moment a message
   // is reworded, which is a thing this file's history shows happening.
-  const record = (route, kind, sentence) => {
+  const record = (route, kind, sentence, beforeResponse) => {
     failures.push(sentence);
-    outcomes.push({ route, kind });
+    // A browser network error before any response permits a new live probe
+    // of the requested classes. It never licenses cached schema membership.
+    let networkFailure = false;
+    try {
+      networkFailure = beforeResponse instanceof TypeError &&
+        /^(?:Failed to fetch|NetworkError when attempting to fetch resource\.?|Load failed|fetch failed)$/.test(beforeResponse.message);
+    } catch {
+      // An unreadable thrown value supplies no evidence of a network failure.
+    }
+    outcomes.push(networkFailure ? { route, kind, networkFailure } : { route, kind });
   };
 
   if (typeof getNodeDefs === "function") {
@@ -679,7 +689,7 @@ export async function fetchWholeObjectInfo({
       );
       clientDidNotAnswer = true;
     } else if (kind === "threw") {
-      record("client", TRANSPORT_OUTCOME.THREW, describeFailure("api.getNodeDefs() threw", outcome.err));
+      record("client", TRANSPORT_OUTCOME.THREW, describeFailure("api.getNodeDefs() threw", outcome.err), outcome.err);
     } else {
       const defs = outcome.value;
       if (usableDefs(defs)) return { [CACHE_OUTCOME]: true, defs, failures, outcomes };
@@ -749,7 +759,7 @@ export async function fetchWholeObjectInfo({
         `GET /object_info did not answer within its ${Math.round(fallbackMs)}ms share of the ${budget}ms budget`,
       );
     } else if (kind === "threw") {
-      record("http", TRANSPORT_OUTCOME.THREW, describeFailure("GET /object_info threw", outcome.err));
+      record("http", TRANSPORT_OUTCOME.THREW, describeFailure("GET /object_info threw", outcome.err), outcome.err);
     } else {
       const res = outcome.value;
       // #1161 — reading `ok`/`status` off the response is itself an operation that can

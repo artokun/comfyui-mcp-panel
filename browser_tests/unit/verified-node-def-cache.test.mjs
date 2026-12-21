@@ -117,3 +117,25 @@ test("#1709 invalidating a class removes its reuse proof, and invalid inputs nev
     undefined,
   );
 });
+
+test("#2281 the same concurrent class lookup retires per-class proofs once and never crosses a refresh", () => {
+  const cache = createVerifiedNodeDefCache();
+  const token = {};
+  const a = cache.scopedGroup(token, 1);
+  const b = cache.scopedGroup(token, 1);
+  const other = cache.scopedGroup({}, 1);
+  const start = cache.generation();
+  assert.equal(a, b);
+  assert.notEqual(a, other);
+  assert.equal(a.current(1), true);
+  assert.equal(a.current(2), false);
+  assert.equal(a.accept("CLIPTextEncode"), true);
+  assert.equal(b.accept("CLIPTextEncode"), false);
+  assert.equal(b.current(1), true);
+  assert.equal(other.current(1), false);
+  assert.equal(b.accept("KSampler"), true);
+  assert.equal(cache.generation(), start + 2);
+  cache.beginReplacement();
+  assert.equal(b.current(1), false);
+  assert.equal(b.accept("NotInOriginalRead"), false);
+});

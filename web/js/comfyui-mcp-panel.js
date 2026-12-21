@@ -18980,6 +18980,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // re-ask). One verdict, decided beside the snapshot's, cannot disagree with it.
     // Per-request for exactly the reason `oracleFailures` is.
     let scopedReadLicensed = false;
+    let scopedGroup = null;
     // #1223 — null while the authorization came from a LIVE probe; the oracle's failure
     // note once it came from the last-observed snapshot instead. Per-request for the same
     // reason `oracleFailures` is: a concurrent write must not make THIS reply claim a
@@ -19444,12 +19445,13 @@ const GRAPH_TOOL_EXECUTORS = {
           socketDown: comfyBackendIsDown(),
           outcomes: outcome?.outcomes,
         });
-        // #1560/#2249 — the SAME evidence, read ONCE, in the same statement as the
-        // snapshot's. The shared predicate is deliberately stricter than "some route was
-        // quiet": an answered-unusable route is an answer/refusal, so a mixed
-        // nothing-returned + answered-unusable result cannot license a narrower read.
+        // A failed network request permits a live, type-specific lookup.
+        // A backend response denying the class still wins. No cached snapshot
+        // is authorized by the extra network-failure case (#2280, #2281).
         scopedReadLicensed =
-          schemaResponseIsCurrent && authoritativeEmpty !== true && noBackendAnswerEstablished(outcome?.outcomes);
+          schemaResponseIsCurrent && authoritativeEmpty !== true &&
+          noBackendAnswerEstablished(outcome?.outcomes, { freshTypeProbe: true });
+        scopedGroup = scopedReadLicensed ? verifiedNodeDefCache.scopedGroup(observation, backendReconnectEpoch) : null;
         if (fallback.defs) {
           // Held for the reply. The write is about to be reported as SUCCEEDED and VERIFIED,
           // and it was verified against a schema nobody could re-fetch — an agent that is
@@ -19527,8 +19529,11 @@ const GRAPH_TOOL_EXECUTORS = {
           };
         }
         const scopedEpoch = backendReconnectEpoch;
-        const scopedGeneration = verifiedNodeDefCache.generation();
+        if (!scopedGroup?.current(scopedEpoch) || comfyBackendIsDown()) {
+          return { defs: null, covered: [], reason: "the backend or schema changed before the type-scoped read" };
+        }
         const scoped = await fetchTypeScopedObjectInfo(types, {
+          pending: scopedGroup.pending,
           fetchApi: typeof api?.fetchApi === "function" ? (route, init) => api.fetchApi(route, init) : null,
           deadlineMs: budget.remaining(),
         });
@@ -19538,7 +19543,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // not use it to authorize, retire proofs, or diagnose a removed type.
         if (
           scopedEpoch !== backendReconnectEpoch ||
-          scopedGeneration !== verifiedNodeDefCache.generation() ||
+          !scopedGroup.current(scopedEpoch) ||
           comfyBackendIsDown()
         ) {
           return {
@@ -19551,10 +19556,9 @@ const GRAPH_TOOL_EXECUTORS = {
         }
         if (Array.isArray(scoped.covered)) {
           for (const classType of scoped.covered) {
-            if (typeof classType === "string" && classType) {
+            if (typeof classType === "string" && classType && scopedGroup.accept(classType)) {
               objectInfoCache.invalidate();
               objectInfoSnapshot.clear();
-              verifiedNodeDefCache.invalidate(classType);
             }
           }
         }
