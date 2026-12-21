@@ -36779,6 +36779,20 @@ function buildPanel() {
       watchDock: panelWatchDock,
       callTool: (t, a, o) => liveBridgeClient?.callTool(t, a, o),
       sendUserMessage: (t, c, i) => liveBridgeClient?.sendUserMessage(t, c, i),
+      // Sharing a clip can span many seconds of decoding. Do not hand the
+      // result to a different workflow, session, or reconnected bridge.
+      captureShareTarget() {
+        const client = liveBridgeClient;
+        const workflow = activeWorkflowRef();
+        const epoch = agentSessionEpoch;
+        return () => !!client && client === liveBridgeClient &&
+          workflow === activeWorkflowRef() && epoch === agentSessionEpoch;
+      },
+      isBlind: () => AGENT_BLIND,
+      videoStoryboardEnabled: () => prefs.videoStoryboard !== false,
+      buildVideoStoryboard,
+      storyboardFrameCount,
+      imageViewUrl,
       uploadBlobToInput,
       bringChatForward: () => { try { openSidebarTab(); } catch {} },
       isMuted: () => AGENT_MUTED,

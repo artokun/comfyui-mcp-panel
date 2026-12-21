@@ -39,6 +39,7 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
+import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
 
 // `label` is a GETTER: this array is built at module scope, which runs at IMPORT time —
@@ -1222,30 +1223,22 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
   }
 
-  // NOT translated, deliberately: every line below is a PROMPT addressed to the
-  // agent, not UI copy. It is composed alongside English tool names and parameter
-  // labels ("Prompt:", "Steps", "CFG scale" straight off CivitAI's payload), and
-  // handing the model a half-translated instruction is a regression in the one
-  // thing it has to get right. Same rule as the monolith's own reconnect nudges.
-  // The human-facing confirmations around it (the toasts) ARE translated.
-  function buildCaption(gen) {
-    const m = gen.meta || {};
-    const lines = [
-      "Recreate this CivitAI example as closely as you can — match the reference and use these settings (use our local model if we have it, else download it first):",
-      "",
-    ];
-    // Coerce prompt fields — a structured prompt/negative must not reach the
-    // outbound share-with-agent caption as "[object Object]" (#276).
-    if (m.prompt) lines.push("Prompt: " + coerceMessageText(m.prompt));
-    if (m.negativePrompt) lines.push("Negative: " + coerceMessageText(m.negativePrompt));
-    for (const [k, v] of CivitaiClient.params(m)) lines.push(`${k}: ${v}`);
-    return lines.join("\n");
-  }
-
+  let sharing = false;
   async function shareImage(it, gen) {
+    if (sharing) return;
+    sharing = true;
     try {
-      const blob = await (await fetch(it.fullUrl)).blob();
-      const name = `civitai_ref_${it.id}.${it.type === "video" ? "mp4" : "jpeg"}`;
+      const stillHere = ctx.captureShareTarget?.();
+      const muted = ctx.isMuted();
+      const blind = ctx.isBlind?.();
+      const response = await fetch(it.fullUrl, { signal: AbortSignal.timeout(45000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const blob = await response.blob();
+      if (!blob.size || /^(text\/|application\/json)/i.test(blob.type)) {
+        throw new Error(blob.type || "Empty file");
+      }
+      const video = it.type === "video" || blob.type.startsWith("video/");
+      const name = `civitai_ref_${it.id}.${video ? "mp4" : "jpeg"}`;
       const ref = await ctx.uploadBlobToInput(blob, name);
       // #1188 — `uploadBlobToInput` answers null for EVERY failure, and neither branch below
       // checked. Muted, that announced "Saved {name} to ComfyUI inputs." for an upload that
@@ -1259,16 +1252,18 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         toast(tr("civitai_ui.share_failed", "Share failed: {error}", { error: name }));
         return;
       }
-      if (ctx.isMuted()) {
-        toast(tr("civitai_ui.saved_to_comfyui_inputs", "Saved {name} to ComfyUI inputs.", { name }));
-      } else {
-        const caption = buildCaption(gen);
-        ctx.sendUserMessage(
-          `${caption}\n\nThe reference is uploaded to the ComfyUI input/ folder as \`${coerceMessageText(ref.filename)}\` — use it as the target to match.`,
-          undefined, [ref],
-        );
+      // Respect the original choice even if the gate opens mid-upload.
+      // Recheck it at delivery too, including after a slow seek.
+      const canSend = () => isOpen && !muted && !ctx.isMuted() && (!stillHere || stillHere());
+      const share = canSend()
+        ? await prepareCivitaiShare(ctx, { ref, gen, video, blind })
+        : null;
+      if (!isOpen) return;
+      if (share && canSend() && ctx.sendUserMessage(share.text, undefined, share.images)) {
         ctx.bringChatForward();
         toast(tr("civitai_ui.shared_with_the_agent", "Shared with the agent."));
+      } else {
+        toast(tr("civitai_ui.saved_to_comfyui_inputs", "Saved {name} to ComfyUI inputs.", { name: ref.filename }));
       }
       // Hand-off is done (either variant) — close the explorer so the chat/agent
       // is visible. Only on SUCCESS; a failed share (below) leaves it open to
@@ -1276,6 +1271,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       // stays on screen. close() is idempotent + tears down the lightbox/sheets.
       close();
     } catch (e) { toast(tr("civitai_ui.share_failed", "Share failed: {error}", { error: e.message })); }
+    finally { sharing = false; }
   }
 
   async function saveWorkflow(it, graph) {
