@@ -86,7 +86,7 @@ function uuidSubgraphCtor(uuid) {
 function makeComfy({ loadSubgraph = true, registerSubgraph = true } = {}) {
   const widgets = {};
   const registry = {};
-  let nextId = 1;
+  let nextId = loadSubgraph ? 2 : 1; // The loaded instance already owns id 1.
 
   const ctor = uuidSubgraphCtor(SAM3_UUID);
   if (registerSubgraph) registry[SAM3_UUID] = ctor;

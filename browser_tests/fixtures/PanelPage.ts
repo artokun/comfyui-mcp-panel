@@ -55,7 +55,7 @@ export class PanelPage {
     this.statusPill = this.root.locator('.cmcp-status')
     this.statusDot = this.statusPill.locator('.cmcp-dot')
     this.connectionPopover = this.root.locator('.cmcp-conn-pop')
-    this.bridgeUrlInput = this.connectionPopover.locator('.cmcp-input')
+    this.bridgeUrlInput = this.connectionPopover.locator('.cmcp-advanced input.cmcp-input[id$="-url"]')
     this.reconnectButton = this.connectionPopover.getByRole('button', {
       name: 'Reconnect'
     })
@@ -219,7 +219,9 @@ export class PanelPage {
       // JS task against the LIVE nodes — same input, same real click handler.
       await this.page.evaluate((u) => {
         const pop = document.querySelector('.cmcp-root .cmcp-conn-pop')
-        const input = pop?.querySelector<HTMLInputElement>('input.cmcp-input')
+        // The pairing-code field also uses cmcp-input and appears first.
+        // Filling it would silently dial the user's default orchestrator.
+        const input = pop?.querySelector<HTMLInputElement>('.cmcp-advanced input.cmcp-input[id$="-url"]')
         const rec = Array.from(pop?.querySelectorAll('button') ?? []).find(
           (b) => b.textContent?.trim() === 'Reconnect'
         )

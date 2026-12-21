@@ -1,3 +1,5 @@
+import { canonicalNodeId, resolveLiveNode } from "./node-id.js";
+
 /**
  * Async preflights must not commit into a graph selected before a tab/subgraph
  * switch. The caller supplies the workflow comparator because ComfyUI can
@@ -61,4 +63,36 @@ export function sameGraphMutationContext(before, after, sameWorkflow = (a, b) =>
     before.rootGraph === after.rootGraph &&
     before.canvas === after.canvas &&
     sameWorkflowSlot(before, after, sameWorkflow);
+}
+
+/**
+ * #2286 — afterChange and the canvas update can schedule work that changes
+ * the live list or its id index. Let the frontend take a turn, then require
+ * the same object through the lookup used by edits and the LiteGraph index.
+ * We have already written. Only repeat the reads, never the add or a rollback.
+ */
+export async function confirmAddedNode(graph, node, revalidate, budget) {
+  const id = node.id;
+  const unknown = (reason) => new Error(
+    `Add outcome unknown for node ${id}: ${reason}. ` +
+    "Check panel_graph_outline on the intended workflow before retrying to avoid creating a duplicate.",
+  );
+  // Finite even with a stopped clock. The normal path pays one task turn.
+  for (const delay of [0, 8, 16, 32, 64, 128]) {
+    if (budget.exhausted()) break;
+    await new Promise((resolve) => setTimeout(resolve, delay === 0 ? 0 : budget.bounded(delay)));
+    if (budget.exhausted()) break;
+    try {
+      // Preflight errors may claim nothing was written. Never relay them here.
+      if (revalidate().graph !== graph) break;
+      if (id != null && node.id === id &&
+          resolveLiveNode(graph, id) === node &&
+          (typeof graph.getNodeById !== "function" || graph.getNodeById(canonicalNodeId(id)) === node)) {
+        return;
+      }
+    } catch {
+      throw unknown("the workflow or graph could no longer be verified");
+    }
+  }
+  throw unknown("the added node could not be confirmed in the live graph");
 }

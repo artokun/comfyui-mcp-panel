@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 
 import { withTimeout } from "../../web/js/lib/bounded-step.js";
 import { makeRefreshCoalescer, REFRESH_JOIN_ABANDONED } from "../../web/js/lib/refresh-coalesce.js";
+import { confirmAddedNode } from "../../web/js/lib/graph-mutation-context.js";
 import { makeCommandBudget } from "../../web/js/lib/command-budget.js";
 import {
   applyCurrentDefWidgetValues,
@@ -397,6 +398,7 @@ function realGraphAddNode({
     monotonicNow,
     NODE_DEFS_FETCH_TIMEOUT_MS,
     withTimeout,
+    confirmAddedNode,
     makeCommandBudget,
     REFRESH_JOIN_ABANDONED,
     addNodeRefreshBusyMessage,

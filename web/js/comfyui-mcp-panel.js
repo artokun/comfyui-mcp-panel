@@ -757,7 +757,7 @@ import {
   describeUnmaterializedRequiredWidgets,
   snapshotBackendDef,
 } from "./lib/add-node-widget-guard.js";
-import { sameGraphMutationContext } from "./lib/graph-mutation-context.js";
+import { confirmAddedNode, sameGraphMutationContext } from "./lib/graph-mutation-context.js";
 import { ackVisibleCanvasMutation, withVisibleCanvasAck } from "./lib/visible-canvas-ack.js";
 import { isImeComposing } from "./lib/ime.js";
 import { installGraphToPromptNullSafety } from "./lib/widget-null-safety.js";
@@ -17256,20 +17256,6 @@ const GRAPH_TOOL_EXECUTORS = {
         }
       },
     });
-    // #1709 — only a node that reached the live graph earns reuse. The definition is already
-    // detached by snapshotBackendDef, and the epoch/context fence prevents it crossing a
-    // reconnect or workflow/graph switch.
-    if (
-      verifiedSchemaWriteGeneration !== null &&
-      verifiedSchemaWriteEpoch === backendReconnectEpoch &&
-      verifiedSchemaWriteGeneration === verifiedNodeDefCache.generation()
-    ) {
-      verifiedNodeDefCache.set(class_type, currentDef, {
-        epoch: verifiedSchemaWriteEpoch,
-        context: validatedContext,
-        generation: verifiedSchemaWriteGeneration,
-      });
-    }
     // #1411 — sanitize the freshly created node's aux_id install-hint, mirroring
     // the load-path sanitizer in graph_load. The frontend/Manager
     // metadata chain can stamp a MALFORMED aux_id (observed: "work") on nodes
@@ -17285,6 +17271,21 @@ const GRAPH_TOOL_EXECUTORS = {
       nodePreviewImages: comfyApp?.nodePreviewImages,
     });
     graph.setDirtyCanvas(true, true);
+    await confirmAddedNode(graph, node, () => revalidateGraphMutationContext(capturedContext), budget);
+    // #1709 — only a node that reached the live graph earns reuse. The definition is already
+    // detached by snapshotBackendDef, and the epoch/context fence prevents it crossing a
+    // reconnect or workflow/graph switch.
+    if (
+      verifiedSchemaWriteGeneration !== null &&
+      verifiedSchemaWriteEpoch === backendReconnectEpoch &&
+      verifiedSchemaWriteGeneration === verifiedNodeDefCache.generation()
+    ) {
+      verifiedNodeDefCache.set(class_type, currentDef, {
+        epoch: verifiedSchemaWriteEpoch,
+        context: validatedContext,
+        generation: verifiedSchemaWriteGeneration,
+      });
+    }
     const added = summarizeNode(node);
     // #1411 — disclose the dropped install-hint, like every other correction on
     // this path: the node was created with an aux_id its own zod schema rejects.

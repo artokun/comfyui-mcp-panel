@@ -212,7 +212,7 @@ test.describe('resizable dock', () => {
       await expectInsidePanel(panel.root, control)
     }
     await panel.openConnectionSettings()
-    const advanced = panel.connectionPopover.locator('.cmcp-link')
+    const advanced = panel.connectionPopover.locator('button[aria-controls$="-advanced"]')
     await advanced.click()
     await expect(advanced).toHaveAttribute('aria-expanded', 'true')
     await expect(panel.bridgeUrlInput).toBeVisible()
