@@ -1283,6 +1283,15 @@ def _register_routes():
         model_download = None
         _log("model download routes not registered: {}".format(_e))
 
+    try:
+        from .py import workflow_recovery
+
+        workflow_recovery.register(
+            routes, web, getattr(PromptServer.instance, "user_manager", None), _cross_origin_denial
+        )
+    except Exception as _e:  # pragma: no cover - never block panel load
+        _log("workflow recovery not registered: {}".format(_e))
+
     # Media Manager: browse output/input, move files to a restorable trash,
     # restore them, empty the trash (browser-only). See py/media_routes.py.
     media_routes = None

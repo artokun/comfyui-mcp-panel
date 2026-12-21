@@ -2,7 +2,7 @@ import { test, expect, deleteSavedWorkflow } from './fixtures/panelTest'
 import { claimFreshCanvas, settleCanvas } from './fixtures/canvasIdentity'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
-for (const scenario of ['lost reply', 'late reply']) {
+for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST']) {
   test(`in-place save with a ${scenario} preserves the next edit on the original tab`, async ({
     page, context, panel, mockBridge
   }) => {
@@ -49,12 +49,33 @@ for (const scenario of ['lost reply', 'late reply']) {
           return route.fallback()
         }
         posted++
+        if (scenario === 'blocked userdata POST') return route.abort('failed')
         const response = await route.fetch()
         committed = true
         await hold
         if (scenario === 'lost reply') return route.abort('failed')
         return route.fulfill({ response })
       })
+      if (scenario === 'blocked userdata POST') {
+        // #2302 needs the matching panel backend loaded in ComfyUI. Keep
+        // blocking the normal route through the following edit and save.
+        let recoveries = 0
+        page.on('request', request => {
+          if (request.method() === 'POST' && request.url().endsWith('/workflow/recover-save')) recoveries++
+        })
+        for (const count of [2, 3]) {
+          if (count === 3) await add()
+          const reply = await cmd('workflow_save')
+          expect(reply.ok, reply.error).toBe(true)
+          expect(await read()).toEqual([count, uuid])
+          const list = (await cmd('workflow_list')).result
+          expect(list.active.workflow_uuid).toBe(uuid)
+          expect(list.open.find((row: any) => row.active).modified).toBe(false)
+        }
+        expect(posted).toBe(4)
+        expect(recoveries).toBe(2)
+        return
+      }
       const pending = cmd('workflow_save')
       await expect.poll(() => committed).toBe(true)
       await add()

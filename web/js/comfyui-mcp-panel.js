@@ -8404,6 +8404,7 @@ async function programmaticSave(name) {
   // function starts its pre-save HEAD. The shared adapter validates it again for
   // direct callers and unit-level use.
   const subfolder = arguments[1];
+  const saveBegan = Date.now();
   const svc = app?.extensionManager?.workflow;
   // Report what the save actually DID (in-place / first-save / Save-As copy) instead
   // of the old opaque {saved:true} — the silent, unrecoverable move is what made
@@ -8523,6 +8524,23 @@ async function programmaticSave(name) {
         flaggedDown: comfyBackendSocketDown,
         socketReadyState: comfyBackendSocketReadyState(),
       }),
+    // #2302: when the native userdata POST repeatedly fails but GET still
+    // proves the old file, send the exact snapshot without a path in the URL.
+    // The panel endpoint compares the old bytes again on the server.
+    retryAllowed: () => Date.now() - saveBegan < WORKFLOW_SAVE_COMMAND_BUDGET_MS,
+    recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
+      const digest = await sha256Hex(baselineText);
+      if (!digest || !canRetry()) return;
+      await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
+        method: "POST",
+        mode: "same-origin",
+        redirect: "error",
+        skipStatusRetry: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, baseline_sha256: digest, graph_json: expectedText }),
+        signal: AbortSignal.timeout(6000),
+      });
+    },
     // #1757 — after a restart confirmation expires without rebooting, point the
     // userdata write back at this page's origin before retrying the same-origin
     // save. Evaluated at failure time so it describes the host that is live now.
@@ -8748,9 +8766,9 @@ async function workflowDiskBytes(rawPath) {
     if (!api || !rawPath) return null;
     const res =
       typeof api.getUserData === "function"
-        ? await api.getUserData(rawPath)
+        ? await api.getUserData(rawPath, { cache: "no-store" })
         : typeof api.fetchApi === "function"
-          ? await api.fetchApi(`/userdata/${encodeURIComponent(rawPath)}`)
+          ? await api.fetchApi(`/userdata/${encodeURIComponent(rawPath)}`, { cache: "no-store" })
           : null;
     if (!res || res.status !== 200) return null;
     return new Uint8Array(await res.arrayBuffer());
