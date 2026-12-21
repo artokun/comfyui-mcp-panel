@@ -411,3 +411,82 @@ test("lost clone provenance never falls back to a colliding parent node ID", () 
   assert.equal(snapshot.links[0].interior[0].node_id, null);
   assert.ok(verifyExternalLinks(graph, snapshot).dropped.length);
 });
+
+function nativeUnpackFixture() {
+  const { graph, inner, subgraphNode } = minimaxUnpackFixture();
+  const snapshot = snapshotExternalLinks(graph, subgraphNode);
+  const after = scrambledMinimaxGraph(inner);
+  const source = after.getNodeById(10);
+  const calls = [];
+  // Frontend 1.61 derives input.link from the graph. Direct writes cannot
+  // install a new link or retarget its record.
+  for (const slot of inner.inputs) {
+    Object.defineProperty(slot, "link", {
+      get() {
+        const idx = inner.inputs.indexOf(slot);
+        return [...after.links.values()].find((link) =>
+          link.target_id === inner.id && link.target_slot === idx)?.id ?? null;
+      },
+      set() { throw new Error("unexpected direct slot edit"); },
+    });
+  }
+  inner.disconnectInput = (index) => {
+    calls.push(["disconnect", index]);
+    after.links.delete(inner.inputs[index].link);
+  };
+  source.connect = (out, target, index) => {
+    calls.push(["connect", out, target.id, index]);
+    after.links.set(80, mkLink(80, source.id, out, target.id, index));
+  };
+  return { after, inner, source, snapshot, calls };
+}
+
+test("a native repair follows a named input reindexed by disconnect", () => {
+  const { after, inner, snapshot, calls } = nativeUnpackFixture();
+  const disconnect = inner.disconnectInput;
+  inner.disconnectInput = (index) => {
+    disconnect(index);
+    [inner.inputs[0], inner.inputs[1]] = [inner.inputs[1], inner.inputs[0]];
+  };
+  assert.equal(reseatExternalLinksByIdentity(after, snapshot), 1);
+  assert.deepEqual(calls, [["disconnect", 2], ["connect", 0, 136, 0]]);
+  assert.deepEqual(verifyExternalLinks(after, snapshot).dropped, []);
+  assert.equal(inner.inputs[0].link, 80);
+  assert.equal(inner.inputs[2].link, null);
+});
+
+test("a native connection hook dropping an unrelated link forces rollback", () => {
+  const { after, source, snapshot } = nativeUnpackFixture();
+  after.links.set(99, mkLink(99, 12, 0, 14, 1));
+  const connect = source.connect;
+  source.connect = (...args) => {
+    connect(...args);
+    after.links.delete(99);
+  };
+  assert.equal(reseatExternalLinksByIdentity(after, snapshot), 0);
+  assert.equal(verifyExternalLinks(after, snapshot).dropped.length, 1);
+});
+
+test("a native connection returning a phantom link never counts as a repair", () => {
+  const { after, source, snapshot } = nativeUnpackFixture();
+  source.connect = () => mkLink(80, 10, 0, 136, 1);
+  assert.equal(reseatExternalLinksByIdentity(after, snapshot), 0);
+  assert.equal(verifyExternalLinks(after, snapshot).dropped.length, 1);
+});
+
+test("native repair refuses occupied destinations, routed links, and ambiguous candidates", () => {
+  for (const hazard of ["occupied", "routed", "ambiguous"]) {
+    const { after, snapshot, calls } = nativeUnpackFixture();
+    if (hazard === "occupied") after.links.set(90, mkLink(90, 42, 0, 136, 1));
+    if (hazard === "routed") after.links.get(60).parentId = 5;
+    if (hazard === "ambiguous") after.links.set(91, mkLink(91, 10, 0, 136, 0));
+    assert.equal(reseatExternalLinksByIdentity(after, snapshot), 0);
+    assert.deepEqual(calls, []);
+    assert.equal(verifyExternalLinks(after, snapshot).dropped.length, 1);
+  }
+});
+
+test("explicit frontend refusal with no external wires still aborts the operation", () => {
+  const graph = { _nodes: [], unpackSubgraph: () => false };
+  assert.throws(() => unpackWithIdentity(graph, {}, { links: [] }, {}), /refused to unpack/);
+});

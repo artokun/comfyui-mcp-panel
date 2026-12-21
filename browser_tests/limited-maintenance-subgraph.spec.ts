@@ -20,7 +20,9 @@ test('conversion retry has live provenance and unpack follows reminted identitie
   const retry = await command(mockBridge, 'graph_create_subgraph', { node_ids: [middle] })
   expect(retry.subgraph.node_id).toBe(first.subgraph.node_id)
   expect(retry.subgraph.recovered).toBe(true)
-  // Reproduce a dynamic slot rebuild on the actual frontend's cloned node.
+  // A dynamic rebuild can put a live wire on a different, type-compatible
+  // input. Use real slot APIs so this is the same failure on both frontends.
+  // Assigning input.link = null now DELETES the edge from the topology store.
   await page.evaluate(async () => {
     const { app } = await import('/scripts/app.js' as string)
     const graph = app.graph, original = graph.unpackSubgraph
@@ -28,41 +30,67 @@ test('conversion retry has live provenance and unpack follows reminted identitie
       const before = new Set(this._nodes)
       const result = original.apply(this, args)
       const child = this._nodes.find((n: any) => !before.has(n) && n.type === 'LatentUpscale')
-      const samples = child.inputs.find((s: any) => s.name === 'samples')
-      const link = samples.link
-      samples.link = null
-      child.inputs.unshift({ name: 'dynamic_wrong_slot', type: 'VIDEO', link })
+      const decoder = this._nodes.find((n: any) => n.type === 'VAEDecode')
+      for (const node of [child, decoder]) {
+        const slot = node.inputs.findIndex((s: any) => s.name === 'samples')
+        const link = node.getInputLink(slot)
+        const source = this.getNodeById(link.origin_id)
+        const out = link.origin_slot
+        node.disconnectInput(slot)
+        node.addInput('dynamic_wrong_slot', 'LATENT')
+        const wrong = node.inputs.findIndex((s: any) => s.name === 'dynamic_wrong_slot')
+        source.connect(out, node, wrong)
+        if (!node.getInputLink(wrong) || node.getInputLink(slot)) throw new Error('wire was not scrambled')
+      }
       return result
     }
   })
   const unpacked = await command(mockBridge, 'graph_unpack_subgraph', { node_id: first.subgraph.node_id })
   expect(unpacked.unpacked.external_links_identity_ok).toBe(true)
+  expect(unpacked.unpacked.external_links_reseated).toBe(2)
   const state = await page.evaluate(async () => {
     const { app } = await import('/scripts/app.js' as string)
     const child = app.graph._nodes.find((n: any) => n.type === 'LatentUpscale')
     const slot = child.inputs.findIndex((s: any) => s.name === 'samples')
     const link = app.graph.links.get(child.inputs[slot].link)
     return { id: child.id, slot, targetSlot: link.target_slot, origin: link.origin_id,
+      wrong: child.inputs.find((s: any) => s.name === 'dynamic_wrong_slot')?.link ?? null,
       properties: child.properties, targetOrigin: app.graph.links.get(app.graph._nodes.find((n: any) => n.type === 'VAEDecode').inputs[0].link).origin_id }
   })
-  expect(state.id).not.toBe(middle)
+  expect(String(state.id)).not.toBe(String(middle))
+  expect(state.wrong).toBeNull()
   expect(state.targetSlot).toBe(state.slot)
-  expect(state.origin).toBe(source)
+  expect(String(state.origin)).toBe(String(source))
   expect(state.targetOrigin).toBe(state.id)
   expect(state.properties).not.toHaveProperty('__comfyui_mcp_unpack_identity')
-  await page.keyboard.press('ControlOrMeta+z')
+  // Wait for the native undo load to settle before redo. The host can
+  // already be visible while the previous workflow is still being restored.
+  await page.evaluate(async () => {
+    const { app } = await import('/scripts/app.js' as string)
+    await app.extensionManager.command.execute('Comfy.Undo')
+  })
   await expect.poll(async () => page.evaluate(async () => {
     const { app } = await import('/scripts/app.js' as string)
     const host = app.graph._nodes.find((n: any) => n.subgraph)
     return host ? { count: app.graph._nodes.length, markers: host.subgraph._nodes.some((n: any) => Object.hasOwn(n.properties ?? {}, '__comfyui_mcp_unpack_identity')) } : null
   })).toEqual({ count: 3, markers: false })
-  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await page.evaluate(async () => {
+    const { app } = await import('/scripts/app.js' as string)
+    await app.extensionManager.command.execute('Comfy.Redo')
+  })
   await expect.poll(async () => page.evaluate(async () => {
     const { app } = await import('/scripts/app.js' as string)
     const child = app.graph._nodes.find((n: any) => n.type === 'LatentUpscale')
     if (!child) return false
-    const i = child.inputs.findIndex((s: any) => s.name === 'samples')
-    return app.graph.links.get(child.inputs[i].link)?.target_slot === i
+    const decoder = app.graph._nodes.find((n: any) => n.type === 'VAEDecode')
+    const source = app.graph._nodes.find((n: any) => n.type === 'EmptyLatentImage')
+    return [[source, child], [child, decoder]].every(([origin, target]) => {
+      if (!target || !origin) return false
+      const i = target.inputs.findIndex((s: any) => s.name === 'samples')
+      const link = target.getInputLink(i)
+      return link?.target_slot === i && link.origin_id === origin.id &&
+        target.inputs.find((s: any) => s.name === 'dynamic_wrong_slot')?.link == null
+    })
   })).toBe(true)
 })
 
