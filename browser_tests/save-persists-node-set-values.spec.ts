@@ -158,7 +158,7 @@ test('#2353 grounding keeps the same workflow editable across turns and saves th
   expect([...persisted]).toEqual([`/api/userdata/${path}`])
 })
 
-for (const hook of ['loadGraphData', 'loadGraphDataNow']) {
+for (const hook of ['first write', 'loadGraphData', 'loadGraphDataNow']) {
   test(`#2353 a late edit at ${hook} survives a delayed first-save rebind`, async ({
     page, panel, mockBridge
   }) => {
@@ -178,6 +178,7 @@ for (const hook of ['loadGraphData', 'loadGraphDataNow']) {
       const app = (window as any).comfyAPI.app.app
       const workflow = app.extensionManager.workflow.activeWorkflow
       if (!workflow.adoptGraph || typeof workflow.changeTracker?.isLoadingGraph !== 'boolean') return false
+      if (hook === 'first write') return true
       const load = app[hook]
       if (typeof load !== 'function') return false
       app[hook] = function (...args: any[]) {
@@ -194,6 +195,23 @@ for (const hook of ['loadGraphData', 'loadGraphDataNow']) {
     }, { id: nodeId, hook })
     test.skip(!modern, 'This frontend has no workflow-owned graph to rebind')
     const name = `cmcp-e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const graphId = await page.evaluate(() => (window as any).comfyAPI.app.app.rootGraph.id)
+    if (hook === 'first write') {
+      let edited = false
+      await page.route(/\/userdata\/workflows.+cmcp-e2e-/i, async route => {
+        if (edited || route.request().method() !== 'POST' || !route.request().url().includes(name)) {
+          return route.fallback()
+        }
+        edited = true
+        const response = await route.fetch()
+        await page.evaluate(id => {
+          const app = (window as any).comfyAPI.app.app
+          const node = app.graph.getNodeById(id)
+          node.widgets.find((w: any) => w.name === 'width').value = 1337
+        }, nodeId)
+        await route.fulfill({ response })
+      })
+    }
     const first = await mockBridge.command('workflow_save_as', { name, workflow_uuid: original })
     expect(first.ok, first.error).toBe(true)
     expect(first.result.saved).toBe(true)
@@ -205,5 +223,40 @@ for (const hook of ['loadGraphData', 'loadGraphDataNow']) {
     expect(current).toBe(1337)
     const onDisk = await readWidgetsFromDisk(page, name, 'EmptyLatentImage')
     expect(onDisk.widgets?.[0]).toBe(704)
+
+    const inspect = (op?: 'undo' | 'redo') => page.evaluate(async ({ id, op }) => {
+      const app = (window as any).comfyAPI.app.app
+      const wf = app.extensionManager.workflow.activeWorkflow
+      if (op) await wf.changeTracker[op]()
+      const res = await (window as any).comfyAPI.api.api.fetchApi('/userdata/' + encodeURIComponent(wf.path))
+      const disk = await res.json()
+      return {
+        dirty: wf.isModified,
+        width: app.graph.getNodeById(id).widgets.find((w: any) => w.name === 'width').value,
+        ids: [app.rootGraph.id, wf.changeTracker.activeState.id, disk.id],
+        uuid: disk.extra?.comfyui_mcp?.workflow_uuid
+      }
+    }, { id: nodeId, op })
+    const identity = { ids: [graphId, graphId, graphId], uuid: original }
+    expect(await inspect()).toEqual({ ...identity, dirty: true, width: 1337 })
+    const saveWidth = async (width: number) => {
+      const saved = await mockBridge.command('workflow_save', { workflow_uuid: original })
+      expect(saved.ok, saved.error).toBe(true)
+      expect(saved.result.workflow_uuid).toBe(original)
+      expect((await readWidgetsFromDisk(page, name, 'EmptyLatentImage')).widgets?.[0]).toBe(width)
+      expect(await inspect()).toEqual({ ...identity, dirty: false, width })
+    }
+    await saveWidth(1337)
+    const again = await mockBridge.command('graph_set_widget', {
+      node_id: nodeId, widget: 'width', value: 832, workflow_uuid: original
+    })
+    expect(again.ok, again.error).toBe(true)
+    await saveWidth(832)
+    expect(await inspect('undo')).toEqual({ ...identity, dirty: true, width: 1337 })
+    expect(await inspect('undo')).toEqual({ ...identity, dirty: true, width: 704 })
+    expect(await inspect('redo')).toEqual({ ...identity, dirty: true, width: 1337 })
+    expect(await inspect('redo')).toEqual({ ...identity, dirty: false, width: 832 })
+    await saveWidth(832)
+    await deleteSavedWorkflow(page, name)
   })
 }
