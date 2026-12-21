@@ -41,7 +41,31 @@ export const STRANDED_TRANSACTION_STATUS = Object.freeze({
   CORRUPT: "corrupt",
   UNRECOGNIZED: "unrecognized",
   BUSY: "busy",
+  // The opt-in ran (or found nothing to close) and the save would STILL write a
+  // snapshot behind the canvas. Reported with the measured capture blockers instead
+  // of falling through to the default refusal, which recommends this very flag.
+  STILL_STALE: "still_stale",
 });
+
+/**
+ * Which of upstream's `captureCanvasState` early returns are observably holding now.
+ * Read-only. `graphPresent` is the caller's read of `app.graph`. The fifth early
+ * return, `!isActiveTracker(this)`, reads a store this panel cannot reach, so it is
+ * never listed as cleared: an empty list means "none of the observable ones".
+ */
+export function captureBlockers(tracker, { graphPresent } = {}) {
+  const out = [];
+  try {
+    if (graphPresent === false) out.push("no_graph");
+    const depth = tracker?.changeCount;
+    if (typeof depth === "number" && depth > 0) out.push(`open_transaction:${depth}`);
+    if (tracker?._restoringState) out.push("undo_restoring");
+    if (tracker?.constructor?.isLoadingGraph) out.push("graph_loading");
+  } catch {
+    out.push("unreadable");
+  }
+  return out;
+}
 
 const SHIM_MARK = Symbol.for("comfyui-mcp-panel.strandedTransactionShim");
 
@@ -162,6 +186,9 @@ export function strandedTransactionDisclosure(outcome) {
 export function strandedTransactionRefusalError(outcome) {
   const status = outcome?.status;
   const depth = outcome?.depth;
+  if (status === STRANDED_TRANSACTION_STATUS.STILL_STALE) {
+    return new Error(stillStaleMessage(outcome));
+  }
   const why =
     status === STRANDED_TRANSACTION_STATUS.CORRUPT
       ? `the ChangeTracker's transaction depth is already NEGATIVE (${depth}), which is ` +
@@ -176,5 +203,37 @@ export function strandedTransactionRefusalError(outcome) {
   return new Error(
     `close_stranded_transaction did NOT save: ${why}. NOTHING was written and the canvas is ` +
       `intact. Keep the tab open; do not re-open the workflow from disk (panel#2139).`,
+  );
+}
+
+const BLOCKER_TEXT = {
+  no_graph: "app.graph is absent",
+  undo_restoring: "an undo/redo restore is still flagged in progress (_restoringState)",
+  graph_loading: "a graph load is still flagged in progress (ChangeTracker.isLoadingGraph)",
+  unreadable: "the tracker's flags could not be read",
+};
+
+function stillStaleMessage({ closedDepth = 0, blockers = [] } = {}) {
+  const what =
+    closedDepth > 0
+      ? `a stranded transaction ${closedDepth} level(s) deep was closed and the capture ran, but ` +
+        `the snapshot is STILL behind the live canvas`
+      : `there was no open change transaction to close (depth 0), so the stranded-transaction ` +
+        `cause is ruled out — this flag cannot help here`;
+  const named = blockers
+    .filter((b) => !b.startsWith("open_transaction:"))
+    .map((b) => BLOCKER_TEXT[b] ?? b);
+  const cause = named.length
+    ? `MEASURED: ${named.join("; ")}. While that holds ComfyUI skips every capture, so no save ` +
+      `can include the canvas's changes; wait and retry, and if it persists that flag is stuck.`
+    : `None of the observable capture blockers holds (no open transaction, no undo restore, no ` +
+      `graph load, app.graph present). What remains is upstream's isActiveTracker check, which ` +
+      `this panel cannot read, or a live canvas that is not this workflow's graph at all — the ` +
+      `same disagreement a [root-shape-mismatch] refusal reports.`;
+  return (
+    `close_stranded_transaction did NOT save: ${what}. ${cause} NOTHING was written and the ` +
+    `canvas is intact. Do not retry this flag. Keep the tab open, copy the work out (select ` +
+    `all, copy), and do not re-open the workflow from disk or close the tab — both replace the ` +
+    `only copy of those changes (panel#2139).`
   );
 }

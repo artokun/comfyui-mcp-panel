@@ -224,6 +224,7 @@ import {
 } from "./lib/save-path-guard.js";
 import {
   STRANDED_TRANSACTION_STATUS,
+  captureBlockers,
   closeStrandedChangeTransaction,
   inspectChangeTransaction,
   strandedTransactionDisclosure,
@@ -4943,15 +4944,36 @@ function saveWouldPersistStaleSnapshot(wf, state) {
 // panel#2139 / panel#2284 — the EXPLICIT recovery for a stranded ChangeTracker
 // transaction (see lib/stranded-transaction.js). Runs only when the caller passed
 // `close_stranded_transaction: true` AND the active tracker is inside an open
-// transaction AND the save would be refused as behind the canvas. Anything else
-// returns null and the ordinary save path decides, unchanged.
+// transaction AND the save would be refused as behind the canvas. A save that is
+// still stale with nothing to close, or still stale after closing, is refused with
+// the measured capture blockers (STILL_STALE) rather than handed to the default
+// refusal that recommends this flag again. Otherwise null: the save path decides.
 async function closeStrandedTransactionForSave(requested) {
   if (requested !== true) return null;
   const wf = activeWorkflowRef();
   const tracker = wf?.changeTracker ?? null;
   if (!tracker) throw strandedTransactionRefusalError({ status: STRANDED_TRANSACTION_STATUS.UNRECOGNIZED });
+  const blockers = () => {
+    let graphPresent;
+    try {
+      graphPresent = !!(window.comfyAPI?.app?.app?.graph ?? (typeof app !== "undefined" ? app?.graph : null));
+    } catch {
+      graphPresent = undefined;
+    }
+    return captureBlockers(tracker, { graphPresent });
+  };
   const seen = inspectChangeTransaction(tracker);
-  if (seen.status === STRANDED_TRANSACTION_STATUS.NOT_STRANDED) return null;
+  if (seen.status === STRANDED_TRANSACTION_STATUS.NOT_STRANDED) {
+    // Nothing to close. If the save would still be refused stale, say so with what
+    // was measured — falling through lands on the default refusal, which names this
+    // very flag as the way out and sends the caller round in a loop.
+    if (!saveWouldPersistStaleSnapshot(wf, tracker.activeState)) return null;
+    throw strandedTransactionRefusalError({
+      status: STRANDED_TRANSACTION_STATUS.STILL_STALE,
+      closedDepth: 0,
+      blockers: blockers(),
+    });
+  }
   if (seen.status !== "stranded") throw strandedTransactionRefusalError(seen);
   if (!saveWouldPersistStaleSnapshot(wf, tracker.activeState)) return null;
   const outcome = closeStrandedChangeTransaction(tracker, {
@@ -4961,6 +4983,16 @@ async function closeStrandedTransactionForSave(requested) {
   if (verdict === "pending") verdict = await outcome.capture.settled;
   if (verdict !== "captured") {
     throw strandedTransactionRefusalError({ status: "capture_failed", capture: { verdict } });
+  }
+  // "captured" includes an UNCHANGED snapshot with no observable suppression flag —
+  // which is also what upstream's unobservable early returns (`!isActiveTracker`)
+  // look like. Re-run the guard's own question rather than trusting it.
+  if (saveWouldPersistStaleSnapshot(wf, tracker.activeState)) {
+    throw strandedTransactionRefusalError({
+      status: STRANDED_TRANSACTION_STATUS.STILL_STALE,
+      closedDepth: outcome.depth,
+      blockers: blockers(),
+    });
   }
   return strandedTransactionDisclosure(outcome);
 }
