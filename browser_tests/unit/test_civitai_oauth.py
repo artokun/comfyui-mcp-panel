@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import secrets
 import sys
 import tempfile
 import time
@@ -26,6 +27,8 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "test-session.json"
+        self.issued_access = "fixture-" + secrets.token_hex(16)
+        self.issued_refresh = "fixture-" + secrets.token_hex(16)
         self.exchange = []
         self.outcome = 200
         self.wait = asyncio.Event()
@@ -43,7 +46,7 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
             if self.outcome != 200:
                 return web.json_response({"error": "fixture-provider-error"}, status=self.outcome or 500)
             return web.json_response({
-                "access_token": "fixture-access", "refresh_token": "fixture-refreshed", "expires_in": 3600,
+                "access_token": self.issued_access, "refresh_token": self.issued_refresh, "expires_in": 3600,
             })
 
         issuer = web.Application()
@@ -211,13 +214,22 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         statuses = await asyncio.gather(*(self.status() for _ in range(12)))
         self.assertTrue(all(s["signed_in"] for s in statuses))
         self.assertEqual([f["refresh_token"] for f in self.exchange], ["one-use"])
-        self.assertEqual(cp._load_tokens()["refresh"], "fixture-refreshed")
+        self.assertEqual(cp._load_tokens()["refresh"], self.issued_refresh)
 
     async def test_uncertain_refresh_result_is_not_replayed(self):
         cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() - 1})
         self.outcome = 0
         for _ in range(3):
             self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(len(self.exchange), 1)
+
+    async def test_uncertain_refresh_keeps_unexpired_access_only(self):
+        cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() + 45})
+        self.outcome = 0
+        for _ in range(2):
+            state = await self.status()
+            self.assertTrue(state["signed_in"])
+            self.assertFalse(state["refreshable"])
         self.assertEqual(len(self.exchange), 1)
 
     async def test_comfyui_shutdown_closes_pending_listener(self):

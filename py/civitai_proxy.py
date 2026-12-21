@@ -315,6 +315,8 @@ async def _resolves_public(host):
 
 async def _valid_access_token(session):
     """Called under the session lock. A rotating refresh token is single use."""
+    from aiohttp import ClientError
+
     tok = _load_tokens()
     if not isinstance(tok, dict) or not isinstance(tok.get("access"), str) or not tok["access"]:
         return None
@@ -345,8 +347,9 @@ async def _valid_access_token(session):
             elif resp.status in (400, 401):
                 _clear_tokens()
                 return None
-    except Exception:
-        pass
+    except (ClientError, asyncio.TimeoutError, OSError, ValueError):
+        # The issuer may have rotated it. Only the unexpired access grant is usable.
+        return tok["access"] if expires > time.time() else None
     return tok["access"] if expires > time.time() else None
 
 
