@@ -774,3 +774,68 @@ test("#1931: a duplicate format.codec AND codec set is not queueable before reco
   assert.ok(node.widgets.some((widget) => widget.name === "codec"));
   await assert.rejects(comfy.app.graphToPrompt(), /Dynamic widget doesn't exist on node/);
 });
+
+test("#2286: add waits for a delayed id index and the live node list without writing twice", async () => {
+  const comfy = makeComfy({ stale: false });
+  const { graph } = comfy;
+  let adds = 0;
+  let indexed = null;
+  const add = graph.add;
+  graph.add = (node) => {
+    adds++;
+    add(node);
+  };
+  graph.afterChange = () => {
+    const node = graph._nodes.pop();
+    setTimeout(() => graph._nodes.push(node), 0);
+    setTimeout(() => { indexed = node; }, 15);
+  };
+  graph.getNodeById = (id) => indexed?.id === id ? indexed : null;
+  const { graph_add_node } = realGraphAddNode(comfy);
+  const { added } = await graph_add_node({ class_type: "LoadImage" });
+  assert.equal(adds, 1);
+  assert.equal(graph._nodes.length, 1);
+  assert.equal(graph.getNodeById(added.id), graph._nodes[0]);
+});
+
+for (const scenario of ["removed", "replaced", "stale index", "duplicate id"]) {
+  test(`#2286: ${scenario} after an add reports an unknown outcome without replay or rollback`, async () => {
+    const comfy = makeComfy({ stale: false });
+    const { graph } = comfy;
+    let writes = 0;
+    graph.beforeChange = () => { writes++; };
+    graph.remove = () => { writes++; };
+    graph.afterChange = () => {
+      const node = graph._nodes[0];
+      const other = { id: node.id };
+      graph.getNodeById = () => scenario === "stale index" ? other : node;
+      queueMicrotask(() => {
+        if (scenario === "removed") graph._nodes.pop();
+        if (scenario === "replaced") graph._nodes[0] = other;
+        if (scenario === "duplicate id") graph._nodes.push(other);
+      });
+    };
+    const { graph_add_node } = realGraphAddNode(comfy);
+    await assert.rejects(graph_add_node({ class_type: "LoadImage" }), /outcome unknown.*panel_graph_outline/);
+    assert.equal(writes, 1);
+  });
+}
+
+test("#2286: a tab change after the add never reports a preflight refusal", async () => {
+  const comfy = makeComfy({ stale: false });
+  const { graph } = comfy;
+  let switched = false;
+  graph.setDirtyCanvas = () => { queueMicrotask(() => { switched = true; }); };
+  const { graph_add_node } = realGraphAddNode(comfy, {
+    revalidateGraphMutationContext(context) {
+      if (switched) throw new Error("nothing was added. Retry on the intended tab.");
+      return context;
+    },
+  });
+  await assert.rejects(graph_add_node({ class_type: "LoadImage" }), (err) => {
+    assert.match(err.message, /outcome unknown.*panel_graph_outline/);
+    assert.doesNotMatch(err.message, /nothing was added/);
+    return true;
+  });
+  assert.equal(graph._nodes.length, 1);
+});

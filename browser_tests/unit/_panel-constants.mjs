@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { confirmAddedNode } from "../../web/js/lib/graph-mutation-context.js";
 import { makeCommandBudget } from "../../web/js/lib/command-budget.js";
 import { REFRESH_JOIN_ABANDONED } from "../../web/js/lib/refresh-coalesce.js";
 import { NODE_DEF_REFRESH_REASONS } from "../../web/js/lib/node-def-refresh.js";
@@ -230,6 +231,7 @@ export function addNodeCommandBudgetDeps() {
     // graph.add. The REAL helper: a valid hint passes through untouched, an
     // invalid one is dropped, and either way the add proceeds.
     sanitizeNodeAuxId,
+    confirmAddedNode,
     makeCommandBudget,
     ADD_NODE_COMMAND_BUDGET_MS,
     // Derived exactly as the panel derives it.
