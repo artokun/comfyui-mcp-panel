@@ -1,3 +1,5 @@
+import { trackerGraphLoading } from "./change-tracker-snapshot.js";
+
 // panel#2139 / panel#2284 — the EXPLICIT, opt-in way out of a stranded ChangeTracker
 // transaction.
 //
@@ -60,7 +62,8 @@ export function captureBlockers(tracker, { graphPresent } = {}) {
     const depth = tracker?.changeCount;
     if (typeof depth === "number" && depth > 0) out.push(`open_transaction:${depth}`);
     if (tracker?._restoringState) out.push("undo_restoring");
-    if (tracker?.constructor?.isLoadingGraph) out.push("graph_loading");
+    if (trackerGraphLoading(tracker)) out.push("graph_loading");
+    if (tracker?.preview) out.push("preview");
   } catch {
     out.push("unreadable");
   }
@@ -86,7 +89,7 @@ export function inspectChangeTransaction(tracker) {
   if (depth < 0) return { status: STRANDED_TRANSACTION_STATUS.CORRUPT, depth };
   if (depth === 0) return { status: STRANDED_TRANSACTION_STATUS.NOT_STRANDED, depth };
   try {
-    if (tracker._restoringState || tracker.constructor?.isLoadingGraph) {
+    if (tracker._restoringState || tracker.preview || trackerGraphLoading(tracker)) {
       return { status: STRANDED_TRANSACTION_STATUS.BUSY, depth };
     }
   } catch {
@@ -209,7 +212,8 @@ export function strandedTransactionRefusalError(outcome) {
 const BLOCKER_TEXT = {
   no_graph: "app.graph is absent",
   undo_restoring: "an undo/redo restore is still flagged in progress (_restoringState)",
-  graph_loading: "a graph load is still flagged in progress (ChangeTracker.isLoadingGraph)",
+  graph_loading: "a graph load is still flagged in progress (isLoadingGraph)",
+  preview: "the workflow is in preview mode",
   unreadable: "the tracker's flags could not be read",
 };
 

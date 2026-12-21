@@ -8,6 +8,9 @@ import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
   trackerCaptureSuppressed,
+  trackerGraphLoading,
+  unchangedCaptureMatches,
+  firstSaveRebindReady,
   trackerExposesCaptureComparator,
   trackerSnapshotBehindCanvas,
 } from "../../web/js/lib/change-tracker-snapshot.js";
@@ -617,4 +620,81 @@ test("#2133 trackerExposesCaptureComparator is the cheap half of the same questi
     },
   });
   assert.equal(trackerExposesCaptureComparator(throwing), false);
+});
+
+test("#2353 a load on either tracker generation wins and unknown shapes never prove idle", () => {
+  const legacy = { constructor: { isLoadingGraph: false } };
+  assert.equal(trackerGraphLoading(legacy), false);
+  assert.equal(unchangedCaptureMatches(legacy, {}, {}), true);
+  assert.equal(trackerGraphLoading({ isLoadingGraph: false }), false);
+  for (const tracker of [null, {}, { isLoadingGraph: 0 }, { ...legacy, isLoadingGraph: null }]) {
+    assert.equal(trackerGraphLoading(tracker), undefined);
+    assert.equal(unchangedCaptureMatches(tracker, {}, {}), false);
+  }
+  for (const tracker of [
+    { ...legacy, isLoadingGraph: true },
+    { constructor: { isLoadingGraph: true }, isLoadingGraph: false },
+    { isLoadingGraph: "busy" },
+  ]) {
+    assert.equal(trackerGraphLoading(tracker), true);
+    assert.equal(trackerCaptureSuppressed(tracker), true);
+    assert.equal(unchangedCaptureMatches(tracker, {}, {}), false);
+  }
+  const disposed = { get isLoadingGraph() { throw new Error("disposed"); } };
+  assert.equal(trackerCaptureSuppressed(disposed), false, "do not schedule an unprovable retry");
+  assert.equal(unchangedCaptureMatches(disposed, {}, {}), false);
+});
+
+function ownedCanvas() {
+  const live = { nodes: [{ id: 4, widgets_values: [512], transient: undefined }] };
+  const root = { serialize: () => live };
+  const app = { rootGraph: root, graph: root, canvas: { graph: root } };
+  const snapshot = JSON.parse(JSON.stringify(live));
+  const workflow = { graph: root, isModified: false, adoptGraph() {} };
+  const tracker = {
+    workflow, isLoadingGraph: false, activeState: snapshot, changeCount: 0, _restoringState: false,
+    constructor: {
+      graphEqual(left, right) {
+        // Compare the same JSON representation the frontend captured.
+        return !("transient" in right.nodes[0]) && JSON.stringify(left) === JSON.stringify(right);
+      },
+    },
+  };
+  workflow.changeTracker = tracker;
+  return { live, root, app, snapshot, workflow, tracker };
+}
+
+test("#2353 a current, unchanged workflow-owned root can rebind but a late widget edit survives", () => {
+  const { live, root, app, snapshot, workflow, tracker } = ownedCanvas();
+  assert.equal(unchangedCaptureMatches(tracker, root, snapshot), true);
+  assert.equal(firstSaveRebindReady(workflow, app, snapshot), true);
+  live.nodes[0].widgets_values[0] = 640;
+  assert.equal(unchangedCaptureMatches(tracker, root, snapshot), false);
+  assert.equal(firstSaveRebindReady(workflow, app, snapshot), false);
+  assert.equal(snapshot.nodes[0].widgets_values[0], 512);
+});
+
+test("#2353 an unverifiable, busy, stale or non-root tab cannot be repainted after the write", () => {
+  for (const disturb of [
+    ({ app }) => { app.canvas.graph = {}; },
+    ({ app }) => { app.graph = {}; },
+    ({ workflow }) => { workflow.isModified = true; },
+    ({ workflow }) => { delete workflow.adoptGraph; },
+    ({ workflow }) => { workflow.graph = {}; },
+    ({ tracker }) => { tracker.workflow = { graph: tracker.workflow.graph }; },
+    ({ tracker }) => { tracker.activeState = { ...tracker.activeState }; },
+    ({ tracker }) => { tracker._restoringState = true; },
+    ({ tracker }) => { tracker.changeCount++; },
+    ({ tracker }) => { tracker.preview = true; },
+    ({ tracker }) => { tracker.isLoadingGraph = true; },
+    ({ tracker }) => { tracker.constructor.isLoadingGraph = true; },
+    ({ tracker }) => { delete tracker.constructor.graphEqual; },
+    ({ tracker }) => { tracker.constructor.graphEqual = () => undefined; },
+    ({ root }) => { root.serialize = () => { throw new Error("disposed"); }; },
+    ({ root }) => { root.serialize = () => null; },
+  ]) {
+    const fixture = ownedCanvas();
+    disturb(fixture);
+    assert.equal(firstSaveRebindReady(fixture.workflow, fixture.app, fixture.snapshot), false, String(disturb));
+  }
 });

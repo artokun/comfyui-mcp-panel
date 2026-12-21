@@ -30,6 +30,7 @@
  * custom_nodes and CORS enabled (see playwright.config.ts).
  */
 import { test, expect, deleteSavedWorkflow } from './fixtures/panelTest'
+import { claimFreshCanvas } from './fixtures/canvasIdentity'
 import type { MockBridge } from './fixtures/MockBridge'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
@@ -61,11 +62,7 @@ test.describe('a save whose snapshot is behind the canvas (panel#1563)', () => {
     test.setTimeout(120_000)
     await panel.goto()
     await panel.setBridgeUrl(mockBridge.url)
-    await panel.page
-      .locator('[class~="comfyui-mcp.agent-tab-button"]')
-      .first()
-      .click({ timeout: 20_000 })
-    await panel.page.locator('.cmcp-root').waitFor({ state: 'visible', timeout: 20_000 })
+    await panel.openSidebar()
     await panel.connect()
 
     const name = `cmcp-e2e-1563-${Date.now()}`
@@ -101,7 +98,7 @@ test.describe('a save whose snapshot is behind the canvas (panel#1563)', () => {
       }, path)
 
     try {
-      await cmd(mockBridge, 'graph_clear')
+      await claimFreshCanvas(panel.page, mockBridge)
       const ids: number[] = []
       for (let i = 0; i < 4; i++) {
         const added = await cmd(mockBridge, 'graph_add_node', { class_type: 'VAEDecode' })

@@ -317,3 +317,28 @@ test('#2353 repeated turns on a persisted file with stale temporary flags never 
   assert.equal(saves, 0)
   assert.equal(svc.activeWorkflow, activeWorkflow)
 })
+
+test('#2353 a second turn waits until the grounded successor has finished binding its graph', async () => {
+  const before = { isPersisted: false, isTemporary: true, path: 'workflows/Unsaved Workflow.json', filename: 'Unsaved Workflow', directory: 'workflows', initialMode: 'default' }
+  const disk = new Set([before.path])
+  const { svc } = groundingTrioSvc(before, disk)
+  let start, finish
+  const binding = new Promise(resolve => { start = resolve })
+  const gate = new Promise(resolve => { finish = resolve })
+  const order = []
+  const options = {
+    existsOnDisk: async () => false,
+    autoWorkflowName: () => 'Untitled X',
+    reconcileSavedCopy: async () => 'unknown',
+    carryIdentity: async () => { start(); await gate; order.push('bound') }
+  }
+  const first = groundActiveWorkflow(svc, options).then(name => { order.push('first'); return name })
+  await binding
+  const next = groundActiveWorkflow(svc, options).then(name => { order.push('next'); return name })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(order, [])
+  finish()
+  assert.deepEqual(await Promise.all([first, next]), ['Untitled X', null])
+  assert.deepEqual(order, ['bound', 'first', 'next'])
+  assert.equal(disk.size, 2)
+})

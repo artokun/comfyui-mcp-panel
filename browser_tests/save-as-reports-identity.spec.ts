@@ -3,7 +3,7 @@
  *
  * `panel_save_workflow({name})` writes the copy correctly and switches the active canvas to
  * it. The caller's session is still fenced to the workflow it held BEFORE its own save, so
- * every following `panel_*` graph call is refused — the agent breaks its own binding by
+ * the next graph mutation is refused — the agent breaks its own binding by
  * using a documented tool exactly as documented.
  *
  * That is survivable only if the reply says what to re-fence TO. It did not: the reply
@@ -38,7 +38,7 @@ test('a Save-As reply carries the new workflow instance identity', async ({
     // Start from a SAVED workflow, as the report does — a Save-As from an unsaved canvas is
     // a different path (first_save) and already reported identity correctly.
     const first = await mockBridge.command('workflow_save', {})
-    expect(first.ok, 'the setup save must succeed').toBe(true)
+    expect(first.ok, first.error).toBe(true)
     const original = String(first.result?.workflow || '')
     expect(original, 'the setup save must report a name').toBeTruthy()
     cleanup.push(original)
@@ -50,7 +50,7 @@ test('a Save-As reply carries the new workflow instance identity', async ({
     // The Save-As. This is what strands a caller.
     const copyName = `e2e-941-${Date.now()}`
     const saved = await mockBridge.command('workflow_save', { name: copyName })
-    expect(saved.ok, 'the Save-As must succeed').toBe(true)
+    expect(saved.ok, saved.error).toBe(true)
     cleanup.push(copyName)
     expect(saved.result?.saved_as, 'this must actually be a Save-As, not an in-place save').toBe(true)
 
@@ -85,7 +85,13 @@ test('a Save-As reply carries the new workflow instance identity', async ({
 
     // The published identity has to be the one the fence actually compares against —
     // otherwise it is a plausible-looking value that re-fences to nothing.
-    const refused = await mockBridge.command('graph_outline', {})
+    // An outline can follow the live canvas and disclose its identity. A mutation
+    // carrying the old stamp must still be refused before touching the graph.
+    const stale = { workflow_uuid: first.result.workflow_uuid }
+    const follow = await mockBridge.command('graph_outline', stale)
+    expect(follow.ok, follow.error).toBe(true)
+    expect(follow.result?.viewing?.workflow_uuid).toBe(saved.result.workflow_uuid)
+    const refused = await mockBridge.command('graph_add_node', { ...stale, class_type: 'VAEDecode' })
     expect(refused.ok, 'the session is still fenced to the pre-save workflow, so this is refused').toBe(false)
     expect(
       String(refused.error || ''),
@@ -123,14 +129,14 @@ test('Save-As repaints destination identity before a graph edit and no-name save
     await panel.connect()
 
     const first = await mockBridge.command('workflow_save', {})
-    expect(first.ok, 'the setup save must succeed').toBe(true)
+    expect(first.ok, first.error).toBe(true)
     const original = String(first.result?.workflow || '')
     expect(original).toBeTruthy()
     cleanup.push(original)
 
     const copyName = `e2e-939-${Date.now()}`
     const saved = await mockBridge.command('workflow_save', { name: copyName })
-    expect(saved.ok, 'the Save-As must succeed').toBe(true)
+    expect(saved.ok, saved.error).toBe(true)
     cleanup.push(copyName)
     expect(saved.result?.saved_as).toBe(true)
     expect(saved.result?.canvas_repainted).toBe(true)
@@ -180,7 +186,7 @@ test('a tab switch during the real Save-As load reconciles the newer canvas and 
     await panel.connect()
 
     const first = await mockBridge.command('workflow_save', {})
-    expect(first.ok, 'the setup save must succeed').toBe(true)
+    expect(first.ok, first.error).toBe(true)
     const original = String(first.result?.workflow || '')
     expect(original).toBeTruthy()
     cleanup.push(original)
@@ -217,7 +223,7 @@ test('a tab switch during the real Save-As load reconciles the newer canvas and 
     }, copyPath)
 
     const saving = mockBridge.command('workflow_save', { name: copyName })
-    await page.waitForFunction(() => Boolean((window as any).__cmcp939MidLoadGate?.entered))
+    await page.waitForFunction(() => Boolean((window as any).__cmcp939MidLoadGate?.entered), undefined, { timeout: 8_000 })
 
     const switched = await mockBridge.command('workflow_new')
     expect(switched.ok, `the concurrent tab switch must succeed: ${switched.error || ''}`).toBe(true)
@@ -284,7 +290,7 @@ test('a failed Save-As does not publish the destination identity alias before pe
     await panel.connect()
 
     const first = await mockBridge.command('workflow_save', {})
-    expect(first.ok, 'the setup save must succeed').toBe(true)
+    expect(first.ok, first.error).toBe(true)
     const original = String(first.result?.workflow || '')
     expect(original).toBeTruthy()
     cleanup.push(original)
@@ -349,7 +355,7 @@ test('a second tab switch during reconciliation is re-read and remains bounded',
     await panel.connect()
 
     const first = await mockBridge.command('workflow_save', {})
-    expect(first.ok, 'the setup save must succeed').toBe(true)
+    expect(first.ok, first.error).toBe(true)
     const original = String(first.result?.workflow || '')
     expect(original).toBeTruthy()
     cleanup.push(original)
@@ -413,7 +419,7 @@ test('a second tab switch during reconciliation is re-read and remains bounded',
     }, { copyPath, reconcileAPath })
 
     const saving = mockBridge.command('workflow_save', { name: copyName })
-    await page.waitForFunction(() => Boolean((window as any).__cmcp939SecondSwitchGate?.copyEntered))
+    await page.waitForFunction(() => Boolean((window as any).__cmcp939SecondSwitchGate?.copyEntered), undefined, { timeout: 8_000 })
 
     const switchedA = await mockBridge.command('workflow_open', { path: reconcileAPath })
     expect(switchedA.ok, `the first concurrent switch must succeed: ${switchedA.error || ''}`).toBe(true)
@@ -422,7 +428,7 @@ test('a second tab switch during reconciliation is re-read and remains bounded',
       if (typeof gate?.copyRelease !== 'function') throw new Error('initial Save-As gate was not releasable')
       gate.copyRelease()
     })
-    await page.waitForFunction(() => Boolean((window as any).__cmcp939SecondSwitchGate?.reconcileEntered))
+    await page.waitForFunction(() => Boolean((window as any).__cmcp939SecondSwitchGate?.reconcileEntered), undefined, { timeout: 8_000 })
 
     const switchedB = await mockBridge.command('workflow_open', { path: reconcileBPath })
     expect(switchedB.ok, `the second concurrent switch must succeed: ${switchedB.error || ''}`).toBe(true)

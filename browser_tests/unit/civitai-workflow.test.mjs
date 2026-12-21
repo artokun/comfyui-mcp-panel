@@ -419,7 +419,7 @@ test("WIRING #882: the shared capture reports WHY it could not capture", () => {
     "an unproven capture must be checked against the documented no-op windows",
   );
   assert.ok(
-    /suppressed \|\| captureWasSuppressed\(tracker\) \? "unverified" : "captured"/.test(fn),
+    /suppressed \|\| captureWasSuppressed\(tracker\)\) return "unverified"/.test(fn),
     "a possibly-suppressed capture must report unverified, not captured",
   );
   // Suppression is sampled TWICE — at call time and again when the verdict is taken —
@@ -553,7 +553,8 @@ test("WIRING #882: the no-op windows are read defensively", () => {
     src.indexOf("function activeWorkflowRef() {"),
   );
   assert.ok(fn.length > 0, "the helper must exist");
-  for (const flag of ["_restoringState", "changeCount", "isLoadingGraph"]) {
+  assert.match(fn, /trackerGraphLoading\(tracker\) !== false/, "an unreadable load flag stays unsafe");
+  for (const flag of ["_restoringState", "changeCount"]) {
     assert.ok(fn.includes(flag), `it must account for ${flag}`);
     // And each must be checked for PRESENCE first. A renamed field would otherwise
     // read `undefined`, compare false, and silently delete a refusal signal instead

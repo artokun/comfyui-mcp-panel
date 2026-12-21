@@ -269,3 +269,14 @@ test("still-stale wiring: depth 0 and post-capture both re-check staleness inste
   const afterCapture = helper.slice(helper.indexOf('verdict !== "captured"'));
   assert.match(afterCapture, /saveWouldPersistStaleSnapshot\(wf, tracker\.activeState\)[\s\S]*STILL_STALE[\s\S]*strandedTransactionDisclosure/);
 });
+
+test("#2353 do not force-close a modern workflow's transaction during a load or preview", () => {
+  for (const [flag, reason] of [["isLoadingGraph", "graph_loading"], ["preview", "preview"]]) {
+    const tracker = makeTracker({ nodes: [] });
+    tracker.beforeChange();
+    tracker[flag] = true;
+    assert.deepEqual(captureBlockers(tracker, { graphPresent: true }), ["open_transaction:1", reason]);
+    assert.equal(inspectChangeTransaction(tracker).status, STRANDED_TRANSACTION_STATUS.BUSY);
+    assert.equal(tracker.changeCount, 1);
+  }
+});

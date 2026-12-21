@@ -66,9 +66,64 @@ function warnMissingOwnershipOnce() {
 }
 
 /**
+ * Frontend 1.61 reads the flag on each tracker. Older versions share a static.
+ * If both exist, a load on either wins. Only a boolean false proves idle.
+ * Callers distinguish an unrecognized tracker from a proven load.
+ */
+export function trackerGraphLoading(tracker) {
+  const local = tracker?.isLoadingGraph;
+  const shared = tracker?.constructor?.isLoadingGraph;
+  if (local || shared) return true;
+  if (local !== undefined && local !== false) return undefined;
+  if (shared !== undefined && shared !== false) return undefined;
+  return local === false || shared === false ? false : undefined;
+}
+
+/**
+ * Modern trackers can return early without changing activeState, even with all
+ * visible flags clear. Require the workflow's own graph and the same comparison
+ * ComfyUI makes against its JSON snapshot before trusting an unchanged capture.
+ * Older trackers have no workflow-owned graph and keep their existing checks.
+ */
+export function unchangedCaptureMatches(tracker, rootGraph, snapshot) {
+  try {
+    if (!rootGraph || trackerGraphLoading(tracker) !== false) return false;
+    if (tracker.isLoadingGraph === undefined) return true;
+    if (tracker.workflow?.graph !== rootGraph || tracker.workflow?.changeTracker !== tracker) return false;
+    if (tracker.preview || !snapshot || typeof tracker.constructor?.graphEqual !== "function") return false;
+    // Mirror ComfyUI's clone. Plain serialization can still contain non-JSON
+    // fields, so comparing the raw graph would reject an unchanged canvas.
+    const live = JSON.parse(JSON.stringify(rootGraph.serialize()));
+    return Array.isArray(live?.nodes) && tracker.constructor.graphEqual(snapshot, live) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A first save can replace the tab record without rebinding ComfyUI's capture
+ * owner. Reload only that exact, still-clean snapshot on a workflow-owned
+ * root. Losing this proof must leave any intervening edits and view untouched.
+ */
+export function firstSaveRebindReady(workflow, app, snapshot) {
+  try {
+    const root = app?.rootGraph ?? app?.graph;
+    const tracker = workflow?.changeTracker;
+    return !!snapshot && Array.isArray(snapshot.nodes) && !!root &&
+      app?.canvas?.graph === root && app.graph === root &&
+      workflow?.graph === root && typeof workflow?.adoptGraph === "function" && workflow.isModified === false &&
+      tracker?.activeState === snapshot && tracker.isLoadingGraph === false &&
+      tracker.changeCount === 0 && tracker._restoringState === false &&
+      unchangedCaptureMatches(tracker, root, snapshot);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Did upstream POSITIVELY tell us this capture was a no-op? (panel#1563)
  *
- * Reads three of the five conditions `captureCanvasState`'s own early return reads.
+ * Reads the busy flags and preview state exposed by the tracker.
  * The two it does NOT read — `!app.graph` and `!isActiveTracker(this)` — need objects
  * this dependency-light module is not given, and enumerating them by name is a race
  * against a frontend this panel does not own; `trackerSnapshotBehindCanvas` below
@@ -82,7 +137,7 @@ function warnMissingOwnershipOnce() {
  * That is the opposite default from the panel's `captureWasSuppressed`, which
  * answers the different question "may I CLAIM the capture landed" for the
  * destructive close path (#882) and must fail closed on an unknown shape. The two
- * are kept in one place — `captureWasSuppressed` delegates the three conditions
+ * are kept in one place — `captureWasSuppressed` delegates the tracker checks
  * here — so the rule itself cannot drift between them; only the default for an
  * unreadable tracker differs, and each caller states why.
  */
@@ -97,7 +152,7 @@ export function trackerCaptureSuppressed(tracker) {
     // which is falsy, so an unreadable tracker answers "not suppressed" here.
     if (tracker?._restoringState) return true; // an undo/redo is restoring
     if (Number(tracker?.changeCount) > 0) return true; // inside a change transaction
-    if (tracker?.constructor?.isLoadingGraph) return true; // a graph is loading
+    if (tracker?.preview || trackerGraphLoading(tracker)) return true;
     return false;
   } catch {
     return false;
@@ -107,7 +162,7 @@ export function trackerCaptureSuppressed(tracker) {
 /**
  * Did UPSTREAM'S OWN comparator say this snapshot is behind the canvas? (panel#2133)
  *
- * `trackerCaptureSuppressed` above models three of `captureCanvasState`'s early
+ * `trackerCaptureSuppressed` above models the locally visible `captureCanvasState` early
  * returns. MEASURED against the shipped bundle (comfyui-frontend 1.49.6,
  * `settingStore-CwkLtSKP.js`) there are FIVE:
  *
