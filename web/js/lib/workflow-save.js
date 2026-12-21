@@ -2430,9 +2430,15 @@ async function saveInPlace(svc, wf, {
     throw new Error("workflow save API unavailable on this frontend");
   }
   const write = () => (hasStoreWrite ? svc.saveWorkflow(wf) : wf.save());
-  const tracker = wf.changeTracker;
   const expectedText = activeSaveText(wf);
-  const baselineText = typeof wf.originalContent === "string" ? wf.originalContent : null;
+  let tracker;
+  let baselineText = null;
+  try {
+    tracker = wf.changeTracker;
+    if (typeof wf.originalContent === "string") baselineText = wf.originalContent;
+  } catch {
+    // Without a baseline the native save can still run once.
+  }
   const probe =
     typeof probeSaveLanded === "function"
       ? probeSaveLanded
