@@ -52,10 +52,9 @@ import {
 const rawApply = Reflect.apply;
 
 /**
- * #2268 — the scoped-run guard is chained into `api.fetchApi` and, by design,
- * never unhooked (it retires instead; see the chain-composition note in
- * `dispatchScopedRun`). So every later `fetchApi` call — a model list, the
- * user's own Queue click — runs through a panel frame, and a network
+ * #2268 — the scoped-run dispatcher stays installed on `api.fetchApi` to
+ * refuse late duplicates. Every subsequent call, including a model list or the
+ * user's own Queue click, runs through a panel frame, and a network
  * `TypeError: Failed to fetch` carries that frame in its stack. The frontend's
  * "This may be caused by" line names the first `/extensions/...` URL it finds,
  * which blamed this file for a backend that had simply stopped.
@@ -269,17 +268,16 @@ export function invokeQueuePromptWithBrowserStack(app, ...args) {
 //    scope-dropped full graph whenever the stalled processor resumes). A
 //    permanent install is safe BY CONSTRUCTION: the guard only ever acts on
 //    its own run's unique mark, which no future run (or user, or UI) will
-//    ever carry, so foreign traffic passes through untouched forever. Multiple
-//    sentinels simply CHAIN through whatever wrap is current — each restores
-//    only inside its own synchronous dispatch, and an old sentinel has no
-//    cleanup that could clobber a newer run's guard.
+//    ever carry, so foreign traffic passes through untouched forever. The
+//    installed fetch hook looks up the mark once. Completed runs retain only
+//    the mark, never a chain of earlier prompt snapshots and fetch wrappers.
 //
 // OTHER DISPATCH REALITIES (gate rounds 1–2):
 //
 //  - app.queuePrompt is NOT synchronous with the POST: a busy processor makes
 //    it return early and post LATER. The guard therefore stays installed until
 //    our dispatch is OBSERVED or a bounded timeout — and the timeout path
-//    decides cancel-vs-sentinel BEFORE the finally restores fetchApi.
+//    decides whether to cancel the pending item before closing the mark.
 //
 //  - The prompt CONTENT HASH (r7) must be computable BEFORE dispatch: a
 //    stable hash of the full queued prompt — node ids, class types, links,
@@ -1990,11 +1988,8 @@ export function createScopedRunGuard({
   };
 
   const guard = async (route, options) => {
-    // RETIRED (codex gate r8): this attempt has handed over to a LATER attempt
-    // of the same run, which is now installed above us in the chain and owns
-    // this mark. We must not also act on it — two live guards for one mark
-    // would double-count a forwarded post, or refuse our own successor's
-    // repaired body. Retired means fully transparent, forever.
+    // A shape retry takes over this mark. A retired attempt must never
+    // count or refuse a submission handled by its successor.
     if (state.retired) return passThroughFetch(origFetchApi, route, options);
     if (!isPromptPost(route, options)) return passThroughFetch(origFetchApi, route, options);
     // RUN IDENTITY FIRST: no mark ⇒ not ours ⇒ never touch it. This is what
@@ -2301,9 +2296,7 @@ export function createScopedRunGuard({
   guard.close = () => {
     state.closed = true;
   };
-  // Called when a LATER attempt of the SAME run takes over: this guard becomes
-  // permanently transparent instead of being unhooked, so the chain below it
-  // (which may include ANOTHER run's live sentinel) is never disturbed.
+  // A shape retry retires only its own attempt. Other runs stay protected.
   guard.retire = () => {
     state.retired = true;
   };
@@ -2559,6 +2552,37 @@ export function sameGraphStampRevision(a, b) {
   );
 }
 
+// One dispatcher per uninterrupted installation on this API. A long session
+// used to retain one closure per attempt, recursively parsing the entire body
+// for every previous run. Eventually even unrelated reads overflowed the stack.
+// Look up our own hook by identity. If an extension wraps it, install above
+// the extension so its handler and any guards it captured stay in the path.
+const scopedFetchLayers = new WeakMap();
+
+function scopedFetchLayer(api, fallback) {
+  const current = api.fetchApi;
+  const existing = scopedFetchLayers.get(current);
+  if (existing?.api === api) return existing;
+
+  const forward = typeof current === "function"
+    ? (...args) => rawApply(current, api, args)
+    : fallback;
+  // Missing = foreign, function = in flight, null = closed for this page.
+  const guards = new Map();
+  const fetchApi = async (route, options) => {
+    if (isPromptPost(route, options)) {
+      const guard = guards.get(bodyQueueMark(options?.body));
+      if (guard === null) return SCOPE_DROPPED_RESPONSE();
+      if (guard) return guard(route, options);
+    }
+    return passThroughFetch(forward, route, options);
+  };
+  const layer = { api, forward, guards };
+  scopedFetchLayers.set(fetchApi, layer);
+  api.fetchApi = fetchApi;
+  return layer;
+}
+
 export async function dispatchScopedRun({
   app,
   apiTarget,
@@ -2634,24 +2658,8 @@ export async function dispatchScopedRun({
       ms,
       () => TIMED_OUT,
     );
-  // CHAIN COMPOSITION (codex gate r8). Both the entry-time capture below and
-  // the per-attempt restore used to be WRONG in the presence of a concurrent
-  // run:
-  //
-  //   A installs GA1 over raw fetch and waits for its deferred first attempt.
-  //   B starts, captures GA1 as its chain, succeeds, and retains GB as the
-  //   current sentinel. A's deferred post arrives scopeless, GA1 refuses it,
-  //   and A retries — whereupon A's `finally` restored A's ENTRY-TIME
-  //   fetchApi (raw), CLOBBERING GB, and A's next guard also delegated to A's
-  //   entry-time raw fetch, bypassing B entirely. A late B post then passed
-  //   through as foreign and reached raw fetch scopeless: full graph.
-  //
-  // Two rules fix it, and both are needed:
-  //   1. A guard delegates to whatever was CURRENT when it was installed, not
-  //      to what was current when the run began (captured per attempt below).
-  //   2. A superseded attempt is RETIRED — made permanently transparent — and
-  //      never unhooked. Nothing in this module writes apiTarget.fetchApi back
-  //      to an older value any more, so no run can displace another's guard.
+  // #630: every attempt must respect the CURRENT hook. Restoring the
+  // entry-time fetch function can erase a concurrent run's protection.
   const entryFetchApi = typeof apiTarget?.fetchApi === "function" ? apiTarget.fetchApi : null;
   // #1854 — invoked through Function.prototype.call; see configure-app-mode.js.
   const origFetchApi = entryFetchApi ? (...a) => rawApply(entryFetchApi, apiTarget, a) : null;
@@ -2786,32 +2794,18 @@ export async function dispatchScopedRun({
     const { arg: scopeArg, repair } = attempts[attemptIndex];
     const isLastAttempt = attemptIndex === attempts.length - 1;
     dropped = null;
-    // DEFAULT TO KEEPING THE FENCE (codex gate r7, P0-2). This used to start
-    // false, so any exit that did not reach the terminal-path logic — most
-    // importantly `app.queuePrompt` THROWING partway through, after it had
-    // already emitted a scoped post — unwound through the `finally` and
-    // RESTORED raw fetchApi. A deferred duplicate carrying this run's mark
-    // could then post with no scope and run the full graph.
-    //
-    // The ordering rule, in its teardown direction: a fence must not be
-    // removed before something has decided it is no longer needed. The
-    // `finally` always runs; the decision may never. So the decision is now
-    // the one that has to fire — `retireGuard` is set explicitly on the only
-    // exit where this attempt's guard may stand down (handing over to another
-    // attempt of this same run, which installs its own guard on the same mark
-    // immediately). Standing down means RETIRING (transparent), never
-    // unhooking: see the chain-composition note at the top of this function.
     let retireGuard = false;
-    // The chain this guard delegates to is whatever is installed RIGHT NOW —
-    // which may be another run's live sentinel, or our own previous attempt.
-    // Capturing the run's entry-time fetchApi here instead would bypass a
-    // newer run's guard entirely (r8 P0).
-    // #1854 — captured into a local FIRST so this still snapshots the fetchApi
-    // installed RIGHT NOW, which is the whole point of the note above.
-    const chainBelowFn = typeof apiTarget.fetchApi === "function" ? apiTarget.fetchApi : null;
-    const chainBelow = chainBelowFn ? (...a) => rawApply(chainBelowFn, apiTarget, a) : origFetchApi;
+    const layer = scopedFetchLayer(apiTarget, origFetchApi);
+    if (layer.guards.has(mark)) {
+      return {
+        outcome: "unverifiable",
+        queueMark: mark,
+        verified: 0,
+        error: "The run identifier is already in use. No new prompt was submitted.",
+      };
+    }
     const guard = createScopedRunGuard({
-      origFetchApi: chainBelow,
+      origFetchApi: layer.forward,
       execIds,
       contentHash,
       volatileInputs,
@@ -2824,7 +2818,7 @@ export async function dispatchScopedRun({
       onPromptId,
       onAcceptedNodeErrors,
     });
-    apiTarget.fetchApi = guard;
+    layer.guards.set(mark, guard);
     // #1565 — this attempt's slice of the command budget, taken ONCE so the queue
     // call and the observation wait are quoted the same number in the refusal.
     const attemptMs = shareFor(attempts.length - attemptIndex);
@@ -2916,45 +2910,8 @@ export async function dispatchScopedRun({
       // later posts of this batch can still come. Keep the guard installed as
       // a page-session sentinel so a later CORRUPTED post is still refused
       // (decided HERE so the finally below honors it).
-      // SUCCESS IS ALSO A SENTINEL CASE (codex gate r4). Completing the batch
-      // used to RESTORE fetchApi — which uninstalled the quota fence, so a LATE
-      // same-mark post (a deferred duplicate the processor emits after
-      // queuePrompt returned) bypassed the guard entirely. On a build that
-      // drops the scope that post goes out UNSCOPED: the full-graph execution
-      // this whole module exists to prevent, arriving after we already reported
-      // success. Verdict-reached is not the same as no-more-traffic.
-      //
-      // So a completed scoped run keeps its guard installed for the page
-      // session, exactly as the timeout and dispatch-failure paths already do,
-      // and on the same by-construction safety argument: the guard only ever
-      // acts on THIS run's unique mark, which no future run, user action, or UI
-      // will ever carry, so every other post passes through untouched forever.
-      //
-      // COST, stated rather than hidden: this makes the sentinel the common
-      // case rather than the exception, so a long session chains one wrapper
-      // per scoped run. Each is a single number comparison before delegating,
-      // and chaining is already the documented behaviour for the other terminal
-      // paths — a real but small price for the guarantee that no late post of a
-      // finished run can run the full graph.
-      // EVERY TERMINAL OUTCOME IS A SENTINEL CASE (codex gate r5, P0). Success
-      // was not the only path that restored fetchApi and reopened the hole:
-      //  - a TERMINAL PARTIAL batch (one post repaired and queued, a later one
-      //    refused for drift/mismatch) restored it too;
-      //  - so did a graph_changed refusal;
-      //  - and so did the LAST attempt's all-refused return, after the loop.
-      // In each case a late same-mark scopeless post then bypassed both the
-      // quota fence and the repair and reached ComfyUI as a full graph.
-      //
-      // The only attempt that may safely restore is one that is about to hand
-      // over to ANOTHER attempt of this same run (the shape retry), because
-      // that attempt immediately installs its own guard on the same mark. So
-      // the rule is: restore ONLY when we are continuing. `continuing` is
-      // exactly the post-loop `observed === 0 && droppedReason !== "graph_changed"`
-      // condition, computed HERE so this finally can honor it.
-      //
-      // Note this also bounds the chaining: within a run each attempt
-      // overwrites the previous attempt's guard, so at most ONE guard per run
-      // ever persists.
+      // Only a shape retry hands this mark to another attempt. Every
+      // terminal result, including success, must block late duplicates.
       const continuing =
         !isLastAttempt &&
         guard.state.failed == null &&
@@ -2967,10 +2924,13 @@ export async function dispatchScopedRun({
       // the fence stays up (P0-2).
       retireGuard = continuing;
     } finally {
-      // Stand down ONLY by retiring; never by writing apiTarget.fetchApi back
-      // to an older value, which would displace a concurrent run's guard (r8).
-      if (retireGuard) guard.retire();
-      else guard.close();
+      if (retireGuard) {
+        guard.retire();
+        layer.guards.delete(mark);
+      } else {
+        guard.close();
+        layer.guards.set(mark, null);
+      }
     }
     // r6: the dispatch itself failed (fetch threw / malformed response) —
     // terminal, truthful, NEVER queued:true.

@@ -3200,12 +3200,10 @@ test("#556 r4 P0-2 integration: two overlapping scoped runs — B's traffic pass
     assert.deepEqual(idsB, ["srv-1"], "B's prompt_id captured by B's guard, never by A's sentinel");
     assert.equal(server.calls.length, 1, "B's scoped dispatch reached the server THROUGH A's sentinel, untouched");
     assert.deepEqual(JSON.parse(server.calls[0].options.body).partial_execution_targets, ["15"]);
-    // Chaining (#630 r4): B SUCCEEDED, so B now keeps its own sentinel too and
-    // it is the current wrap. What must hold is not "A's sentinel is current"
-    // but that the chain is intact — A's sentinel is still reachable THROUGH
-    // B's, and neither run's guard clobbered the other's.
-    assert.notEqual(apiTarget.fetchApi, sentinelA, "B retains its own sentinel on success");
-    assert.notEqual(apiTarget.fetchApi, prev, "and the chain never unwinds back to the raw fetchApi");
+    assert.equal(apiTarget.fetchApi, sentinelA, "both runs share one hook");
+    const lateB = frontendBody({ output: OUR_OUTPUT, number: resultB.queueMark, targets: null });
+    const resB = await apiTarget.fetchApi("/prompt", { method: "POST", body: JSON.stringify(lateB) });
+    assert.equal(resB.status, 400, "B's mark is still fenced after success");
     // A's late scope-dropped post is STILL refused by A's sentinel.
     const resA = await appA.postDeferred(appA.deferredItem);
     assert.equal(resA.status, 400, "A's sentinel still constrains exactly A's items");
@@ -5413,4 +5411,85 @@ test("#2308 graph_run omits `queued` unless the queue check came back absent", (
   const tail = src.slice(at, at + 1500);
   assert.match(tail, /queued_unknown: true/);
   assert.ok(tail.indexOf("queued_unknown: true") < tail.indexOf("return { queued: false"));
+});
+
+test("long editing sessions read a foreign prompt body once and still refuse every late duplicate", async () => {
+  const stop = keepAlive();
+  try {
+    const server = makeServer();
+    const apiTarget = { fetchApi: server };
+    const app = makeFrontend({ shape: "shim", apiTarget });
+    const marks = [];
+    for (let i = 0; i < 40; i++) {
+      const result = await dispatchScopedRun({ app, apiTarget, execIds: ["14"], batch: 1, toNodeId: 14 });
+      assert.equal(result.outcome, "dispatched");
+      marks.push(result.queueMark);
+    }
+    let reads = 0;
+    const body = JSON.stringify(frontendBody({ output: OUR_OUTPUT, number: 0, targets: null }));
+    const manual = { method: "POST", get body() { reads++; return body; } };
+    const response = await apiTarget.fetchApi("/prompt", manual);
+    assert.equal(response.status, 200);
+    assert.equal(reads, 1, "one routing lookup regardless of previous runs");
+    assert.equal(server.calls.at(-1).options, manual);
+    for (const number of marks) {
+      const late = frontendBody({ output: OUR_OUTPUT, number, targets: null });
+      const res = await apiTarget.fetchApi("/prompt", { method: "POST", body: JSON.stringify(late) });
+      assert.equal(res.status, 400);
+    }
+    assert.equal(promptCallCount(server), marks.length + 1);
+    assert.equal((await apiTarget.fetchApi("/object_info", {})).status, 200);
+  } finally {
+    stop();
+  }
+});
+
+test("a third-party wrapper installed between scoped runs stays in the request path", async () => {
+  const stop = keepAlive();
+  try {
+    const server = makeServer();
+    const apiTarget = { fetchApi: server };
+    const app = makeFrontend({ shape: "shim", apiTarget });
+    const run = () => dispatchScopedRun({ app, apiTarget, execIds: ["14"], toNodeId: 14 });
+    const a = await run();
+    const previous = apiTarget.fetchApi;
+    const forwarded = [];
+    apiTarget.fetchApi = function (route, options) {
+      assert.equal(this, apiTarget);
+      forwarded.push(route);
+      return previous(route, options);
+    };
+    const b = await run();
+    assert.equal(a.outcome, "dispatched");
+    assert.equal(b.outcome, "dispatched");
+    assert.deepEqual(forwarded, ["/prompt"]);
+    for (const number of [a.queueMark, b.queueMark]) {
+      const body = JSON.stringify(frontendBody({ output: OUR_OUTPUT, number, targets: null }));
+      assert.equal((await apiTarget.fetchApi("/prompt", { method: "POST", body })).status, 400);
+    }
+    assert.equal((await apiTarget.fetchApi("/object_info", {})).status, 200);
+    assert.deepEqual(forwarded, ["/prompt", "/prompt", "/object_info"]);
+    assert.equal(promptCallCount(server), 2);
+  } finally {
+    stop();
+  }
+});
+
+test("an explicit mark cannot reopen a completed run or displace its guard", async () => {
+  const stop = keepAlive();
+  try {
+    const server = makeServer();
+    const apiTarget = { fetchApi: server };
+    const app = makeFrontend({ shape: "shim", apiTarget });
+    const run = () => dispatchScopedRun({ app, apiTarget, execIds: ["14"], toNodeId: 14, queueMark: MARK_A });
+    assert.equal((await run()).outcome, "dispatched");
+    const duplicate = await run();
+    assert.equal(duplicate.outcome, "unverifiable");
+    assert.equal(duplicate.verified, 0);
+    const body = JSON.stringify(frontendBody({ output: OUR_OUTPUT, number: MARK_A, targets: ["14"] }));
+    assert.equal((await apiTarget.fetchApi("/prompt", { method: "POST", body })).status, 400);
+    assert.equal(promptCallCount(server), 1);
+  } finally {
+    stop();
+  }
 });
