@@ -18,7 +18,7 @@
 // (commandFingerprint below: the frame minus `rid` and `retry_of`,
 // canonical-stringified). The panel's owner scope is the server-issued session
 // epoch: the same process can reconnect and dedupe safely, while a retained rid
-// from a restarted process is unknown and fails open. Within a scope, the
+// from a restarted process is unknown. Within a scope, the
 // bridge's re-dispatch of the SAME logical command reproduces the frame exactly,
 // so it dedupes — but a rid arriving with a MISMATCHED fingerprint is NOT the
 // same command (a genuinely new command that happens to reuse a prior rid:
@@ -44,9 +44,9 @@
 // IN-FLIGHT entry is NEVER evicted — dropping an unsettled command would let
 // its replay re-execute and double-apply a mutation — so past `cap` CONCURRENT
 // in-flight commands the ledger simply grows (bounded by real concurrency,
-// which is tiny); the settled cap still applies. Settled eviction fails OPEN: a
-// replay older than the cap re-executes, which is exactly the pre-ledger
-// behaviour — never a new failure mode.
+// which is tiny); the settled cap still applies. Keep recent edit replies
+// ahead of read traffic. On a miss, only the dispatcher knows whether this
+// is new work or an explicit mutation retry that needs proof.
 //
 // Dependency-free (no LiteGraph, no DOM). Unit-testable with plain fixtures.
 
@@ -76,7 +76,7 @@ export function commandFingerprint(msg) {
 }
 
 /**
- * @param {number} cap  max remembered SETTLED entries (oldest evicted first;
+ * @param {number} cap  max remembered SETTLED entries (recent edits preferred;
  *    swept on begin and on settle)
  * @param {(message: string) => void} [onRidReuse]  called once when a rid
  *    arrives under a DIFFERENT fingerprint than a remembered entry — i.e. the
@@ -84,7 +84,7 @@ export function commandFingerprint(msg) {
  * @returns {{
  *   get(rid: string, fingerprint: string, scope?: unknown): object | Promise<object> | undefined,
  *   lookupRetry(rid: string, fingerprint: string, scope?: unknown): { status: "match", reply: object | Promise<object> } | { status: "mismatch" } | { status: "unknown" },
- *   begin(rid: string, fingerprint: string, scope?: unknown): (reply: object) => void,
+ *   begin(rid: string, fingerprint: string, scope?: unknown, mutation?: boolean): (reply: object) => void,
  * }} get() returns undefined for a fresh rid+fingerprint, the settled reply
  *    object once the command completed, or a promise of it while the first
  *    execution is still in flight. lookupRetry() additionally distinguishes an
@@ -92,8 +92,7 @@ export function commandFingerprint(msg) {
  *    records a fresh rid+fingerprint as in-flight and returns its settle(reply)
  *    function. `scope` is an optional owner dimension. The panel supplies the
  *    orchestrator session epoch, so a retained rid from a predecessor process
- *    is unknown (and therefore fails open) rather than replayed or rejected in
- *    the new process.
+ *    is unknown in the new process.
  */
 export function createCommandDedupeLedger(cap = 200, onRidReuse) {
   // JSON tuple `[scope, rid, fingerprint]` →
@@ -112,10 +111,25 @@ export function createCommandDedupeLedger(cap = 200, onRidReuse) {
   // settle — a burst of >cap concurrent in-flight commands is only trimmable
   // once its entries start settling.
   const evictSettled = () => {
-    for (const [k, entry] of entries) {
-      if (entries.size <= cap) break;
+    if (entries.size <= cap) return;
+    // #517: a long series of outline reads must not erase the outcome of
+    // the edit they are inspecting. Reserve up to 32 settled edits WITHIN
+    // the cap. Reads and older edits still age out, and in-flight commands
+    // take precedence over every settled reply.
+    const recent = [];
+    for (const [key, entry] of entries) {
+      if (entries.size <= cap) return;
       if (entry.inflight) continue;
-      entries.delete(k);
+      if (entry.mutation) {
+        recent.push(key);
+        if (recent.length > 32) entries.delete(recent.shift());
+      } else {
+        entries.delete(key);
+      }
+    }
+    for (const key of recent) {
+      if (entries.size <= cap) break;
+      entries.delete(key);
     }
   };
 
@@ -135,14 +149,13 @@ export function createCommandDedupeLedger(cap = 200, onRidReuse) {
       if (reply !== undefined) return { status: "match", reply };
       // A retry token that is still retained but has no entry for this
       // fingerprint names different work. It must not fail open onto whichever
-      // workflow is active now. In contrast, an unknown or evicted token has no
-      // entry at all and intentionally retains the ledger's fail-open behaviour.
+      // workflow is active now. Unknown tokens may still have a late receipt.
       for (const entry of entries.values()) {
         if (entry.scope === scope && entry.rid === rid) return { status: "mismatch" };
       }
       return { status: "unknown" };
     },
-    begin(rid, fingerprint, scope) {
+    begin(rid, fingerprint, scope, mutation = false) {
       // begin() only runs after get() missed, so any same-rid entry exists
       // under a DIFFERENT fingerprint — the bridge reused a request id for
       // different work. Warn ONCE: this new entry dedupes its own replays, so
@@ -158,7 +171,7 @@ export function createCommandDedupeLedger(cap = 200, onRidReuse) {
       }
       const key = keyFor(scope, rid, fingerprint);
       let settle;
-      entries.set(key, { scope, rid, inflight: true, promise: new Promise((resolve) => { settle = resolve; }) });
+      entries.set(key, { scope, rid, mutation, inflight: true, promise: new Promise((resolve) => { settle = resolve; }) });
       evictSettled();
       let settled = false;
       return (reply) => {

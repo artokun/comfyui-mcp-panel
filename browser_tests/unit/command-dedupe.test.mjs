@@ -17,7 +17,7 @@
 // excluded from the fingerprint, so the retry dedupes against the ORIGINAL's
 // ledger entry (settled or still in flight) and is answered with the rid
 // rewritten to the retry's — never a second execution. An unknown retry_of
-// misses and executes fresh (fail-open), and a genuinely fresh command with
+// cannot authorize a mutation. A genuinely fresh command with
 // identical args (no retry_of) executes again as it should.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import { requiresMutationReceipt } from "../../web/js/lib/graph-binding.js";
 import { commandFingerprint, createCommandDedupeLedger } from "../../web/js/lib/command-dedupe.js";
 
 // Minimal stand-in for the panel's bridge message handler: the same
@@ -50,7 +51,7 @@ function makeDispatch(ledger, executor) {
 // rids, #683/#687). A miss on the retry's own rid falls back to the original's
 // ledger entry; a hit there is answered with the rid REWRITTEN to the retry's
 // (the orchestrator's pending map waits on the fresh rid). An unknown retry_of
-// misses too and falls through to begin + execute fresh — the ledger fails open.
+// can re-run a read, but must never authorize a new edit.
 function makeRetryDispatch(ledger, executor, getScope = () => undefined) {
   return async function deliver(msg) {
     const fingerprint = commandFingerprint(msg);
@@ -78,7 +79,11 @@ function makeRetryDispatch(ledger, executor, getScope = () => undefined) {
       const reply = await prior;
       return { reply: retryOfHit ? { ...reply, rid: msg.rid } : reply, executed: false };
     }
-    const settle = ledger.begin(msg.rid, fingerprint, scope);
+    const mutation = requiresMutationReceipt(msg.cmd);
+    if (mutation && msg.retry_of) {
+      return { reply: { rid: msg.rid, ok: false, error: "Original outcome unknown" }, executed: false };
+    }
+    const settle = ledger.begin(msg.rid, fingerprint, scope, mutation);
     let reply;
     try {
       reply = { rid: msg.rid, ok: true, result: await executor(msg) };
@@ -152,15 +157,13 @@ test("distinct rids execute independently", async () => {
   assert.notEqual(a.reply, b.reply);
 });
 
-test("the ledger forgets rids beyond its cap (bounded, fail-open)", async () => {
+test("the ledger forgets rids beyond its cap (bounded)", async () => {
   const ledger = createCommandDedupeLedger(3);
   const fp = commandFingerprint({ cmd: "graph_add_node" });
   const deliver = makeDispatch(ledger, async () => ({ ok: true }));
   for (const rid of ["r1", "r2", "r3", "r4"]) await deliver({ rid, cmd: "graph_add_node" });
   assert.equal(ledger.get("r1", fp), undefined, "oldest rid is evicted once over cap");
   assert.notEqual(ledger.get("r4", fp), undefined, "recent rids are still remembered");
-  // Fail-open: an evicted replay would simply re-execute — the pre-ledger
-  // behaviour, never a new failure mode.
 });
 
 test("settle is idempotent — a second settle cannot rewrite the recorded reply", async () => {
@@ -346,18 +349,38 @@ test("a retry of an IN-FLIGHT command awaits the first execution and shares its 
   assert.deepEqual({ ...retry.reply, rid: "r1" }, first.reply, "both resolve to the same outcome");
 });
 
-test("a retry naming an UNKNOWN retry_of executes fresh — the ledger fails open (#694)", async () => {
+test("an UNKNOWN retry_of cannot add, remove, queue, replace or save again (#517)", async () => {
   const ledger = createCommandDedupeLedger();
-  let applied = 0;
-  const deliver = makeRetryDispatch(ledger, async () => ({ added: { id: ++applied } }));
-
-  const retry = await deliver({ rid: "r2", retry_of: "r-unknown", cmd: "graph_add_node" });
-  assert.equal(retry.executed, true, "an unknown/evicted retry token can never SUPPRESS execution");
-  assert.equal(retry.reply.rid, "r2");
-  assert.equal(applied, 1);
+  const calls = [];
+  const deliver = makeRetryDispatch(ledger, async (msg) => calls.push(msg.cmd));
+  for (const cmd of [
+    "graph_add_node", "graph_remove_node", "graph_run", "graph_load", "graph_future_command",
+    "workflow_save", "workflow_save_as", "workflow_open", "workflow_close",
+  ]) {
+    const retry = await deliver({ rid: cmd, retry_of: "r-unknown", cmd });
+    assert.equal(retry.executed, false);
+    assert.equal(retry.reply.ok, false);
+    assert.match(retry.reply.error, /outcome unknown/i);
+    assert.equal(retry.reply.rid, cmd);
+  }
+  for (const cmd of ["graph_outline", "graph_query", "workflow_list"]) {
+    const read = await deliver({ rid: cmd, retry_of: "r-unknown", cmd });
+    assert.equal(read.executed, true);
+  }
+  assert.deepEqual(calls, ["graph_outline", "graph_query", "workflow_list"]);
 });
 
-test("a retained predecessor-epoch retry token is unknown and executes fresh (#713)", async () => {
+test("read traffic preserves recent edits within the 200-entry cap (#517)", () => {
+  const ledger = createCommandDedupeLedger();
+  for (let i = 0; i < 40; i++) ledger.begin("edit" + i, "e", "s", true)({ i });
+  for (let i = 0; i < 500; i++) ledger.begin("read" + i, "r", "s", false)({ i });
+  const retained = (prefix, n, fp) => Array.from({ length: n }, (_, i) => ledger.get(prefix + i, fp, "s"))
+    .filter(Boolean).map((entry) => entry.i);
+  assert.deepEqual(retained("edit", 40, "e"), Array.from({ length: 32 }, (_, i) => i + 8));
+  assert.deepEqual(retained("read", 500, "r"), Array.from({ length: 168 }, (_, i) => i + 332));
+});
+
+test("a predecessor-epoch mutation token cannot authorize a second edit (#713)", async () => {
   const ledger = createCommandDedupeLedger();
   let applied = 0;
   let epoch = "epoch-before-restart";
@@ -380,9 +403,9 @@ test("a retained predecessor-epoch retry token is unknown and executes fresh (#7
     workflow_uuid: "wf-old",
   });
 
-  assert.equal(retry.executed, true, "a prior session's token must fail open in the new epoch");
-  assert.equal(applied, 2, "the new process receives its own fresh execution");
-  assert.equal(retry.reply.result.workflow, "wf-old");
+  assert.equal(retry.executed, false);
+  assert.equal(applied, 1);
+  assert.match(retry.reply.error, /outcome unknown/i);
 });
 
 test("a same-rid predecessor-epoch replay also executes fresh (#713)", async () => {
@@ -399,7 +422,7 @@ test("a same-rid predecessor-epoch replay also executes fresh (#713)", async () 
   assert.equal(applied, 2);
 });
 
-test("a predecessor-epoch retry token cannot reject different current work (#713)", async () => {
+test("an explicit predecessor-epoch retry refuses without leaking the original fingerprint (#713)", async () => {
   const ledger = createCommandDedupeLedger();
   let epoch = "epoch-before-restart";
   const executed = [];
@@ -422,11 +445,12 @@ test("a predecessor-epoch retry token cannot reject different current work (#713
     workflow_uuid: "wf-current",
   });
 
-  assert.equal(retry.executed, true, "old-session mismatch state must not reject current work");
-  assert.deepEqual(executed, ["wf-old", "wf-current"]);
+  assert.equal(retry.executed, false);
+  assert.match(retry.reply.error, /outcome unknown/i);
+  assert.deepEqual(executed, ["wf-old"]);
 });
 
-test("a retry naming an EVICTED retry_of also executes fresh (#543)", async () => {
+test("a retry naming an EVICTED retry_of cannot write to a different workflow (#543)", async () => {
   const ledger = createCommandDedupeLedger(1);
   const executedRids = [];
   const deliver = makeRetryDispatch(ledger, async (msg) => {
@@ -438,8 +462,9 @@ test("a retry naming an EVICTED retry_of also executes fresh (#543)", async () =
   await deliver({ rid: "r-fill", cmd: "graph_set_title", title: "fill", workflow_uuid: "wfA" });
   const retry = await deliver({ rid: "r2", retry_of: "r1", cmd: "graph_set_title", title: "B", workflow_uuid: "wfB" });
 
-  assert.equal(retry.executed, true, "an evicted retry token retains fail-open behaviour");
-  assert.deepEqual(executedRids, ["r1", "r-fill", "r2"]);
+  assert.equal(retry.executed, false);
+  assert.match(retry.reply.error, /outcome unknown/i);
+  assert.deepEqual(executedRids, ["r1", "r-fill"]);
 });
 
 test("a retained retry_of with another workflow fingerprint is rejected before it executes (#543)", async () => {
@@ -452,7 +477,7 @@ test("a retained retry_of with another workflow fingerprint is rejected before i
 
   // r1 applied to workflow A, but the orchestrator timed out before seeing its
   // reply. It switches to workflow B, then retries r1 under r2. The retained
-  // token proves this is not an unknown/evicted fail-open case.
+  // token proves a definite mismatch.
   const first = await deliver({ rid: "r1", cmd: "graph_set_title", title: "A", workflow_uuid: "wfA" });
   assert.equal(first.executed, true);
   const retry = await deliver({ rid: "r2", retry_of: "r1", cmd: "graph_set_title", title: "B", workflow_uuid: "wfB" });
@@ -463,7 +488,7 @@ test("a retained retry_of with another workflow fingerprint is rejected before i
   assert.deepEqual(executedWorkflows, ["wfA"], "workflow B never receives r2");
 });
 
-test("a later-retained original rejects a duplicate retry that first failed open (#543 P1)", async () => {
+test("a retained original rejects a retry even if its own rid has a prior reply (#543 P1)", async () => {
   const ledger = createCommandDedupeLedger(2);
   const executions = [];
   const deliver = makeRetryDispatch(ledger, async (msg) => {
@@ -473,12 +498,9 @@ test("a later-retained original rejects a duplicate retry that first failed open
   const originalA = { rid: "r1", cmd: "graph_set_title", title: "A", workflow_uuid: "wfA" };
   const retryB = { rid: "r2", retry_of: "r1", cmd: "graph_set_title", title: "B", workflow_uuid: "wfB" };
 
-  // Evict r1/A. r2/B can then fail open, as designed, because r1 is absent.
-  await deliver(originalA);
-  await deliver({ rid: "fill-1", cmd: "graph_set_title", title: "fill", workflow_uuid: "wfA" });
-  await deliver({ rid: "fill-2", cmd: "graph_set_title", title: "fill", workflow_uuid: "wfA" });
-  const firstRetry = await deliver(retryB);
-  assert.equal(firstRetry.executed, true, "the evicted retry token fails open once");
+  // A new command with the same rid was previously executed on B.
+  const { retry_of, ...freshB } = retryB;
+  assert.equal((await deliver(freshB)).executed, true);
 
   // A delayed delivery of r1/A is now retained again while r2/B remains in the
   // ledger. The duplicate r2/B must validate retry_of before replaying its own
@@ -491,7 +513,7 @@ test("a later-retained original rejects a duplicate retry that first failed open
   assert.equal(duplicateRetry.reply.ok, false);
   assert.match(duplicateRetry.reply.error, /retry_of.*different command or workflow/i);
   assert.deepEqual(executions, beforeDuplicate, "the duplicate r2/B neither replays success nor executes again");
-  assert.equal(executions.filter((entry) => entry === "r2:wfB").length, 1, "workflow B ran only during the permitted fail-open delivery");
+  assert.equal(executions.filter((entry) => entry === "r2:wfB").length, 1, "only the fresh command ran on B");
 });
 
 test("a genuinely FRESH command with identical args after a settled one EXECUTES again (#694)", async () => {
@@ -555,11 +577,15 @@ test("#694 wiring: the panel handler falls back to retry_of and REWRITES the rid
   const rewriteAt = block.indexOf("{ ...dupReply, rid: msg.rid }");
   const sendAt = block.indexOf(`thisSock["send"](`, rewriteAt);
   assert.ok(rewriteAt !== -1 && sendAt !== -1 && rewriteAt < sendAt, "the rewrite precedes the reply write");
-  // begin() must still key the retry's OWN rid when the token was unknown/evicted (fail-open).
-  assert.match(block, /commandRidLedger\.begin\(msg\.rid, fingerprint, commandEpoch\);/);
+  // A positive late receipt wins over the unknown-outcome guard, before any execution.
+  const receiptAt = block.indexOf("resolveLateMutationReply(");
+  const unknownAt = block.indexOf("Original outcome unknown");
+  assert.ok(receiptAt !== -1 && unknownAt > receiptAt && unknownAt < rewriteAt);
+  assert.match(block, /const mutation = requiresMutationReceipt\(msg\.cmd\);/);
+  assert.match(block, /commandRidLedger\.begin\(msg\.rid, fingerprint, commandEpoch, mutation\);/);
   const rejectAt = block.indexOf('retryLookup.status === "mismatch"');
   const ownReplyAt = block.indexOf("if (priorRidReply !== undefined)");
-  const beginAt = block.indexOf("commandRidLedger.begin(msg.rid, fingerprint, commandEpoch)");
+  const beginAt = block.indexOf("commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation)");
   assert.ok(rejectAt !== -1 && ownReplyAt !== -1 && rejectAt < ownReplyAt, "mismatched retries return before their own-rid reply can replay");
   assert.ok(rejectAt !== -1 && beginAt !== -1 && rejectAt < beginAt, "mismatched retries return before begin + execute");
 });
