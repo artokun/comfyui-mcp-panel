@@ -16916,6 +16916,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // schema — a sibling class is where a custom link datatype is produced. Remember
     // which payload we got, because a single-class map is not evidence about siblings.
     let freshDefsAreSingleClass = false;
+    let catalogOmittedClass = false;
     // #1223 — the epoch at the moment the WHOLE fetch is issued, or null if this add never
     // issued one. Set inside the branch below rather than out here: for an already-registered
     // type the resolver first runs the per-class probe, and a reconnect landing during THAT
@@ -16949,7 +16950,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // could deregister everything else. When the type is already registered
         // that branch is unreachable, so the hazard is removed by construction
         // rather than by remembering not to trip it. #2050 asks this route again
-        // after the whole dump is silent, and that path marks the payload
+        // when the whole dump is silent or omits the class, and marks the payload
         // single-class so refresh must not treat it as a type-set replacement.
         //
         // The fast path only ever CONFIRMS or establishes explicit absence. Any doubt — a
@@ -17062,14 +17063,14 @@ const GRAPH_TOOL_EXECUTORS = {
           typeof whole === "object" &&
           !Array.isArray(whole);
         if (
-          !wholeUsable &&
+          (!wholeUsable ||
+            (Object.keys(whole).length > 0 && !Object.prototype.hasOwnProperty.call(whole, class_type))) &&
           !isRegisteredNodeType(LG?.registered_node_types ?? {}, class_type)
         ) {
-          // #2050 — the whole dump missed its budget (or never ran) on a large install
-          // while ComfyUI is healthy and GET /object_info/<Type> still answers. Ask
-          // about this class before refusing. A stale whole cache is not consulted:
-          // membership comes from this live per-class read, or from #1709's
-          // same-connection verified proof above.
+          // After an install the full catalog can still omit the class even
+          // when the backend already serves its definition (#289). Ask the
+          // class route once, inside the same add budget as a silent catalog
+          // (#2050). Only a current positive response can override an omission.
           const scopedIssued = {
             generation: verifiedNodeDefCache.generation(),
             epoch: backendReconnectEpoch,
@@ -17079,17 +17080,25 @@ const GRAPH_TOOL_EXECUTORS = {
             budget.bounded(NODE_DEFS_FETCH_TIMEOUT_MS),
             () => null,
           );
-          if (schemaProbeIsCurrent(scopedIssued) && one?.kind === "absent") {
+          // A refresh or reconnect while awaiting the scoped response also
+          // retires the earlier whole response. Never refile either one.
+          if (!schemaProbeIsCurrent(scopedIssued)) return null;
+          if (!wholeUsable && one?.kind === "absent") {
             freshDefs = recordObjectInfoTypes({});
             freshDefsAreSingleClass = true;
             currentDef = undefined;
             return freshDefs;
           }
-          if (schemaProbeIsCurrent(scopedIssued) && one?.kind === "present") {
-            // Do not invalidate() here: that advances the schema generation and would
-            // make a still-held whole snapshot unusable for set_widget. This class had
-            // no verified proof (the lookup above missed) and the last whole map is
-            // not evidence about it either.
+          if (one?.kind === "present") {
+            if (wholeUsable) {
+              catalogOmittedClass = true;
+              // The catalog disagrees with the live class. Retire its cached
+              // membership and any older proof of this definition. A silent
+              // catalog leaves the last whole snapshot usable for siblings.
+              objectInfoCache.invalidate();
+              objectInfoSnapshot.clear();
+              verifiedNodeDefCache.invalidate(class_type);
+            }
             verifiedSchemaWriteGeneration = verifiedNodeDefCache.generation();
             verifiedSchemaWriteEpoch = scopedIssued.epoch;
             freshDefs = recordObjectInfoTypes(one.body);
@@ -17230,7 +17239,7 @@ const GRAPH_TOOL_EXECUTORS = {
     //
     // `freshDefsAreSingleClass` is the panel's OWN record of which question it asked, so it
     // is the honest wholeness claim. The per-class route is taken for an already-registered
-    // type, and also as a last resort when the whole dump cannot land (#2050). Mutation by
+    // type, or when the full catalog is silent or lacks the class (#2050, #289). Mutation by
     // a beforeRegisterNodeDef hook (#700) is irrelevant here because `record` copies out
     // only the type NAMES.
     if (
@@ -17547,6 +17556,9 @@ const GRAPH_TOOL_EXECUTORS = {
         context: validatedContext,
         generation: verifiedSchemaWriteGeneration,
       });
+    }
+    if (catalogOmittedClass && verifiedSchemaWriteEpoch === backendReconnectEpoch) {
+      verifiedNodeDefCache.noteCatalogOmission(class_type, verifiedSchemaWriteEpoch);
     }
     const added = summarizeNode(node);
     // #1411 — disclose the dropped install-hint, like every other correction on
@@ -19432,6 +19444,15 @@ const GRAPH_TOOL_EXECUTORS = {
       // bookkeeping and the provenance handling identical between them — a second hand-rolled
       // copy of this for the recovery path is how the two would drift.
       readObjectInfo: async (readThroughCache, { reuseSnapshot = true } = {}) => {
+        // #289: a newly installed node can be visible only on its class
+        // endpoint. Ask that endpoint first for this class on this connection. The add
+        // selects a route, never the answer. Every edit still needs fresh
+        // evidence for all resolved types and must pass the normal write gates.
+        if (reuseSnapshot && verifiedNodeDefCache.prefersScopedRead(node.type, backendReconnectEpoch)) {
+          scopedReadLicensed = true;
+          scopedGroup = verifiedNodeDefCache.omittedClassGroup(backendReconnectEpoch);
+          return null;
+        }
         // #1582 — a whole schema observed on this SAME backend connection makes silence
         // recoverable, but it must not suppress a route that answers with an unusable schema.
         // The FIRST silent call still probes, with the serial oracle capped at two seconds so
@@ -19668,7 +19689,9 @@ const GRAPH_TOOL_EXECUTORS = {
       //      it. Contacted routes that timed out or returned NOTHING leave the requested
       //      class unanswered; the exact type-scoped route may establish it. An
       //      answered-unusable or thrown route remains refused, and an unwired or
-      //      never-attempted oracle licenses nothing.
+      //      never-attempted oracle licenses nothing. For an instance created
+      //      from a class the full catalog missed, this is the primary query
+      //      on the same backend connection (#289).
       //   2. WHAT THE COMMAND HAS LEFT. The timed-out client request cannot be cancelled and
       //      still owns ComfyUI's request lane, so this narrow check needs the full remainder
       //      instead of another fixed cap.
@@ -19700,7 +19723,7 @@ const GRAPH_TOOL_EXECUTORS = {
           pending: scopedGroup.pending,
           fetchApi: typeof api?.fetchApi === "function" ? (route, init) => api.fetchApi(route, init) : null,
           deadlineMs: budget.remaining(),
-        });
+        }).finally(() => scopedGroup.finishRead());
         // The per-class route is authoritative only for the backend connection that
         // answered it. A reconnect, schema invalidation, or a down socket during this await
         // makes that response as stale as a whole-map response spanning the same event; do

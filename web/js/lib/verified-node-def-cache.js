@@ -48,6 +48,9 @@ export function createVerifiedNodeDefCache() {
   // cached evidence, but a peer accepting that SAME reply is not a refresh.
   const accepted = new WeakMap();
   const scopedReads = new WeakMap();
+  const catalogOmissions = new Set();
+  let omissionEpoch = null;
+  let omissionGroup = null;
 
   function dropEntries() {
     probeHint = null;
@@ -60,6 +63,18 @@ export function createVerifiedNodeDefCache() {
       return generation;
     },
 
+    // Only a routing hint. No cached class definition can authorize a write.
+    noteCatalogOmission(classType, epoch) {
+      if (typeof classType !== "string" || !classType || !usableEpoch(epoch)) return;
+      if (epoch !== omissionEpoch) catalogOmissions.clear();
+      omissionEpoch = epoch;
+      catalogOmissions.add(classType);
+    },
+
+    prefersScopedRead(classType, epoch) {
+      return epoch === omissionEpoch && catalogOmissions.has(classType);
+    },
+
     // Take once at physical request start. If neither route works next time,
     // restore the full budget without waiting for the hint to expire.
     takeShortProbe(epoch, now = performance.now()) {
@@ -67,6 +82,14 @@ export function createVerifiedNodeDefCache() {
       probeHint = null;
       return !!hint && hint.epoch === epoch && hint.generation === generation &&
         now >= hint.at && now - hint.at < SCOPED_PROBE_HINT_MS;
+    },
+
+    // Edits that start before the first class lookup settles can share that
+    // lookup and its invalidation. A later edit must ask again, even if the
+    // node and the server connection have not changed.
+    omittedClassGroup(epoch) {
+      if (!omissionGroup?.current(epoch)) omissionGroup = this.scopedGroup(null, epoch);
+      return omissionGroup;
     },
 
     // All callers of one failed whole read share their individual class
@@ -79,6 +102,9 @@ export function createVerifiedNodeDefCache() {
       const observed = new Set();
       const group = {
         pending: new Map(),
+        finishRead() {
+          if (omissionGroup === group) omissionGroup = null;
+        },
         current: currentEpoch => epoch === currentEpoch && expected === generation,
         noteSuccess(now = performance.now()) {
           if (expected === generation && observed.size && usableEpoch(epoch) && Number.isFinite(now)) {
