@@ -162,6 +162,26 @@ test("bare family aliases with no version info and non-Claude rows pass through 
   assert.deepEqual(ids, ["sonnet", "haiku", "qwen3:4b"]);
 });
 
+test("a supported concrete choice survives a newer alias while Auto follows the alias", () => {
+  const rows = normalizeModels([
+    { value: "claude-opus-5-5" }, { value: "claude-opus-5-6" },
+    { value: "opus", resolvedModel: "claude-opus-5-6" },
+  ]);
+  for (const id of ["claude-opus-5-5", "claude-opus-5-6"]) {
+    const options = presentableModels(rows, id);
+    assert.deepEqual(options.map(r => r.id), ["opus", id]);
+    assert.equal(options[1].small, id);
+    assert.equal(pickDefaultModel(options), "opus");
+  }
+  for (const id of [undefined, "opus", "claude-opus-4-8"]) {
+    assert.deepEqual(presentableModels(rows, id).map(r => r.id), ["opus"]);
+  }
+  const stale = normalizeModels([
+    { value: "opus", resolvedModel: "claude-opus-5-5" }, { value: "claude-opus-5-6" },
+  ]);
+  assert.deepEqual(presentableModels(stale, "opus").map(r => r.id), ["claude-opus-5-6"]);
+});
+
 test("modelLabel resolves a presented id to its label, else the id", () => {
   const rows = presentableModels(advertisedStaleOpus());
   assert.equal(modelLabel(rows, "claude-opus-5"), "Opus 5");
