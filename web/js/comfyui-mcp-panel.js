@@ -989,6 +989,7 @@ import {
   contentProofExclusiveAmongOpen,
   apiImportProvesTarget,
 } from "./lib/graph-binding.js";
+import { captureImportBaseline } from "./lib/import-baseline.js";
 import { summarizePromptRejection, buildQueueAcceptResult } from "./lib/queue-rejection.js";
 import { honestRunAck } from "./lib/delivery-ack.js";
 import {
@@ -18146,12 +18147,17 @@ const GRAPH_TOOL_EXECUTORS = {
         // canvas too, and must be as undoable as any other graph edit this turn.
         captureGraphSnapshot(null, "before loading an API-format workflow");
         const beforeImport = apiImportWitness(app, apiTargetWorkflow);
-        const imported = await app.loadApiJson(apiClone, apiTargetWorkflow);
-        if (imported === false) throw new Error("ComfyUI declined the API workflow import.");
-        // 1.43 returns synchronously while afterLoadNewGraph is still
-        // resetting the tracker. Give its microtasks a turn to finish.
-        if (beforeImport && beforeImport.state === apiTargetWorkflow.changeTracker?.activeState) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
+        const restoreBaseline = captureImportBaseline(apiTargetWorkflow);
+        try {
+          const imported = await app.loadApiJson(apiClone, apiTargetWorkflow);
+          if (imported === false) throw new Error("ComfyUI declined the API workflow import.");
+          // 1.43 returns synchronously while afterLoadNewGraph is still
+          // resetting the tracker. Give its microtasks a turn to finish.
+          if (beforeImport && beforeImport.state === apiTargetWorkflow.changeTracker?.activeState) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        } finally {
+          restoreBaseline?.(app?.extensionManager?.workflow?.activeWorkflow);
         }
         try {
           const active = app?.extensionManager?.workflow?.activeWorkflow;
@@ -18254,6 +18260,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // form then, so options lands in its proper 5th slot; a blank-canvas load (single arg) is
     // a genuine creation and takes the normal fresh-mint path.
     const loadArgs = resolveLoadGraphArgs(clone, activeWorkflow);
+    const restoreBaseline = captureImportBaseline(activeWorkflow);
     // #1260 — contain a per-node configure throw to the node that threw. One
     // node whose widgets are not all built yet (Impact-Pack's FaceDetailer,
     // whose extension adds widgets asynchronously) otherwise aborts the
@@ -18270,6 +18277,7 @@ const GRAPH_TOOL_EXECUTORS = {
       }
     } finally {
       isolation?.restore();
+      restoreBaseline?.(app?.extensionManager?.workflow?.activeWorkflow);
     }
     if (typeof markWorkflowGraphProvenanceUnknown === "function") {
       markWorkflowGraphProvenanceUnknown(activeWorkflow);
