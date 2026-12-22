@@ -56,6 +56,7 @@ export function createRunCompletionFlushHandler({
     looksCached,
     finishedAt,
     reconciled,
+    recoveryOutcome,
     withheld,
   }) => {
     // #370/#1824: track whether the composed completion frame reached the
@@ -95,6 +96,7 @@ export function createRunCompletionFlushHandler({
         looksCached,
         finishedAt,
         reconciled,
+        recoveryOutcome,
         withheld,
       },
       {

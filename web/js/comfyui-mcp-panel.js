@@ -43693,14 +43693,19 @@ function buildPanel() {
     // tracker (not the reconcile summary) so it fires whether the error is found
     // by the reconnect reconcile loop OR by a later /history RETRY — otherwise a
     // transient-miss-then-error would fence the prompt but never surface a
-    // run_error to the agent (codex P1). Mute/re-pend mirror the completion path.
-    onReconcileError: ({ promptId }) => {
+    // result to the agent. Mute/re-pend mirror the completion path.
+    onReconcileError: ({ promptId, finishedAt }) => {
       const sent = client.sendFrame({
         type: "agent_event",
-        kind: "run_error",
-        error: `A queued render failed while the connection was down (prompt ${promptId}).`,
+        // A historical failure cannot interrupt a different live task.
+        kind: "executed",
+        prompt_id: promptId,
+        reconciled: true,
+        recoveryOutcome: "error",
+        finishedAt: finishedAt ? new Date(finishedAt).toISOString() : null,
+        note: `A queued render failed while the connection was down (prompt ${promptId}).`,
       });
-      // The `error:` frame above is AGENT-facing and stays English; only this
+      // The note above is AGENT-facing and stays English; only this
       // transcript line is read by the user.
       if (sent) appendSystem(tr("panel.a_queued_render_failed_while_the_connection", "A queued render failed while the connection was down."));
       // A muted agent intentionally suppresses this (sendFrame also returns false);
@@ -43714,7 +43719,7 @@ function buildPanel() {
     // not run_error: the orchestrator treats run_error as urgent and tells the
     // agent to diagnose/panel_get_errors. `executed` with a note is the existing
     // non-urgent event protocol, and does not claim an output was produced.
-    onReconcileInterrupted: ({ promptId }) => {
+    onReconcileInterrupted: ({ promptId, finishedAt }) => {
       const note =
         `The queued workflow run (prompt ${promptId}) was cancelled while the connection was down. ` +
         `It did not crash; no action is required unless the cancellation was unintended.`;
@@ -43725,7 +43730,11 @@ function buildPanel() {
       // panel knows exactly. With the field, the notice lands on the run's own
       // ticket (settling it, so nothing keeps waiting on a cancelled render) and
       // the orchestrator — not this sentence — states whose run it was.
-      const sent = client.sendFrame({ type: "agent_event", kind: "executed", prompt_id: promptId, note });
+      const sent = client.sendFrame({
+        type: "agent_event", kind: "executed", prompt_id: promptId, note,
+        reconciled: true, recoveryOutcome: "interrupted",
+        finishedAt: finishedAt ? new Date(finishedAt).toISOString() : null,
+      });
       if (sent)
         appendSystem(
           tr("panel.queued_render_was_cancelled_while_disconnected_prompt", "Queued render was cancelled while disconnected (prompt {promptId}).", {
@@ -43813,10 +43822,17 @@ function buildPanel() {
     if (reconcileInFlight) return reconcileInFlight;
     reconcileInFlight = (async () => {
       try {
+        const route = bridgeRouteId();
+        const session = ssGet(SESSION_KEY);
+        const epoch = agentSessionEpoch;
         const summary = await runCompletion.reconcile({
+          recoveryCurrent: () => !!route && runCompletionRef === runCompletion &&
+            bridgeRouteId() === route && ssGet(SESSION_KEY) === session && agentSessionEpoch === epoch,
           fetchHistory: async (promptId) => {
             if (typeof api?.fetchApi !== "function") return null;
-            const res = await api.fetchApi(`/history/${encodeURIComponent(promptId)}`);
+            const res = await api.fetchApi(`/history/${encodeURIComponent(promptId)}`, {
+              cache: "no-store", signal: AbortSignal.timeout(10000),
+            });
             // A non-OK response (e.g. 503 while the server is busy/restarting) is
             // UNCERTAIN — NOT a clean "absent from history". THROW so the reconciler
             // takes its "history unreachable → running" path and never gives up on a
@@ -43838,7 +43854,7 @@ function buildPanel() {
           // and never gives up). Queue rows are [number, prompt_id, prompt, …].
           fetchQueued: async (promptId) => {
             if (typeof api?.fetchApi !== "function") return null;
-            const res = await api.fetchApi("/queue");
+            const res = await api.fetchApi("/queue", { cache: "no-store", signal: AbortSignal.timeout(10000) });
             if (!res || !res.ok) return null;
             // queueMembership returns false ONLY when both queue arrays are
             // well-formed and lack the id; a missing/malformed payload ⇒ null
