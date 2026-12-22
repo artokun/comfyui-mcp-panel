@@ -66,16 +66,17 @@ export function savedWorkflowRoute(tabRouteId, savedPath) {
  * Holds this browser tab's route id.
  *
  * `adopt` is the ONLY way a value is ever recorded, and it is called with the
- * RESULT of the Web Locks lease the hello already awaits — never before it, and
+ * RESULT of the tab identity check the hello already awaits — never before it, and
  * never with a value the resolver has not actually returned. Three outcomes,
  * two of which are usable:
  *
- *  - a leased id ("exclusive"): the lock manager proved no other tab in this
- *    origin holds it, which is the only thing that also covers a DUPLICATED tab
- *    (browser tab duplication copies sessionStorage verbatim).
+ *  - an established id ("exclusive"). Web Locks gives the page an exclusive
+ *    lease. Without that API the identity resolver supplies a fresh page ID
+ *    or consumes a single-use handoff from the previous document during an
+ *    actual reload (#1001). It never adopts the stored Web Locks candidate.
  *
  *  - a freshly minted, NEVER-PERSISTED id ("page-instance"), used only when Web
- *    Locks does not exist in this context at all. The panel deliberately
+ *    Locks does not exist and the resolver returned no ID. The panel deliberately
  *    supports ComfyUI served over plain http:// on a LAN, where
  *    `navigator.locks` is undefined because the API is secure-context-only —
  *    the same reason the panel ships a crypto.randomUUID polyfill (itself
