@@ -5667,3 +5667,74 @@ test("a released full queue drops its local mark even when the post arrives afte
   assert.deepEqual(JSON.parse(server.calls[0].options.body), frontendBody({ number: 0 }));
   assert.deepEqual(ids, []);
 });
+
+async function queueFilteredBranch({ before, after, targets, noApi = false, batch = 1 } = {}) {
+  const full = {
+    "1": { class_type: "EmptyImage", inputs: { width: 64 } },
+    "2": { class_type: "ImageInvert", inputs: { image: ["1", 0] } },
+    "3": { class_type: "EmptyImage", inputs: { width: 128 } },
+    "9": { class_type: "SaveImage", inputs: { images: ["3", 0] } },
+    "14": { class_type: "PreviewImage", inputs: { images: ["2", 0] } },
+  };
+  const server = makeServer();
+  const { app, api } = makeFrontend1496({ apiTarget: { fetchApi: server }, output: full });
+  const send = api.queuePrompt;
+  // rgthree's api.queuePrompt filters the serialized output to the selected
+  // nodes and their dependencies. Keep its in-place replacement behavior.
+  const filter = (number, data, options) => {
+    const { "3": ignored, "9": other, ...kept } = data.output;
+    data.output = kept;
+    after?.(data.output);
+    return send(number, data, targets ? { partialExecutionTargets: targets } : options);
+  };
+  api.queuePrompt = filter;
+  if (noApi) {
+    app.queuePrompt = async number => filter(number, { output: structuredClone(full) }, { partialExecutionTargets: ["14"] });
+  }
+  const original = app.queuePrompt;
+  app.queuePrompt = async function (...args) {
+    const current = structuredClone(full);
+    before?.(current);
+    this.graphToPrompt = async () => ({ output: current, workflow: {} });
+    return original.apply(this, args);
+  };
+  const result = await dispatchScopedRun({
+    app, apiTarget: api, execIds: ["14"], batch, toNodeId: 14, verifyTimeoutMs: 500,
+  });
+  return { result, calls: server.calls };
+}
+
+test("#1331 the queue wrapper can submit the exact upstream branch of a verified full prompt", async () => {
+  const { result, calls } = await queueFilteredBranch();
+  assert.equal(result.outcome, "dispatched", result.error);
+  assert.equal(result.verified, 1);
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0].options.body);
+  assert.deepEqual(body.partial_execution_targets, ["14"]);
+  assert.deepEqual(Object.keys(body.prompt), ["1", "2", "14"]);
+  assert.equal(body.prompt["1"].inputs.width, 64);
+});
+
+for (const [name, options] of Object.entries({
+  "the wrapper drops a changed branch": { before: o => { o["3"].inputs.width++; } },
+  "a node was already missing at the queue boundary": { before: o => { delete o["9"]; } },
+  "an upstream widget changes": { after: o => { o["1"].inputs.width++; } },
+  "a retained link changes": { after: o => { o["2"].inputs.image = ["1", 1]; } },
+  "a dependency is missing": { after: o => { delete o["1"]; } },
+  "the target is missing": { after: o => { delete o["14"]; } },
+  "a foreign node is present": { after: o => { o["20"] = { class_type: "SaveImage", inputs: {} }; } },
+  "a partial unrelated branch remains": { after: o => { o["3"] = { class_type: "EmptyImage", inputs: { width: 128 } }; } },
+  "scope points elsewhere": { targets: ["9"] },
+  "the API boundary was bypassed": { noApi: true },
+})) {
+  test("#1331 filtering cannot hide drift when " + name, async () => {
+    const stop = keepAlive();
+    try {
+      const { result, calls } = await queueFilteredBranch(options);
+      assert.equal(result.outcome, "refused");
+      assert.equal(calls.length, 0);
+    } finally {
+      stop();
+    }
+  });
+}

@@ -194,6 +194,9 @@ function wrapQueuePrompt(obj, targets, opts, restores, seen, itemSeen, kind) {
       return rawApply(original, recv, args);
     }
     if (sameMark(args[0], opts)) {
+      // Capture the full prompt before a selective queue wrapper (rgthree)
+      // can replace data.output with the selected branch in place.
+      opts.observePrompt?.(args[1]);
       const merged = mergeQueuePromptScopeOptions(args[2], targets);
       return rawApply(original, recv, [args[0], args[1], merged, ...args.slice(3)]);
     }
