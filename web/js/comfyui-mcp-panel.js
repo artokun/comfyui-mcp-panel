@@ -8012,10 +8012,7 @@ function panelSettingsList() {
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         // Turning it off mid-burst: drop any pending zoom-back-out.
-        if (!v && fitBackTimer) {
-          clearTimeout(fitBackTimer);
-          fitBackTimer = null;
-        }
+        if (!v && pendingCanvasFit?.kind === "widget") cancelPendingCanvasFit();
       },
     },
     // ---- Claude (Default model, Default reasoning effort) ----
@@ -21198,6 +21195,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // "Fit view" easing); fall back to an instant set otherwise.
         if (animate && typeof canvas.animateToBounds === "function") {
           canvas.animateToBounds(bounds, { duration: 400 });
+          cancelPendingCanvasFit();
           return { canvas: { action, animated: true } };
         }
         ds.stopAnimation?.();
@@ -21251,6 +21249,7 @@ const GRAPH_TOOL_EXECUTORS = {
       default:
         throw new Error(`Unknown canvas action "${action}"`);
     }
+    cancelPendingCanvasFit();
     canvas.setDirty(true, true);
     return {
       canvas: { action, scale: ds.scale, offset: [ds.offset[0], ds.offset[1]] },
@@ -29925,19 +29924,54 @@ function focusNodesById(ids) {
   if (boxes.length) animateToBoundsPadded(unionBounds(boxes), FOCUS_PAD_PCT, FOCUS_ANIM_MS);
 }
 
-let fitBackTimer = null;
-/** (Re)arm the "zoom back out to the whole graph" animation; fires once the
- *  agent's edits go quiet for FIT_BACK_MS. */
-function scheduleFitBack() {
-  if (fitBackTimer) clearTimeout(fitBackTimer);
-  fitBackTimer = setTimeout(() => {
-    fitBackTimer = null;
-    try {
-      GRAPH_TOOL_EXECUTORS.graph_canvas({ action: "fit" });
-    } catch {
-      // empty graph / canvas unavailable — nothing to fit
+// One idle fit per canvas. A widget focus supersedes any pending structural
+// fit, and an explicit view change or canvas gesture takes precedence over both.
+let pendingCanvasFit = null;
+function cancelPendingCanvasFit() {
+  const pending = pendingCanvasFit;
+  if (!pending) return;
+  pendingCanvasFit = null;
+  clearTimeout(pending.timer);
+  pending.events.abort();
+}
+
+function scheduleCanvasFit(kind) {
+  cancelPendingCanvasFit();
+  try {
+    const workflow = activeWorkflowRef();
+    const canvas = app?.canvas;
+    const graph = canvas?.graph ?? app?.graph;
+    if (!workflow || !graph || !canvas?.canvas) return;
+    const root = app.rootGraph ?? app.graph;
+    const generation = workflowBindingGeneration;
+    const panel = activePanelRoot;
+    const element = canvas.canvas;
+    const surface = element.closest?.(".graph-canvas-container") ?? element;
+    const pending = { kind, events: new AbortController() };
+    pendingCanvasFit = pending;
+    for (const event of ["pointerdown", "wheel"]) {
+      surface.addEventListener(event, cancelPendingCanvasFit, {
+        capture: true, passive: true, signal: pending.events.signal,
+      });
     }
-  }, FIT_BACK_MS);
+    pending.timer = setTimeout(() => {
+      if (pendingCanvasFit !== pending) return;
+      cancelPendingCanvasFit();
+      try {
+        // A reused canvas element can now show another tab or a subgraph.
+        // Check the original owner before graph_canvas resolves the live view.
+        if (panel !== activePanelRoot || !panel?.isConnected ||
+            generation !== workflowBindingGeneration ||
+            !sameWorkflowObject(workflow, activeWorkflowRef()) ||
+            canvas !== app.canvas || canvas.canvas !== element ||
+            graph !== (canvas.graph ?? app.graph) ||
+            root !== (app.rootGraph ?? app.graph)) return;
+        GRAPH_TOOL_EXECUTORS.graph_canvas({ action: "fit" });
+      } catch { /* the view is gone or empty */ }
+    }, kind === "widget" ? FIT_BACK_MS : 700);
+  } catch {
+    cancelPendingCanvasFit();
+  }
 }
 
 /** React to a completed agent command: dart to the edited node, and arm the
@@ -29951,7 +29985,7 @@ function focusFollowOnCommand(cmd, msg, reply) {
   } catch {
     // never let eye-candy break command handling
   }
-  scheduleFitBack();
+  scheduleCanvasFit("widget");
   return true;
 }
 
@@ -42387,18 +42421,6 @@ function buildPanel() {
     "graph_remove_group",
     "graph_auto_layout",
   ]);
-  let autoFitTimer = null;
-  function scheduleAutoFit() {
-    if (autoFitTimer) clearTimeout(autoFitTimer);
-    autoFitTimer = setTimeout(() => {
-      autoFitTimer = null;
-      try {
-        GRAPH_TOOL_EXECUTORS.graph_canvas({ action: "fit" });
-      } catch {
-        // empty graph / canvas unavailable — nothing to fit
-      }
-    }, 700);
-  }
 
   // SDK-provided slash commands (built-ins like /compact, plus any loaded
   // skills), pushed by the orchestrator — surfaced in the completion menu below.
@@ -43096,7 +43118,7 @@ function buildPanel() {
       bumpThinking();
       if (reply.ok) {
         // Structural edits without a single target still get a debounced fit.
-        if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleAutoFit();
+        if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleCanvasFit("structure");
         // A fast graph_run can beat the 600 ms workflow poll after a new
         // canvas or first save. Check the live canvas once the reply is on
         // the wire. The normal poll path still owns thread swaps and waits

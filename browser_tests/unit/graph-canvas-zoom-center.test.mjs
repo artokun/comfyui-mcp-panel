@@ -31,9 +31,10 @@ function realGraphCanvas(getGraphCtx, resolveNode, activePanelRoot = null) {
     "resolveNode",
     "activePanelRoot",
     "normalizeCanvasDsInPlace",
+    "cancelPendingCanvasFit",
     `const executors = { ${methodMatch[0]} };\nreturn executors.graph_canvas;`,
   );
-  return factory(getGraphCtx, resolveNode, activePanelRoot, normalizeCanvasDsInPlace);
+  return factory(getGraphCtx, resolveNode, activePanelRoot, normalizeCanvasDsInPlace, () => {});
 }
 
 /** A canvas stub whose transform mirrors litegraph's DragAndScale: ds.scale +
