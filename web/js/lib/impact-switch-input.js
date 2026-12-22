@@ -1,32 +1,30 @@
-// A restored ImpactSwitch can have [input1: *, select: INT, sel_mode,
-// input2, ...]. Its dynamic input callback reads inputs[1] as the next
-// data type, then calls source.connect(slot, source.id, "input1"). With a
-// string id this throws after the original wire was removed. Even if the
-// self-connect is rejected, the hook can splice input1 out from under
-// LiteGraph, leaving the pending replacement on the INT selector instead.
+// ImpactSwitch can splice an input out from under LiteGraph during the
+// disconnect half of a replacement. The new wire then lands on "select"
+// or overwrites the next branch. On a restored wildcard input1 the callback
+// can also call source.connect(slot, source.id, "input1") with a string id
+// and throw before LiteGraph gets a chance to attach the replacement.
 //
-// Keep the existing first data socket stable for exactly this synchronous
-// edit. LiteGraph still owns both ends, link bookkeeping and validation.
-// Forward notifications for every other wire, including the switch outputs.
+// Keep the requested branch in place for this synchronous edit. The last
+// empty socket must still call the extension to grow a new input. LiteGraph
+// owns both ends, validation and the link store in either case.
+const isBranch = (slot) => /^input[1-9]\d*$/.test(slot?.name ?? "");
+
 export function withStableSwitchInput(node, index, edit) {
-  if (index !== 0 || (node?.type !== "ImpactSwitch" && node?.comfyClass !== "ImpactSwitch")) {
-    return edit();
-  }
+  if (node?.type !== "ImpactSwitch" && node?.comfyClass !== "ImpactSwitch") return edit();
   const inputs = node.inputs;
+  const input = inputs?.[index];
   const previous = node.onConnectionsChange;
-  if (inputs?.[0]?.name !== "input1" || inputs[0].type !== "*" ||
-      inputs[1]?.name !== "select" || !inputs.some((s) => s?.name === "input2") ||
-      typeof previous !== "function") {
-    return edit();
-  }
+  if (!isBranch(input) || typeof previous !== "function") return edit();
+  if (input.link == null && !inputs.slice(index + 1).some(isBranch)) return edit();
+
   const own = Object.getOwnPropertyDescriptor(node, "onConnectionsChange");
   function onChange(direction, slot, connected, link) {
-    if (this === node && direction === 1 && slot === 0 &&
-        link?.target_slot === 0 && String(link.target_id) === String(node.id)) return;
+    if (this === node && direction === 1 && slot === index &&
+        link?.target_slot === index && String(link.target_id) === String(node.id)) return;
     return previous.apply(this, arguments);
   }
   Object.defineProperty(node, "onConnectionsChange", {
-    configurable: true, writable: true, value: onChange
+    configurable: own?.configurable ?? true, writable: true, value: onChange,
   });
   try {
     return edit();
