@@ -109,6 +109,7 @@ export const REFRESH_NODES_EXECUTOR_DEPS = Object.freeze({
   awaitActiveRouteRegistration: async () => {},
   // #2026 — the executor snapshots the canvas identity it refreshed. Defaults
   // keep existing refresh-only harnesses from throwing ReferenceError.
+  watchMissingModelOutlines: () => null,
   liveParseableViewingWitness: () => null,
   workflowStableUuid: () => null,
   routeRegistrationReadinessRefusalError: (reason) =>

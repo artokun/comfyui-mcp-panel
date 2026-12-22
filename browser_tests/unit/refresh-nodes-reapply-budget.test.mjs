@@ -113,6 +113,7 @@ function buildRefreshNodes({ refreshComfyNodeDefs, commandBudget = COMMAND_BUDGE
   const deps = {
     refreshComfyNodeDefs,
     awaitActiveRouteRegistration: async () => {},
+    watchMissingModelOutlines: () => null,
     liveParseableViewingWitness: () => null,
     workflowStableUuid: () => null,
     routeRegistrationReadinessRefusalError: (reason) =>
