@@ -937,24 +937,34 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   // viewer's own reactions, so this starts from what we know (everything on the
   // Favorites tab IS liked) and tracks toggles optimistically from there.
   const _liked = new Map();
+  const pendingLikes = new Set();
 
-  /** Toggle a like (optimistic, with revert), then mirror it into the default
-   *  likes collection when one is picked. A 403 means the stored token predates
-   *  the current OAuth scopes -- tell the user to re-sign-in instead of failing
-   *  mutely. */
+  /** The card and lightbox share a single in-flight toggle per image. */
   async function toggleLike(it, paint) {
+    if (pendingLikes.has(it.id)) return;
+    pendingLikes.add(it.id);
     const next = !(_liked.get(it.id) === true);
-    _liked.set(it.id, next); paint();
     try {
+      _liked.set(it.id, next); paint();
       await client.toggleReaction(it.id);
     } catch (e) {
-      _liked.set(it.id, !next); paint();
+      _liked.set(it.id, !next);
+      if (e?.status === 401) {
+        await refreshAuth();
+        if (!state.signedIn) {
+          toast(tr("civitai_ui.sign_in_to_civitai_to_like", "Sign in to CivitAI to like"));
+          return;
+        }
+      }
       const msg = String(e.message || e);
-      toast(msg.includes("403")
+      toast(e?.status === 403 && /required scope/i.test(e?.detail ?? "")
         ? tr("civitai_ui.civitai_permissions_changed_use_the_account_button",
           "CivitAI permissions changed -- use the account button to sign out and back in.")
         : tr("civitai_ui.like_failed", "Like failed: {error}", { error: msg }));
       return;
+    } finally {
+      pendingLikes.delete(it.id);
+      paint();
     }
     const col = likesCollection();
     if (col?.id) {

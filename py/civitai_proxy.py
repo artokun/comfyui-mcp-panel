@@ -98,6 +98,7 @@ def _proxy_error(web, message, status, retryable=False):
 # dedicated handlers and must never be selected by a browser-provided URL.
 _API_ORIGIN = "civitai.red"
 _SEARCH_PATH = "/api/trpc/semanticImageSearch.search"
+_REACTION_PATH = "/api/trpc/reaction.toggle"
 
 
 def _search_scope_denied(text):
@@ -144,6 +145,7 @@ _OAUTH_CLIENT_ID = "1913e640-a9f7-4a4e-ae14-844d3b347555"  # public native clien
 _OAUTH_SCOPE = "917537"
 _OAUTH_AUTHORIZE = "https://auth.civitai.com/api/auth/oauth/authorize"
 _OAUTH_EXCHANGE_URL = "https://auth.civitai.com/api/auth/oauth/token"
+_OAUTH_USERINFO_URL = "https://auth.civitai.com/api/auth/oauth/userinfo"
 _CALLBACK_PATH = "/comfyui_mcp_panel/civitai/oauth/callback"
 
 
@@ -313,7 +315,33 @@ async def _resolves_public(host):
     return bool(ips) and all(_ip_public(ip) for ip in ips)
 
 
-async def _valid_access_token(session):
+async def _issuer_rejected_access(session, access):
+    """Check before a reaction. Retrying the actual toggle can undo it (#2377)."""
+    from aiohttp import ClientError, ClientTimeout
+
+    try:
+        async with session.get(
+            _OAUTH_USERINFO_URL,
+            headers={"Authorization": "Bearer " + access},
+            allow_redirects=False,
+            timeout=ClientTimeout(total=3),
+        ) as response:
+            # Leave profile data unread. Only an explicit invalid_token from
+            # the issuer is evidence against the locally stored expiration.
+            if response.status != 401 or response.content_type != "application/json":
+                return False
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(4096):
+                data += chunk
+                if len(data) > 4096:
+                    return False
+            error = json.loads(data)
+            return isinstance(error, dict) and error.get("error") == "invalid_token"
+    except (ClientError, asyncio.TimeoutError, OSError, ValueError):
+        return False
+
+
+async def _valid_access_token(session, *, verify_reaction=False):
     """Called under the session lock. A rotating refresh token is single use."""
     from aiohttp import ClientError
 
@@ -323,12 +351,18 @@ async def _valid_access_token(session):
     expires = tok.get("exp")
     if not isinstance(expires, (float, int)):
         return None
+    if verify_reaction and expires > time.time() and await _issuer_rejected_access(session, tok["access"]):
+        # Keep this grant expired even if the one-use rotation loses its reply.
+        expires = 0
+        if not tok.get("refresh"):
+            _clear_tokens()
+            return None
     if expires > time.time() + 60:
         return tok["access"]
     refresh = tok.get("refresh")
     # Retire the previous refresh token before sending it. Even a disconnected
     # request can have succeeded at the issuer, so replay could revoke the chain.
-    if not isinstance(refresh, str) or not refresh or not _save_tokens({**tok, "refresh": None}):
+    if not isinstance(refresh, str) or not refresh or not _save_tokens({**tok, "refresh": None, "exp": expires}):
         return tok["access"] if expires > time.time() else None
     try:
         async with session.post(
@@ -543,11 +577,11 @@ def register(routes, web, app=None):
     if app is not None and not app.on_cleanup.frozen:
         app.on_cleanup.append(login_flow.shutdown)
 
-    async def _authed_headers(session, want_auth):
+    async def _authed_headers(session, want_auth, *, verify_reaction=False):
         headers = dict(_API_HEADERS)
         if want_auth:
             async with token_lock:
-                access = await _valid_access_token(session)
+                access = await _valid_access_token(session, verify_reaction=verify_reaction)
             if access:
                 headers["Authorization"] = "Bearer " + access
         return headers
@@ -573,7 +607,10 @@ def register(routes, web, app=None):
         body = spec.get("body")
 
         async with _session() as session:
-            headers = await _authed_headers(session, bool(spec.get("auth")))
+            reaction = method == "POST" and urlparse(url).path == _REACTION_PATH
+            headers = await _authed_headers(session, bool(spec.get("auth")), verify_reaction=reaction)
+            if reaction and "Authorization" not in headers:
+                return _proxy_error(web, "Sign in to CivitAI before reacting.", 401)
             headers.update(extra)
             data = None
             if body is not None:

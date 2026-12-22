@@ -323,7 +323,15 @@ identical across providers.
 
 - The bridge binds to `127.0.0.1` only — nothing is reachable from your LAN.
 - The panel executes a fixed command set; no `eval`, no DOM access for the agent.
-- No tokens or keys are stored anywhere in this pack.
+- CivitAI sign-in stores your OAuth session on the ComfyUI server, normally
+  in `comfyui-mcp-panel/civitai-oauth.json` under the ComfyUI user directory.
+  If the user directory is unavailable, the panel uses its installation
+  directory. Treat this file as private. Sign out from the CivitAI account
+  menu to remove it. The panel keeps a renewal token only if you choose to
+  stay signed in and CivitAI grants it.
+- Before a Like or Unlike, the server checks the session with CivitAI's
+  OAuth issuer. If the issuer rejects the token, the panel tries to renew
+  it before sending the reaction. The panel never repeats the reaction.
 
 ## Requirements
 
