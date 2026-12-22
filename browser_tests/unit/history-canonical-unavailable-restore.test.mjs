@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import {
   CHAT_HISTORY_SCHEMA,
   ChatHistoryStore,
+  canReuseChatPreview,
   planRemountHistoryRestore,
   selectRestoreThread,
 } from '../../web/js/lib/chat-history-store.js'
@@ -143,6 +144,38 @@ function remountRestore(loaded, pointers, writes, feed) {
   pointers.sessionId = plan.thread.sessionId || pointers.sessionId
   return plan
 }
+
+test('#2023 only reuse an identical transcript, even if an edited row kept its ID', () => {
+  const preview = {
+    id: 'thread',
+    msgs: [
+      { id: 'a', role: 'user', text: 'Run it' },
+      { id: 'b', role: 'media', mkind: 'image', url: '/view?filename=old.png' },
+      { id: 'c', role: 'agent', text: 'Finished' },
+    ],
+  }
+  const active = structuredClone(preview)
+  assert.equal(canReuseChatPreview(preview, { ...active, sessionId: 'new', todos: [] }), true)
+  assert.equal(canReuseChatPreview(preview, { ...active, id: 'other' }), false)
+  assert.equal(canReuseChatPreview(preview, { ...active, msgs: active.msgs.slice(1) }), false)
+  assert.equal(canReuseChatPreview(preview, { ...active, msgs: [...active.msgs].reverse() }), false)
+  active.msgs[1].url = '/view?filename=new.png'
+  assert.equal(canReuseChatPreview(preview, active), false)
+})
+
+test('#2023 restore the full workflow badge and mount pending A2UI cards after a provisional paint', () => {
+  const preview = {
+    id: 'thread',
+    msgs: [{ id: 'a', role: 'user', text: 'Run it', workflowVersion: 'v1' }],
+    workflowVersions: { v1: { hash: 'v1' } },
+  }
+  const active = structuredClone(preview)
+  active.workflowVersions.v1.snapshot = { nodes: [{ id: 1 }] }
+  assert.equal(canReuseChatPreview(preview, active), false)
+  assert.equal(canReuseChatPreview(active, structuredClone(active)), true)
+  active.msgs.push({ id: 'b', role: 'card', kind: 'a2ui' })
+  assert.equal(canReuseChatPreview(active, structuredClone(active)), false)
+})
 
 test('#2201 remount restore keeps Codex session pointers through a timed-out canonical read, then repaints', async () => {
   const inner = createFakeIndexedDb(CODEX_CANONICAL)
