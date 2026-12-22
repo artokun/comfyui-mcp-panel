@@ -691,6 +691,8 @@ test("mcp#2548 only the current catalog read can overlap workflow identity recov
   headers.resolve();
   await registering.promise;
   assert.equal(initial.isFetchingAt(4), false, "a local rebuild can change the canvas");
+  assert.equal(initial.supersedeCatalogFetch(5), false, "never interrupt a local rebuild");
+  assert.equal(current, initial);
   finished.resolve();
   await operation;
   assert.equal(current, null);

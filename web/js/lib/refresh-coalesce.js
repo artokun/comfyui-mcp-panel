@@ -225,11 +225,16 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     // The in-flight slot spans both the catalog request and canvas work.
     // Only the network portion can overlap an independent workflow list.
     let fetchingAt = null;
+    let stopWaiting = null;
     const runControl = {
-      beginCatalogFetch: (epoch) => { fetchingAt = epoch; },
+      beginCatalogFetch: (epoch) => {
+        fetchingAt = epoch;
+        return new Promise((resolve) => { stopWaiting = resolve; });
+      },
       beforeLocalWork: () => {
         if (!announced) {
           announced = true;
+          stopWaiting = null;
           announceBeforeLocalWork();
         }
         // Resolving the signal alone is not enough: its reaction is a microtask, and the
@@ -321,6 +326,17 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
       hasSuccessor,
     };
     handle.attachNextCompletion = attachNextCompletion;
+    // #2303. A download from the previous connection cannot populate
+    // this registry. Release its wait only while it is fully read-only.
+    // The queued fresh run still owns the single-flight slot in turn.
+    p.supersedeCatalogFetch = (epoch) => {
+      if (!Number.isSafeInteger(epoch) || !Number.isSafeInteger(fetchingAt) ||
+          fetchingAt >= epoch || announced || deferredCompletion || !stopWaiting) return false;
+      fetchingAt = null;
+      stopWaiting({});
+      stopWaiting = null;
+      return true;
+    };
     p.isFetchingAt = (epoch) =>
       Number.isInteger(epoch) && fetchingAt === epoch && !announced && !deferredCompletion && !hasSuccessor();
     p.beforeLocalWork = beforeLocalWork;
@@ -500,8 +516,12 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     // join landing (or never starting) inside it. A bound already spent starts nothing —
     // the same as an abandoned join, and for the same `withTimeout` trap.
     if (joinMs !== null && !(joinMs > 0)) return REFRESH_JOIN_ABANDONED;
+    const started = startRun(preloadedDefs, runOpts, abandonBeforeLocalWork);
+    // An acknowledgement can own the interrupted download. Follow the
+    // reconnect successor just as a caller joining that download would,
+    // within the original caller's deadline.
     return waitForRun(
-      startRun(preloadedDefs, runOpts, abandonBeforeLocalWork),
+      joinInFlight ? started.completion : started,
       joinMs,
       withTimeout,
       abandonBeforeLocalWork,

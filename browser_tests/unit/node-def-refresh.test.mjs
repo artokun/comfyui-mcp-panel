@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { fetchNodeDefsWithRetry, OBJECT_INFO_RETRY_DELAYS_MS } from "../../web/js/lib/object-info-retry.js";
 import { withTimeout } from "../../web/js/lib/bounded-step.js";
+import { makeRefreshCoalescer } from "../../web/js/lib/refresh-coalesce.js";
 import { fetchWholeObjectInfo, TRANSPORT_OUTCOME } from "../../web/js/lib/object-info-oracle.js";
 
 // #1180 — READ from the panel, never restated. Shared with the other harnesses that
@@ -1787,7 +1788,7 @@ test("#608: the fallback is wired to the WHOLE-schema oracle, after the client r
   // handed to it a second time — which would spend the reserve on the transport that just
   // failed.
   const body = extractFunction("async function registerComfyNodeDefs(");
-  assert.match(body, /await fetchWholeObjectInfo\(\{/, "the shared oracle, not a second fetch helper");
+  assert.match(body, /await waitForCatalog\(fetchWholeObjectInfo\(\{/, "the shared oracle, not a second fetch helper");
   assert.match(
     body,
     /getNodeDefs: null,/,
@@ -1809,7 +1810,7 @@ test("#608: the fallback is wired to the WHOLE-schema oracle, after the client r
   );
   // The rethrow must come AFTER the fallback, or the second route is unreachable for the
   // case that reported this — a client route that throws.
-  const fallbackAt = body.indexOf("await fetchWholeObjectInfo({");
+  const fallbackAt = body.indexOf("await waitForCatalog(fetchWholeObjectInfo({");
   const rethrowAt = body.indexOf("if (clientRouteThrew) throw clientRouteError;");
   assert.ok(fallbackAt > -1 && rethrowAt > fallbackAt, "the client route's error is rethrown only after the retry");
 });
@@ -2113,3 +2114,59 @@ test("#1562: a caller that states NO budget keeps the combo phase's wording byte
   );
   assert.doesNotMatch(verdict.detail, /capped/);
 });
+
+for (const route of ["client", "fallback"]) {
+  test(`#2303 a reconnect can replace a stalled ${route} catalog before its reply arrives`, async () => {
+    let current;
+    let release;
+    const stalled = new Promise((resolve) => { release = resolve; });
+    let waiting;
+    const started = new Promise((resolve) => { waiting = resolve; });
+    const registered = [];
+    let first = true;
+    const built = buildRegisterComfyNodeDefs({
+      appValue: { ...FULL_APP, registerNodesFromDefs: async (defs) => { registered.push(Object.keys(defs)); } },
+      apiValue: {
+        getNodeDefs: async () => {
+          if (!first) return { Fresh: {} };
+          if (route === "fallback") return null;
+          waiting();
+          return stalled;
+        },
+      },
+      fetchWholeObjectInfo: async () => {
+        waiting();
+        return { defs: await stalled };
+      },
+    });
+    const refresh = makeRefreshCoalescer({
+      getInFlight: () => current,
+      setInFlight: (run) => { current = run; },
+      runRegister: built.registerComfyNodeDefs,
+      withTimeout,
+    });
+    const pending = refresh(undefined, {
+      force: true, joinInFlight: true, allowEarlyResult: true, joinMs: 1500,
+    });
+    try {
+      await started;
+      assert.equal(current.supersedeCatalogFetch(7), false);
+      assert.equal(current.isFetchingAt(7), true);
+      first = false;
+      built.setEpoch(8);
+      const old = current;
+      assert.equal(old.supersedeCatalogFetch(8), true);
+      const successor = refresh(undefined, { force: true });
+      assert.equal((await pending).refreshed, true, "original caller follows the fresh run");
+      assert.equal((await old).reason, NODE_DEF_REFRESH_REASONS.REFRESH_SUPERSEDED);
+      assert.equal((await successor).refreshed, true);
+      assert.equal(current, null);
+      assert.equal(built.getConfirmed(), true);
+    } finally {
+      release({ Old: {} });
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(registered, [["Fresh"]]);
+    assert.equal(built.getConfirmed(), true, "late stale answer cannot withdraw trust");
+  });
+}
