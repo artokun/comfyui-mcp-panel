@@ -378,6 +378,7 @@ function buildEndTurnForCancellation(settle) {
     "MID_TASK_KEY",
     "settlePendingDedicatedWorkflowSwapAfterCancellation",
     "hideThinking",
+    "turnChanges",
     `${END_TURN_LOCALLY}\nreturn endTurnLocally;`,
   )(
     true,
@@ -390,6 +391,7 @@ function buildEndTurnForCancellation(settle) {
       settle();
     },
     () => events.push(["hide"]),
+    null,
   );
   return { endTurnLocally, events };
 }

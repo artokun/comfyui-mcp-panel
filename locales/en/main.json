@@ -1280,6 +1280,29 @@
       "video_character": "Video Character",
       "waiting_for_n_uploads_one": "Waiting for {count} upload…",
       "waiting_for_n_uploads_other": "Waiting for {count} uploads…"
+    },
+    "turn_changes": {
+      "active": "active",
+      "added": "Added",
+      "added_node": "Added {node}",
+      "agent_still_working": "Stop the agent or let it finish before going back.",
+      "bypassed": "bypassed",
+      "changed_this_turn": "Changed this turn",
+      "connected": "Connected {from} to {node}",
+      "disconnected": "Disconnected {from} from {node}",
+      "empty": "empty",
+      "go_back": "Go back",
+      "go_back_anyway": "Go back anyway",
+      "graph_changed_since": "The graph has changed since then. Going back removes those changes too.",
+      "keep": "Keep",
+      "kept": "Kept",
+      "more": "+{n} more",
+      "muted": "muted",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "Removed {node}",
+      "renamed": "Renamed {from} to {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Went back"
     }
   }
 }

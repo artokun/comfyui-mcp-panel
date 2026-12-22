@@ -865,6 +865,7 @@ import {
   activeStaleHint,
 } from "./lib/reconnect-staleness.js";
 import { pickRevertSnapshot, describeRevertOutcome, revertDidRestore } from "./lib/graph-revert.js";
+import { clearTurnMarks, commandEditsGraph, describeChange, diffTurn, showTurnMarks } from "./lib/turn-changes.js";
 import { commandFingerprint, createCommandDedupeLedger } from "./lib/command-dedupe.js";
 import { createMutationReceiptStore, resolveLateMutationReply } from "./lib/mutation-receipt.js";
 import {
@@ -12059,6 +12060,15 @@ const GRAPH_SNAPSHOTS_MAX = 25;
 const graphSnapshots = []; // [{ mid, ts, label, data }], oldest → newest
 
 function captureGraphSnapshot(mid, label) {
+  const snap = takeGraphSnapshot(mid, label);
+  if (!snap) return snap;
+  graphSnapshots.push(snap);
+  while (graphSnapshots.length > GRAPH_SNAPSHOTS_MAX) graphSnapshots.shift();
+  return snap;
+}
+
+/** Read a restore point without adding it to the ring. */
+function takeGraphSnapshot(mid, label) {
   try {
     const { graph, rootGraph } = getGraphCtx();
     const workflowRef = activeWorkflowRef();
@@ -12076,11 +12086,10 @@ function captureGraphSnapshot(mid, label) {
       ...MUTATION_BINDING_BAR,
     });
     const data = rootGraph.serialize();
-    graphSnapshots.push({ mid, ts: Date.now(), label: (label || "").slice(0, 80), data, workflowRef });
-    while (graphSnapshots.length > GRAPH_SNAPSHOTS_MAX) graphSnapshots.shift();
-    return graphSnapshots[graphSnapshots.length - 1];
+    return { mid, ts: Date.now(), label: (label || "").slice(0, 80), data, workflowRef };
   } catch {
     // graph unavailable — this turn just won't have a restore point.
+    return null;
   }
 }
 
@@ -33458,6 +33467,14 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-card-head { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; min-width: 0; }
 .cmcp-card-head .pi { font-size: var(--cmcp-label); color: var(--cmcp-accent); flex: none; }
 .cmcp-card-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cmcp-turn-changes { display: grid; gap: 0.5rem; }
+.cmcp-turn-changes ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.1875rem; color: var(--cmcp-muted); }
+.cmcp-turn-changes li { overflow-wrap: anywhere; }
+.cmcp-turn-more { padding: 0; border: 0; background: none; color: var(--cmcp-accent); font: inherit; cursor: pointer; }
+.cmcp-turn-foot { display: flex; flex-wrap: wrap; gap: 0.5rem; color: var(--cmcp-muted); }
+.cmcp-turn-foot > span { flex-basis: 100%; color: var(--cmcp-ink); }
+.cmcp-turn-foot .cmcp-btn { flex: 1; align-self: auto; }
+.cmcp-turn-foot .cmcp-btn:not(.cmcp-btn-primary) { background: var(--cmcp-hover); color: var(--cmcp-ink); }
 .cmcp-activity { padding: 0; border: none; }
 .cmcp-activity .cmcp-card-head { padding: 0.4375rem 0.625rem; font-weight: 500; list-style: none; }
 .cmcp-activity summary { cursor: pointer; }
@@ -41222,6 +41239,7 @@ function buildPanel() {
     processPresentation.clear();
     contextUsage = null;
     releaseChatAudio();
+    app?.canvas?.setDirty?.(true, true); // the marks show only while their card is in the feed
     for (const el of [...log.children]) el.remove();
     streamBubbles.clear(); // drop any in-flight streaming previews (DOM is gone)
     animating.clear(); // never finish painting a detached preview into another chat
@@ -41322,6 +41340,8 @@ function buildPanel() {
     // resetFeed() recreated the indicator (if a turn is live) ABOVE these
     // repainted messages — re-pin it to the bottom so it trails the newest one.
     if (agentWorking) bumpThinking();
+    // A repaint of the same conversation (coming back to a workflow tab) keeps the choice open.
+    if (openTurnCard?.threadId === t.id) log.appendChild(openTurnCard.card);
     renderTodo(t.todos || [], { persist: false });
     // A resolved/inert A2UI replay appends directly rather than through a normal
     // painter. Seed the same post-replay stabilizer after every history pass so
@@ -42381,6 +42401,7 @@ function buildPanel() {
   function endTurnLocally() {
     agentWorking = false;
     localEndAt = Date.now(); // briefly ignore a straggler turn:working from this turn
+    if (turnChanges) turnChanges.over = true;
     ssSet(MID_TASK_KEY, null); // turn stopped — nothing to resume
     settlePendingDedicatedWorkflowSwapAfterCancellation();
     hideThinking();
@@ -42459,6 +42480,129 @@ function buildPanel() {
   // codex-P2). Null between turns; a page reload resets it. Set on onTurn
   // "working", overwritten by the next turn's owner.
   let liveTurnThreadId = null;
+
+  // ---- what this turn changed ----
+  // Taken when the turn STARTS, not when the message was sent: a queued message is sent
+  // while the previous turn is still editing. `over` marks a turn stopped from this side,
+  // whose `done` may still arrive or, after a disconnect, may never.
+  let turnChanges = null; // { before, edited, over }
+  let openTurnCard = null; // the newest card still offering Keep and Go back
+
+  function beginTurnChanges() {
+    // A reconnect repeats "working" in the middle of a turn. Keep the first restore point.
+    if (turnChanges && !turnChanges.over) return;
+    const before = takeGraphSnapshot(null, "before this turn");
+    turnChanges = before ? { before, edited: false, over: false } : null;
+  }
+
+  function finishTurnChanges() {
+    const turn = turnChanges;
+    turnChanges = null;
+    if (!turn?.edited || turnOutputFenced()) return;
+    const { workflowRef } = turn.before;
+    if (workflowRef !== activeWorkflowRef()) return; // the turn moved to another workflow
+    try {
+      const { rootGraph } = getGraphCtx();
+      const after = rootGraph.serialize();
+      const liveNode = (graphId, id) =>
+        (graphId === null ? rootGraph : rootGraph.subgraphs?.get?.(graphId))?.getNodeById?.(id);
+      const changes = diffTurn(turn.before.data, after, liveNode);
+      if (!changes.length) return;
+      openTurnCard?.settle(); // an older card's Go back would also undo this turn
+      const opened = appendTurnCard(turn.before, after, changes);
+      openTurnCard = opened;
+      showTurnMarks(
+        app?.canvas,
+        changes,
+        () => workflowRef === activeWorkflowRef() && log.contains(opened.card),
+      );
+    } catch {
+      // The canvas cannot be read right now. The per-message rollback still works.
+    }
+  }
+
+  const TURN_CARD_LINES = 6;
+  function appendTurnCard(before, after, changes) {
+    const el = (tag, className, text) => {
+      const node = document.createElement(tag);
+      node.className = className;
+      if (text) node.textContent = text;
+      return node;
+    };
+    const card = el("div", "cmcp-card cmcp-turn-changes");
+    const list = el("ul", "");
+    const lines = changes.map(describeChange);
+    const fits = lines.length <= TURN_CARD_LINES ? lines.length : TURN_CARD_LINES - 1;
+    for (const line of lines.slice(0, fits)) list.append(el("li", "", line));
+    if (fits < lines.length) {
+      const more = el("button", "cmcp-turn-more", tr("turn_changes.more", "+{n} more", { n: lines.length - fits }));
+      more.type = "button";
+      more.addEventListener("click", () => {
+        more.parentElement.remove();
+        for (const line of lines.slice(fits)) list.append(el("li", "", line));
+      });
+      const row = el("li", "");
+      row.append(more);
+      list.append(row);
+    }
+    const foot = el("div", "cmcp-turn-foot");
+    foot.setAttribute("role", "status");
+    card.append(el("strong", "", tr("turn_changes.changed_this_turn", "Changed this turn")), list, foot);
+
+    const button = (text, onClick, primary = false) => {
+      const b = el("button", `cmcp-btn${primary ? " cmcp-btn-primary" : ""}`, text);
+      b.type = "button";
+      b.addEventListener("click", onClick);
+      return b;
+    };
+    const settle = (text) => {
+      foot.replaceChildren();
+      if (text) foot.textContent = text;
+      else foot.remove();
+      if (openTurnCard !== handle) return;
+      openTurnCard = null;
+      clearTurnMarks(app?.canvas);
+    };
+    const offer = () =>
+      foot.replaceChildren(
+        button(tr("turn_changes.keep", "Keep"), () => settle(tr("turn_changes.kept", "Kept")), true),
+        button(tr("turn_changes.go_back", "Go back"), () => void goBack(false)),
+      );
+    const goBack = async (sure) => {
+      if (agentWorking) {
+        appendSystem(tr("turn_changes.agent_still_working", "Stop the agent or let it finish before going back."));
+        return;
+      }
+      if (!sure && before.workflowRef === activeWorkflowRef() && changedSince()) {
+        foot.replaceChildren(
+          el("span", "", tr("turn_changes.graph_changed_since", "The graph has changed since then. Going back removes those changes too.")),
+          button(tr("turn_changes.go_back_anyway", "Go back anyway"), () => void goBack(true)),
+          button(tr("panel.cancel", "Cancel"), offer),
+        );
+        return;
+      }
+      for (const b of foot.querySelectorAll("button")) b.disabled = true;
+      const outcome = await restoreSnapshot(before);
+      if (revertDidRestore(outcome)) return settle(tr("turn_changes.went_back", "Went back"));
+      appendSystem(describeRevertOutcome(outcome, {}));
+      offer();
+    };
+    const changedSince = () => {
+      try {
+        const { rootGraph } = getGraphCtx();
+        return diffTurn(after, rootGraph.serialize(), (graphId, id) =>
+          (graphId === null ? rootGraph : rootGraph.subgraphs?.get?.(graphId))?.getNodeById?.(id),
+        ).length > 0;
+      } catch {
+        return false; // restoreSnapshot checks the canvas itself and says why it refuses
+      }
+    };
+    const handle = { settle, card, threadId: thread?.id };
+    offer();
+    log.appendChild(card);
+    scrollLog();
+    return handle;
+  }
 
   // Set by a Settings "Set … token" button just before it asks the agent to open
   // the secure input, so the resolved value can be marked set/not-set (timestamp
@@ -43057,6 +43201,7 @@ function buildPanel() {
         // Pin the turn's owner so its usage frames persist under THIS
         // conversation even if the user switches history before it ends (#381).
         liveTurnThreadId = thread?.id ?? null;
+        beginTurnChanges();
         // Nothing has been minted DURING this turn yet. Reset here (not on `done`)
         // so the marker always describes the turn now running (see
         // lastMintedThreadId): it is what lets an owner-less turn claim the
@@ -43075,6 +43220,7 @@ function buildPanel() {
         bridgeOutage.noteTurnStarted();
       } else if (state === "done") {
         agentWorking = false;
+        finishTurnChanges(); // before the owner is dropped: the card belongs to this turn's chat
         // Turn over: drop the owner so a later reconnect re-push (which has no
         // live turn) is attributed to the conversation THEN on screen, not this
         // completed one (#381 codex-P2). `done` is terminal — no more usage
@@ -43136,6 +43282,7 @@ function buildPanel() {
       if (!turnOutputFenced()) appendActivity(cmd, msg, reply);
       bumpThinking();
       if (reply.ok) {
+        if (turnChanges && commandEditsGraph(cmd) && msg?.dry_run !== true) turnChanges.edited = true;
         // Structural edits without a single target still get a debounced fit.
         if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleCanvasFit("structure");
         // A fast graph_run can beat the 600 ms workflow poll after a new

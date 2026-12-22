@@ -1144,6 +1144,29 @@
       "trash_is_empty": "ゴミ箱は空です。",
       "undo": "元に戻す",
       "videos": "動画"
+    },
+    "turn_changes": {
+      "active": "有効",
+      "added": "追加",
+      "added_node": "{node} を追加",
+      "agent_still_working": "元に戻す前に、エージェントを停止するか完了を待ってください。",
+      "bypassed": "バイパス",
+      "changed_this_turn": "このターンの変更",
+      "connected": "{from} を {node} に接続",
+      "disconnected": "{from} を {node} から切断",
+      "empty": "空",
+      "go_back": "元に戻す",
+      "go_back_anyway": "それでも元に戻す",
+      "graph_changed_since": "その後グラフが変更されています。元に戻すと、それらの変更も失われます。",
+      "keep": "保持",
+      "kept": "保持しました",
+      "more": "他 {n} 件",
+      "muted": "ミュート",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "{node} を削除",
+      "renamed": "{from} の名前を {to} に変更",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "元に戻しました"
     }
   }
 }

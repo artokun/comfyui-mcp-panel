@@ -1144,6 +1144,29 @@
       "trash_is_empty": "垃圾桶是空的。",
       "undo": "復原",
       "videos": "影片"
+    },
+    "turn_changes": {
+      "active": "啟用",
+      "added": "已新增",
+      "added_node": "新增了 {node}",
+      "agent_still_working": "請先停止代理或等它完成，然後再還原。",
+      "bypassed": "略過",
+      "changed_this_turn": "本輪變更",
+      "connected": "已將 {from} 連接到 {node}",
+      "disconnected": "已中斷 {from} 與 {node} 的連接",
+      "empty": "空",
+      "go_back": "還原",
+      "go_back_anyway": "仍要還原",
+      "graph_changed_since": "此後圖已有變更。還原也會移除這些變更。",
+      "keep": "保留",
+      "kept": "已保留",
+      "more": "另有 {n} 項",
+      "muted": "靜音",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "移除了 {node}",
+      "renamed": "已將 {from} 重新命名為 {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "已還原"
     }
   }
 }

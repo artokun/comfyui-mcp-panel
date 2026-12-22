@@ -1144,6 +1144,29 @@
       "trash_is_empty": "휴지통이 비어 있습니다.",
       "undo": "실행 취소",
       "videos": "동영상"
+    },
+    "turn_changes": {
+      "active": "활성",
+      "added": "추가됨",
+      "added_node": "{node} 추가",
+      "agent_still_working": "되돌리기 전에 에이전트를 중지하거나 끝날 때까지 기다리세요.",
+      "bypassed": "우회",
+      "changed_this_turn": "이번 턴의 변경 사항",
+      "connected": "{from}을(를) {node}에 연결",
+      "disconnected": "{from}과(와) {node}의 연결 해제",
+      "empty": "비어 있음",
+      "go_back": "되돌리기",
+      "go_back_anyway": "그래도 되돌리기",
+      "graph_changed_since": "그 이후 그래프가 변경되었습니다. 되돌리면 그 변경 사항도 사라집니다.",
+      "keep": "유지",
+      "kept": "유지함",
+      "more": "외 {n}개",
+      "muted": "음소거",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "{node} 제거",
+      "renamed": "{from}의 이름을 {to}(으)로 변경",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "되돌림"
     }
   }
 }

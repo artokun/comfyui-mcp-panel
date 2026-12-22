@@ -1199,6 +1199,29 @@
       "trash_is_empty": "سطل زباله خالی است.",
       "undo": "لغو",
       "videos": "ویدیوها"
+    },
+    "turn_changes": {
+      "active": "فعال",
+      "added": "افزوده شد",
+      "added_node": "{node} افزوده شد",
+      "agent_still_working": "پیش از بازگشت، عامل را متوقف کنید یا بگذارید کارش تمام شود.",
+      "bypassed": "نادیده‌گرفته",
+      "changed_this_turn": "تغییرات این نوبت",
+      "connected": "{from} به {node} وصل شد",
+      "disconnected": "اتصال {from} از {node} قطع شد",
+      "empty": "خالی",
+      "go_back": "بازگشت",
+      "go_back_anyway": "به هر حال بازگرد",
+      "graph_changed_since": "گراف از آن زمان تغییر کرده است. بازگشت آن تغییرات را هم حذف می‌کند.",
+      "keep": "نگه‌داشتن",
+      "kept": "نگه داشته شد",
+      "more": "+{n} مورد دیگر",
+      "muted": "بی‌صدا",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "{node} حذف شد",
+      "renamed": "نام {from} به {to} تغییر کرد",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "بازگشت انجام شد"
     }
   }
 }

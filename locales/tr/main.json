@@ -1199,6 +1199,29 @@
       "trash_is_empty": "Çöp boş.",
       "undo": "Geri al",
       "videos": "Videolar"
+    },
+    "turn_changes": {
+      "active": "etkin",
+      "added": "Eklendi",
+      "added_node": "{node} eklendi",
+      "agent_still_working": "Geri dönmeden önce ajanı durdurun veya bitirmesini bekleyin.",
+      "bypassed": "atlanıyor",
+      "changed_this_turn": "Bu turda değişenler",
+      "connected": "{from}, {node} düğümüne bağlandı",
+      "disconnected": "{from}, {node} düğümünden ayrıldı",
+      "empty": "boş",
+      "go_back": "Geri dön",
+      "go_back_anyway": "Yine de geri dön",
+      "graph_changed_since": "Grafik o zamandan beri değişti. Geri dönmek bu değişiklikleri de kaldırır.",
+      "keep": "Koru",
+      "kept": "Korundu",
+      "more": "+{n} tane daha",
+      "muted": "sessiz",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "{node} kaldırıldı",
+      "renamed": "{from}, {to} olarak yeniden adlandırıldı",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Geri dönüldü"
     }
   }
 }

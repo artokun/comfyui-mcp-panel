@@ -8,6 +8,8 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 - CivitAI sign-in and sign-out work when ComfyUI is open at a LAN address, a hostname or behind a proxy. With an updated comfyui-mcp running on the same computer as the browser, sign-in finishes by itself. Otherwise, paste the CivitAI window's 127.0.0.1 address into the panel.
+### Added
+- After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists every change with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have edited it since.
 
 ## [1.1.0] - 2026-12-22
 

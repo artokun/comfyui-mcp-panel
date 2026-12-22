@@ -1309,6 +1309,29 @@
       "trash_is_empty": "Корзина пуста.",
       "undo": "Отменить",
       "videos": "Видео"
+    },
+    "turn_changes": {
+      "active": "активен",
+      "added": "Добавлено",
+      "added_node": "Добавлен узел {node}",
+      "agent_still_working": "Остановите агента или дождитесь завершения, прежде чем возвращаться назад.",
+      "bypassed": "обход",
+      "changed_this_turn": "Изменения за этот ход",
+      "connected": "{from} подключён к {node}",
+      "disconnected": "{from} отключён от {node}",
+      "empty": "пусто",
+      "go_back": "Вернуть назад",
+      "go_back_anyway": "Всё равно вернуть",
+      "graph_changed_since": "С тех пор граф изменился. Возврат удалит и эти изменения.",
+      "keep": "Оставить",
+      "kept": "Оставлено",
+      "more": "ещё {n}",
+      "muted": "отключён",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "Удалён узел {node}",
+      "renamed": "{from} переименован в {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Возвращено"
     }
   }
 }

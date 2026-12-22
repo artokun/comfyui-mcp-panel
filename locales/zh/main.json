@@ -1144,6 +1144,29 @@
       "trash_is_empty": "回收站是空的。",
       "undo": "撤销",
       "videos": "视频"
+    },
+    "turn_changes": {
+      "active": "启用",
+      "added": "已添加",
+      "added_node": "添加了 {node}",
+      "agent_still_working": "请先停止智能体或等它完成，然后再还原。",
+      "bypassed": "绕过",
+      "changed_this_turn": "本轮更改",
+      "connected": "已将 {from} 连接到 {node}",
+      "disconnected": "已断开 {from} 与 {node} 的连接",
+      "empty": "空",
+      "go_back": "还原",
+      "go_back_anyway": "仍要还原",
+      "graph_changed_since": "此后图已发生更改。还原也会移除这些更改。",
+      "keep": "保留",
+      "kept": "已保留",
+      "more": "另有 {n} 项",
+      "muted": "静音",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "移除了 {node}",
+      "renamed": "已将 {from} 重命名为 {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "已还原"
     }
   }
 }

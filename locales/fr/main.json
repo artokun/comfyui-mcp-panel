@@ -1254,6 +1254,29 @@
       "trash_is_empty": "La corbeille est vide.",
       "undo": "Annuler",
       "videos": "Vidéos"
+    },
+    "turn_changes": {
+      "active": "actif",
+      "added": "Ajouté",
+      "added_node": "{node} ajouté",
+      "agent_still_working": "Arrêtez l'agent ou laissez-le terminer avant de revenir en arrière.",
+      "bypassed": "contourné",
+      "changed_this_turn": "Modifications de ce tour",
+      "connected": "{from} connecté à {node}",
+      "disconnected": "{from} déconnecté de {node}",
+      "empty": "vide",
+      "go_back": "Revenir en arrière",
+      "go_back_anyway": "Revenir quand même",
+      "graph_changed_since": "Le graphe a changé depuis. Revenir en arrière supprimera aussi ces modifications.",
+      "keep": "Garder",
+      "kept": "Gardé",
+      "more": "+{n} de plus",
+      "muted": "désactivé",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "{node} supprimé",
+      "renamed": "{from} renommé en {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Retour effectué"
     }
   }
 }

@@ -1419,6 +1419,29 @@
       "trash_is_empty": "سلة المهملات فارغة.",
       "undo": "تراجع",
       "videos": "مقاطع الفيديو"
+    },
+    "turn_changes": {
+      "active": "نشط",
+      "added": "أُضيفت",
+      "added_node": "أُضيفت {node}",
+      "agent_still_working": "أوقف الوكيل أو دعه ينتهي قبل الرجوع.",
+      "bypassed": "متجاوَز",
+      "changed_this_turn": "تغييرات هذه الجولة",
+      "connected": "وُصل {from} بـ {node}",
+      "disconnected": "فُصل {from} عن {node}",
+      "empty": "فارغ",
+      "go_back": "رجوع",
+      "go_back_anyway": "الرجوع على أي حال",
+      "graph_changed_since": "تغيّر المخطط منذ ذلك الحين. سيزيل الرجوع تلك التغييرات أيضًا.",
+      "keep": "احتفاظ",
+      "kept": "تم الاحتفاظ",
+      "more": "+{n} أخرى",
+      "muted": "مكتوم",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "أُزيلت {node}",
+      "renamed": "أُعيدت تسمية {from} إلى {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "تم الرجوع"
     }
   }
 }

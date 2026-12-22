@@ -1254,6 +1254,29 @@
       "trash_is_empty": "La papelera está vacía.",
       "undo": "Deshacer",
       "videos": "Vídeos"
+    },
+    "turn_changes": {
+      "active": "activo",
+      "added": "Añadido",
+      "added_node": "Se añadió {node}",
+      "agent_still_working": "Detén al agente o deja que termine antes de volver atrás.",
+      "bypassed": "omitido",
+      "changed_this_turn": "Cambios de este turno",
+      "connected": "Se conectó {from} a {node}",
+      "disconnected": "Se desconectó {from} de {node}",
+      "empty": "vacío",
+      "go_back": "Volver atrás",
+      "go_back_anyway": "Volver atrás de todos modos",
+      "graph_changed_since": "El grafo ha cambiado desde entonces. Volver atrás también elimina esos cambios.",
+      "keep": "Conservar",
+      "kept": "Conservado",
+      "more": "+{n} más",
+      "muted": "silenciado",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "Se eliminó {node}",
+      "renamed": "{from} ahora se llama {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Se volvió atrás"
     }
   }
 }
