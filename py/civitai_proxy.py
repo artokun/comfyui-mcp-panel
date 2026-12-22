@@ -99,6 +99,7 @@ def _proxy_error(web, message, status, retryable=False):
 _API_ORIGIN = "civitai.red"
 _SEARCH_PATH = "/api/trpc/semanticImageSearch.search"
 _REACTION_PATH = "/api/trpc/reaction.toggle"
+_COLLECTION_WRITES = {"/api/trpc/collection.saveItem", "/api/trpc/collection.upsert"}
 _GENERATION_PATH = "/api/trpc/image.getGenerationData"
 
 
@@ -590,7 +591,7 @@ def register(routes, web, app=None):
         app.on_cleanup.append(login_flow.shutdown)
 
     last_media_rotation = None
-    rejected_reaction = None
+    rejected_write = None
 
     async def _renew_metadata(session, denied):
         """Retry only with a proven successor of the rejected grant."""
@@ -620,7 +621,7 @@ def register(routes, web, app=None):
 
     @routes.post("/comfyui_mcp_panel/civitai/api")
     async def _civitai_api(request):
-        nonlocal rejected_reaction
+        nonlocal rejected_write
         # Body: {url, method?, headers?, body?, auth?}. `url` must be an allow-listed
         # CivitAI API URL. Only reads can be retried. A second toggle undoes the first.
         try:
@@ -640,10 +641,14 @@ def register(routes, web, app=None):
         body = spec.get("body")
 
         async with _session() as session:
-            reaction = method == "POST" and urlparse(url).path == _REACTION_PATH
+            path = urlparse(url).path
+            reaction = method == "POST" and path == _REACTION_PATH
+            collection_write = method == "POST" and path in _COLLECTION_WRITES
             headers = await _authed_headers(session, bool(spec.get("auth")), verify_reaction=reaction)
             if reaction and "Authorization" not in headers:
                 return _proxy_error(web, "Sign in to CivitAI before reacting.", 401)
+            if collection_write and "Authorization" not in headers:
+                return _proxy_error(web, "Sign in to CivitAI before updating a collection.", 401)
             headers.update(extra)
             data = None
             if body is not None:
@@ -689,11 +694,13 @@ def register(routes, web, app=None):
                             # decode permissively rather than 500 on the panel.
                             text = buf.decode("utf-8", errors="replace")
                         if resp.status == 401 and "Authorization" in headers:
-                            if reaction:
-                                # Recheck on the next status request. A second
-                                # toggle here could undo a successful write.
-                                rejected_reaction = _grant_marker(headers["Authorization"])
-                            elif read and not final_read and urlparse(url).path == _GENERATION_PATH:
+                            if reaction or collection_write:
+                                # Verify the grant on the next status check. Repeating
+                                # a write could undo a Like or create a duplicate folder.
+                                marker = _grant_marker(headers["Authorization"])
+                                if marker == _saved_grant():
+                                    rejected_write = marker
+                            elif read and not final_read and path == _GENERATION_PATH:
                                 renewed = await _renew_metadata(session, headers["Authorization"])
                                 if renewed:
                                     headers["Authorization"] = renewed
@@ -703,7 +710,7 @@ def register(routes, web, app=None):
                             read
                             and resp.status == 403
                             and "Authorization" in headers
-                            and urlparse(url).path == _SEARCH_PATH
+                            and path == _SEARCH_PATH
                             and _search_scope_denied(text)
                         ):
                             del headers["Authorization"]
@@ -883,10 +890,10 @@ def register(routes, web, app=None):
 
     @routes.get("/comfyui_mcp_panel/civitai/oauth/status")
     async def _oauth_status(request):
-        nonlocal rejected_reaction
+        nonlocal rejected_write
         async with _session() as session:
             async with token_lock:
-                denied, rejected_reaction = rejected_reaction, None
+                denied, rejected_write = rejected_write, None
                 verify = denied is not None and denied == _saved_grant()
                 access = await _valid_access_token(session, verify_access=verify)
                 saved = _load_tokens() if access else None
@@ -898,12 +905,12 @@ def register(routes, web, app=None):
 
     @routes.post("/comfyui_mcp_panel/civitai/oauth/logout")
     async def _oauth_logout(request):
-        nonlocal last_media_rotation, rejected_reaction
+        nonlocal last_media_rotation, rejected_write
         if not _local_login_request(request):
             return _proxy_error(web, "local sign-out required", 403)
         await login_flow.cancel()
         async with token_lock:
             if not _clear_tokens():
                 return _proxy_error(web, "could not clear the local CivitAI session", 500)
-            last_media_rotation = rejected_reaction = None
+            last_media_rotation = rejected_write = None
         return web.json_response({"ok": True})

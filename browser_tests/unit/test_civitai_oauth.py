@@ -51,6 +51,7 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
 
         self.verified = []
         self.reactions = []
+        self.collection_writes = []
         self.verification = (401, {"error": "invalid_token"})
         self.chunked = False
         self.reaction_status = 200
@@ -87,6 +88,10 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
                 status=self.reaction_status if valid else 401,
             )
 
+        async def save_item(request):
+            self.collection_writes.append(request.headers.get("Authorization"))
+            return web.json_response({"error": "UNAUTHORIZED"}, status=401)
+
         async def generation(request):
             header = request.headers.get("Authorization")
             self.generation_reads.append(header)
@@ -100,6 +105,8 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         issuer.router.add_post("/token", issue)
         issuer.router.add_get("/userinfo", verify)
         issuer.router.add_post("/api/trpc/reaction.toggle", react)
+        issuer.router.add_post("/api/trpc/collection.saveItem", save_item)
+        issuer.router.add_post("/api/trpc/collection.upsert", save_item)
         issuer.router.add_get("/api/trpc/image.getGenerationData", generation)
         self.issuer = TestServer(issuer)
         await self.issuer.start_server()
@@ -116,6 +123,8 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
             patch.object(cp, "_OAUTH_USERINFO_URL", str(self.issuer.make_url("/userinfo"))),
             patch.object(cp, "_host_ok", lambda url: url in {
                 str(self.issuer.make_url("/api/trpc/reaction.toggle")),
+                str(self.issuer.make_url("/api/trpc/collection.saveItem")),
+                str(self.issuer.make_url("/api/trpc/collection.upsert")),
                 str(self.issuer.make_url("/api/trpc/image.getGenerationData?input=42")),
             }),
         ):
@@ -301,6 +310,36 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
             "body": {"json": {"entityType": "image", "entityId": image_id, "reaction": "Like"}},
         }
         return await self.ui.post("/comfyui_mcp_panel/civitai/api", json=spec, headers=self.headers)
+
+    async def collection(self, action="saveItem"):
+        spec = {
+            "url": str(self.issuer.make_url("/api/trpc/collection." + action)),
+            "method": "POST", "auth": True,
+            "body": {"json": {"imageId": 42, "type": "Image", "collections": [{"collectionId": 81}]}},
+        }
+        return await self.ui.post("/comfyui_mcp_panel/civitai/api", json=spec, headers=self.headers)
+
+    async def test_expired_favorites_write_rechecks_the_session_without_repeating_the_write(self):
+        self.save_stale(refresh=None)
+        self.assertEqual((await self.collection()).status, 401)
+        self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(self.verified, ["Bearer old"])
+        self.assertEqual(self.collection_writes, ["Bearer old"])
+        self.assertEqual(self.exchange, [])
+
+    async def test_collection_401_does_not_sign_out_a_valid_user_or_replay_a_write(self):
+        self.save_stale()
+        self.verification = (200, {"sub": "test-user"})
+        self.assertEqual((await self.collection("upsert")).status, 401)
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(self.verified, ["Bearer old"])
+        self.assertEqual(self.exchange, [])
+        self.assertEqual(self.collection_writes, ["Bearer old"])
+
+    async def test_signed_out_collection_writes_stop_at_the_proxy(self):
+        for action in ("saveItem", "upsert"):
+            self.assertEqual((await self.collection(action)).status, 401)
+        self.assertEqual(self.collection_writes, [])
 
     def save_stale(self, refresh="one-use"):
         cp._save_tokens({"access": "old", "refresh": refresh, "exp": time.time() + 3600})
