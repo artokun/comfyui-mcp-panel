@@ -423,6 +423,8 @@
       "mcp_did_not_open_in_time": "MCP ne s'est pas ouvert dans les 90 secondes. Consultez l'erreur de démarrage dans le terminal, puis réessayez Connecter.",
       "multiple_ready_providers_found": "Plusieurs fournisseurs prêts ont été trouvés. Choisissez celui que ce panneau doit utiliser.",
       "not_now": "Pas maintenant",
+      "mask_editor_instance": "Ouvrez cette instance pour modifier son image dans MaskEditor. L’aperçu partagé reste inchangé.",
+      "mask_editor_unconfirmed": "ComfyUI a enregistré {file}. Vérifiez l’instance d’origine avant de lancer le workflow. Le panneau n’a pas pu confirmer son image.",
       "set_widget_mask_editor_shared_image": "L’aperçu interne et MaskEditor utilisent toujours l’image partagée. Ouvrez le fichier choisi dans un nœud LoadImage indépendant, modifiez-le, puis affectez le masque enregistré à cette instance.",
       "set_widget_inner_callback_not_invoked": " — valeur appliquée sur cette instance du sous-graphe, mais le rappel propre au nœud interne partagé n'a PAS été exécuté ; ce qu'il pilote (le mode d'un autre nœud, des widgets dépendants) peut donc rester obsolète",
       "starting_mcp": "Démarrage de MCP…",

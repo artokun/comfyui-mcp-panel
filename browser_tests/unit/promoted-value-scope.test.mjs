@@ -28,6 +28,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { createPromotedMaskEditor } from "../../web/js/lib/promoted-mask-editor.js";
 import { applyWidgetWrite, promotedValueScope, WidgetWriteError } from "../../web/js/lib/widget-write.js";
 
 const ROOT_GRAPH_ID = "c4a254bb-935e-4013-b380-5e36954de4b0";
@@ -1275,4 +1276,115 @@ test("#435: instance LoadImage warns about MaskEditor without touching its share
     assert.equal(reset.promoted_from.mask_editor_uses_shared_image, undefined);
     assert.equal(reset.promoted_from.mask_editor_note, undefined);
   }
+});
+
+function editableMask() {
+  const sg = makeReusableSubgraph({ definitionValue: "old.png" });
+  sg.inner.type = "LoadImage";
+  Object.assign(sg.inner.widgets[0], { name: "image", type: "text" });
+  const host = sg.instance(76);
+  const sibling = sg.instance(77);
+  const changes = [];
+  const rootGraph = {
+    getNodeById: (id) => id === 76 ? host.node : sibling.node,
+    beforeChange: () => changes.push("before"),
+    afterChange: () => changes.push("after"),
+    setDirtyCanvas: () => changes.push("dirty"),
+  };
+  for (const wrapper of [host, sibling]) {
+    wrapper.node.graph = rootGraph;
+    Object.assign(sg.store.get(wrapper.widgetId), { name: "image", type: "text" });
+    wrapper.input.name = wrapper.input.widget.name = wrapper.input._subgraphSlot.name = "image";
+  }
+  const canvas = { canvas: new EventTarget() };
+  const errors = [];
+  const context = { rootGraph, canvas, graph: sg.subgraph };
+  const resolveSource = () => ({ sourceNodeId: "10", sourceWidgetName: "image" });
+  const remember = createPromotedMaskEditor({
+    resolveSource, getContext: () => context,
+    onUnavailable: () => errors.push("unavailable"),
+    onUnconfirmed: (file) => errors.push(file),
+  });
+  let observer;
+  const dialog = {
+    $onAction(listener) {
+      assert.equal(observer, undefined);
+      observer = listener;
+      return () => { observer = undefined; };
+    },
+  };
+  const enter = (node) => {
+    canvas.canvas.dispatchEvent(new Event("litegraph:set-graph"));
+    canvas.canvas.dispatchEvent(new CustomEvent("subgraph-opened", {
+      detail: { fromNode: node, subgraph: sg.subgraph, closingGraph: rootGraph },
+    }));
+  };
+  const open = (key = "global-mask-editor", node = sg.inner) => {
+    const request = { key, props: { node, keep: 1 } };
+    observer?.({ name: "showDialog", args: [request] });
+    assert.equal(request.props.keep, 1);
+    return request.props.node;
+  };
+  const value = "folder/new.png [input]";
+  applyWidgetWrite(host.node, "image", value, { resolveSource });
+  const options = { host: host.node, name: "image", value, canvas, dialog, rootGraph };
+  assert.equal(remember(options), true);
+  enter(host.node);
+  return { sg, host, sibling, context, enter, open, errors, changes, value, remember, options };
+}
+
+test("#435: the editor takes the instance input, cancels without a write and saves only that input", () => {
+  const { sg, host, sibling, open, enter, errors, changes, value } = editableMask();
+  assert.equal(open("other"), sg.inner);
+  const unrelated = { type: "LoadImage" };
+  assert.equal(open(undefined, unrelated), unrelated);
+  const cancelled = open();
+  assert.deepEqual(cancelled.images, [{ filename: "new.png", subfolder: "folder", type: "input" }]);
+  cancelled.imgs = ["private preview"];
+  assert.equal(sg.inner.imgs, undefined);
+  assert.equal(sg.queuedValue(host), value);
+  assert.deepEqual(changes, []);
+  const editor = open();
+  editor.widgets[0].value = "clipspace/mask.png";
+  assert.equal(sg.queuedValue(host), "clipspace/mask.png");
+  assert.equal(sg.queuedValue(sibling), "old.png");
+  assert.equal(sg.definition(), "old.png");
+  assert.deepEqual(changes, ["before", "after", "dirty"]);
+  assert.deepEqual(errors, []);
+  assert.equal(open().images[0].filename, "mask.png");
+  enter(sibling.node);
+  assert.equal(open(), sg.inner, "a different host cannot inherit this binding");
+});
+
+for (const reason of ["workflow", "leave", "image", "link", "replacement", "same value re-edit"]) {
+  test(`#435: a mask save cannot overwrite a changed target (${reason})`, () => {
+    const f = editableMask();
+    const editor = f.open();
+    if (reason === "workflow") f.context.rootGraph = { ...f.context.rootGraph };
+    if (reason === "leave") f.enter(f.sibling.node);
+    if (reason === "image") f.host.rail.value = "newer.png";
+    if (reason === "link") f.host.input.link = 10;
+    if (reason === "replacement") f.context.rootGraph.getNodeById = () => ({ ...f.host.node });
+    if (reason === "same value re-edit") f.remember(f.options);
+    editor.widgets[0].value = "mask.png [input]";
+    assert.deepEqual(f.errors, ["mask.png [input]"]);
+    assert.deepEqual(f.changes, []);
+    assert.equal(f.sg.queuedValue(f.host), reason === "image" ? "newer.png" : f.value);
+    assert.equal(f.sg.queuedValue(f.sibling), "old.png");
+    assert.equal(f.sg.definition(), "old.png");
+  });
+}
+
+test("#435: no unverified binding on unsupported stores, connected inputs or non-input paths", () => {
+  const f = editableMask();
+  assert.equal(f.remember({ ...f.options, dialog: {} }), false);
+  for (const value of ["../bad.png", "other.jpg [output]", "C:\\dir\\image.png"]) {
+    f.host.rail.value = value;
+    assert.equal(f.remember({ ...f.options, value }), false);
+  }
+  f.host.rail.value = f.value;
+  f.host.input.link = 5;
+  assert.equal(f.remember(f.options), false);
+  assert.equal(f.open(), f.sg.inner);
+  assert.deepEqual(f.errors, ["unavailable"]);
 });

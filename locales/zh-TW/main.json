@@ -393,6 +393,8 @@
       "mcp_did_not_open_in_time": "MCP 未在 90 秒內開啟。請檢查終端機中的啟動錯誤，然後重試連線。",
       "multiple_ready_providers_found": "偵測到多個可用供應商。請選擇此面板要使用的一個。",
       "not_now": "暫時不要",
+      "mask_editor_instance": "進入此實例後，即可在 MaskEditor 中編輯其影像。共用預覽維持不變。",
+      "mask_editor_unconfirmed": "ComfyUI 已儲存 {file}。面板無法確認原始實例使用的影像，請在執行前檢查。",
       "set_widget_mask_editor_shared_image": "內部預覽與 MaskEditor 仍使用共用影像。請在獨立的 LoadImage 節點中開啟並編輯所選檔案，再將儲存的遮罩套用至此實例。",
       "set_widget_inner_callback_not_invoked": " —— 數值已在這個子圖實例上生效，但共用的內部節點自己的回呼並沒有執行；它所驅動的東西（其他節點的模式、相依控制項）可能還是舊的",
       "starting_mcp": "正在啟動 MCP…",

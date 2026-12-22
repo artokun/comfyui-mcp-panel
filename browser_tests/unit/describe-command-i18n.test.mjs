@@ -412,3 +412,12 @@ test("#435: the MaskEditor warning names the safe editing path, even without an 
     assert.doesNotMatch(card.text, /another node's mode/);
   }
 });
+
+test("#435: a bound editor describes the instance without claiming the shared preview changed", () => {
+  __setCatalogForTest("en", {});
+  const result = skippedInnerCallback({ mask_editor_scope: "instance" });
+  Object.assign(result.set, { widget: "image", value: "new.png" });
+  const card = describeCommand("graph_set_widget", {}, { ok: true, result });
+  assert.match(card.text, /Enter this instance.*MaskEditor.*shared preview stays unchanged/);
+  assert.doesNotMatch(card.text, /standalone LoadImage|another node's mode/);
+});
