@@ -1094,10 +1094,7 @@ test("#1998 P1-1 CALL SITE: the drive is armed over the SCOPE, and null arms not
 
 test("#1998 P1-2 CALL SITE: the #988 warning is subtracted by ATTRIBUTED widgets, not suppressed wholesale", () => {
   const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
-  // #1998 fix: repeatingNote is built in the helper (lib/partial-queue-result.js),
-  // called from both early-return paths. Verify both paths call the helper.
-  const calls = [...src.matchAll(/attachControlRepetitionNote\(/g)];
-  assert.ok(calls.length >= 2, `both early-return paths must call attachControlRepetitionNote (found ${calls.length} calls)`);
+  // run-command-budget.test.mjs exercises the two partial returns (#1861, #1863).
   // ARMED is not enough (gate r2 P1-A): a control whose hook calls came from another run
   // was being subtracted on the strength of that run's work. Only the ATTRIBUTED set may
   // silence #988's warning.
