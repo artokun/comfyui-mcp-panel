@@ -11144,10 +11144,7 @@ function promotePreviewExposure(store, parents, rootGraph, source, demote) {
   return true;
 }
 
-/** Reach ComfyUI's subgraph-blueprint store (id "subgraph"). Exposes
- *  publishSubgraph(name?), getBlueprint(type), subgraphBlueprints (saved defs),
- *  and typePrefix ("SubgraphBlueprint.") — the save/list/load surface for reusable
- *  subgraphs. */
+/** ComfyUI keeps publishSubgraph and getBlueprint on the subgraph store. */
 function getSubgraphStore() {
   const store = getPiniaStore("subgraph");
   if (!store || typeof store.publishSubgraph !== "function") {
@@ -11156,6 +11153,17 @@ function getSubgraphStore() {
     );
   }
   return store;
+}
+
+// #1847: frontend 1.61 moved the index to nodeDef. Read a fresh snapshot
+// before and after publishing. A missing index would hide collisions, then
+// incorrectly report that a successful write failed.
+function readSubgraphBlueprints(store) {
+  const defs = store.subgraphBlueprints;
+  if (defs != null) return [...defs];
+  const byName = getPiniaStore("nodeDef")?.blueprintNodeDefsByName;
+  if (typeof byName?.values === "function") return [...byName.values()];
+  throw new Error("Cannot read the ComfyUI subgraph blueprint library on this frontend");
 }
 
 function uniqueSubgraphInputName(subgraph, baseName) {
@@ -27111,8 +27119,7 @@ const GRAPH_TOOL_EXECUTORS = {
   // ---- Subgraph blueprints (SAVE / LIST / ADD reusable subgraphs) -----------
   // A SubgraphNode can be published to the user's blueprint LIBRARY as a reusable
   // node type "SubgraphBlueprint.<name>". Saved blueprints can be dropped into ANY
-  // workflow. Backed by the Pinia "subgraph" store (publishSubgraph/getBlueprint/
-  // subgraphBlueprints). publishSubgraph(name) skips the name dialog when given a
+  // workflow. publishSubgraph(name) skips the name dialog when given a
   // name, so this runs fully programmatically.
 
   // Publish a subgraph node to the library. node_id selects the subgraph node
@@ -27131,12 +27138,6 @@ const GRAPH_TOOL_EXECUTORS = {
       if (!target.subgraph) {
         throw new Error(`Node ${node_id} (${target.type}) is not a subgraph node`);
       }
-      if (typeof canvas.select === "function") {
-        canvas.selectedItems?.clear?.();
-        canvas.select(target);
-      } else if (typeof canvas.selectItems === "function") {
-        canvas.selectItems([target]);
-      }
     } else {
       const selected = [...(canvas.selectedItems ?? [])];
       if (selected.length === 1 && selected[0]?.subgraph) target = selected[0];
@@ -27148,10 +27149,24 @@ const GRAPH_TOOL_EXECUTORS = {
     }
     const finalName =
       typeof name === "string" && name.trim() ? name.trim() : target.title || "Subgraph";
-    // #2005 — the publisher validates properties.proxyWidgets as string
-    // tuples. A legacy-store promote leaves [object, null] entries the
-    // schema rejects. Rewrite them first, or refuse with a repair action.
-    prepareSubgraphProxyWidgetsForPublish(target);
+    // Publish operates on the selection. Check the library and any collision
+    // before changing the selection or normalizing legacy widget metadata.
+    const prepareForPublish = () => {
+      if (node_id != null) {
+        if (typeof canvas.select === "function") {
+          canvas.selectedItems?.clear?.();
+          canvas.select(target);
+        } else {
+          canvas.selectItems?.([target]);
+        }
+      }
+      const selected = [...(canvas.selectedItems ?? [])];
+      if (selected.length !== 1 || selected[0] !== target) {
+        throw new Error(`Cannot confirm the intended subgraph node ${target.id} is selected for publication`);
+      }
+      // #2005: the publisher validates properties.proxyWidgets as string tuples.
+      prepareSubgraphProxyWidgetsForPublish(target);
+    };
     const prefix = store.typePrefix ?? "SubgraphBlueprint.";
     const fullType = `${prefix}${finalName}`;
     // #636: the collision preflight must not depend on reconstructing the store's own
@@ -27165,7 +27180,7 @@ const GRAPH_TOOL_EXECUTORS = {
       const t = typeof d?.name === "string" ? d.name : "";
       return t.startsWith(prefix) ? t.slice(prefix.length) : t;
     };
-    const blueprintList = () => [...(store.subgraphBlueprints ?? [])];
+    const blueprintList = () => readSubgraphBlueprints(store);
     // #636 — MATCH THE DISPLAY NAME TOO. Measured on ComfyUI 0.31: `typePrefix` is
     // absent (so the literal fallback above is what gets used), 89 of 91 blueprints are
     // named `SubgraphBlueprint.<content-hash>`, and the name a user typed lives in
@@ -27229,6 +27244,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // is the observed replace — the key does not change on an in-place save,
         // so the new-entry check used for first publish cannot prove this one.
         const replaced = replacedBlueprintIdentity(collision, { prefix });
+        prepareForPublish();
         await withBlueprintOverwriteConfirm(getPiniaStore("dialog"), () =>
           store.publishSubgraph(finalName),
         );
@@ -27252,6 +27268,7 @@ const GRAPH_TOOL_EXECUTORS = {
         }),
       );
     }
+    prepareForPublish();
     await store.publishSubgraph(finalName);
     // #636 / rule: never report a save we did not OBSERVE. publishSubgraph resolving is
     // not evidence the blueprint exists — a dismissed dialog, a rejected name, or a
@@ -27304,7 +27321,7 @@ const GRAPH_TOOL_EXECUTORS = {
   graph_list_subgraphs({ filter, limit } = {}) {
     const store = getSubgraphStore();
     const prefix = store.typePrefix ?? "SubgraphBlueprint.";
-    const defs = store.subgraphBlueprints ?? [];
+    const defs = readSubgraphBlueprints(store);
     const blueprints = [...defs].map((d) => {
       const type = d?.name ?? "";
       const bare = type.startsWith(prefix) ? type.slice(prefix.length) : type;
@@ -27380,9 +27397,6 @@ const GRAPH_TOOL_EXECUTORS = {
     // not unique, so taking the first match could insert a DIFFERENT graph than the one
     // asked for — and a wrong subgraph silently added is far worse than a refusal, which
     // the caller can resolve by passing the unique `type`.
-    const displayMatches = (store.subgraphBlueprints ?? []).filter(
-      (d) => typeof d?.display_name === "string" && d.display_name === name,
-    );
     let type = asType;
     let bp = null;
     let lookupError = null;
@@ -27394,6 +27408,9 @@ const GRAPH_TOOL_EXECUTORS = {
       lookupError = err;
     }
     if (!bp) {
+      const displayMatches = readSubgraphBlueprints(store).filter(
+        (d) => typeof d?.display_name === "string" && d.display_name === name,
+      );
       if (displayMatches.length > 1) {
         throw new Error(
           `"${name}" matches ${displayMatches.length} saved subgraphs with that library ` +

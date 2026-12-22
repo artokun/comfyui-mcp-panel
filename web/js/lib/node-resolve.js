@@ -126,8 +126,10 @@ export function subgraphUuidAddRefusal(class_type, { loaded = false, registered 
         `registered the class LiteGraph needs to construct a new instance — copy an existing ` +
         `instance on the canvas rather than adding by type.`
       : `Subgraph definitions live in the workflow (or the subgraph library), never in ` +
-        `/object_info. Copy an existing instance if one is on the canvas, or list library ` +
-        `blueprints with panel_list_subgraphs and add with panel_add_subgraph.`;
+        `/object_info. Copy an existing instance on the canvas or check panel_list_subgraphs. ` +
+        `To reuse a workflow-local subgraph, call panel_save_subgraph with its node_id and a ` +
+        `unique name in the source workflow. In the destination, pass the returned saved.type ` +
+        `as the name to panel_add_subgraph.`;
   return (
     `Cannot add "${class_type}": it is a subgraph type, not a ComfyUI backend node — ` +
     `the backend never lists subgraph UUIDs in /object_info. ${what} ` +

@@ -17,6 +17,59 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
+
+// #1847: exercise the actual save command against both frontend store shapes.
+// A resolved publish promise alone is insufficient evidence of a write.
+function publisher({ legacy, byName, select = true, publish }) {
+  const target = { id: 92, subgraph: {} };
+  const canvas = {
+    selectedItems: new Set(),
+    select(node) { if (select) this.selectedItems.add(node); },
+  };
+  const getPiniaStore = (id) => id === "nodeDef" ? { blueprintNodeDefsByName: byName } : null;
+  const library = src.slice(src.indexOf("function readSubgraphBlueprints("), src.indexOf("function uniqueSubgraphInputName("));
+  const command = src.slice(src.indexOf("async graph_save_subgraph("), src.indexOf("  graph_list_subgraphs({"));
+  const save = new Function(
+    "getPiniaStore", "getSubgraphStore", "getGraphCtx", "resolveNode", "prepareSubgraphProxyWidgetsForPublish",
+    library + "\nreturn ({" + command + "\n}).graph_save_subgraph;",
+  )(
+    getPiniaStore,
+    () => ({ subgraphBlueprints: legacy, publishSubgraph: publish }),
+    () => ({ canvas, graph: {} }),
+    () => target,
+    () => {},
+  );
+  return () => save({ name: "Edit", node_id: target.id });
+}
+
+for (const version of ["legacy", "nodeDef"]) {
+  test(`#1847: save reads the fresh ${version} index and returns its exact library key`, async () => {
+    const entries = version === "legacy" ? { legacy: [] } : { byName: new Map() };
+    const def = { name: "SubgraphBlueprint.053de", display_name: "Edit" };
+    const save = publisher({
+      ...entries,
+      publish() {
+        if (entries.legacy) entries.legacy.push(def);
+        else entries.byName.set(def.name, def);
+      },
+    });
+    assert.deepEqual(await save(), { saved: { name: "Edit", type: def.name, from_node_id: 92 } });
+  });
+}
+
+test("#1847: refuse before publishing without a readable index or a verified selection", async () => {
+  const publish = () => assert.fail("nothing should be published");
+  await assert.rejects(publisher({ publish }), /Cannot read.*library/);
+  await assert.rejects(publisher({ byName: new Map(), select: false, publish }), /intended subgraph node 92/);
+});
+
+test("#1847: no new nodeDef definition still means unconfirmed, with no automatic retry", async () => {
+  let writes = 0;
+  const save = publisher({ byName: new Map(), publish() { writes++; } });
+  await assert.rejects(save, /could not confirm/);
+  assert.equal(writes, 1);
+});
+
 const site = src.slice(
   src.indexOf("const bareName = (d) => {"),
   src.indexOf("await store.publishSubgraph(finalName);"),
