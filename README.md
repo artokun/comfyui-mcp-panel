@@ -319,6 +319,23 @@ identical across providers.
   so changing it applies without a reconnect. The standalone orchestrator fallback
   remains 180s when no Panel value is supplied.
 
+### MiniMax H3 reference video
+
+With SageAttention active, long MiniMax H3 reference videos can abort
+ComfyUI during sampling. For agent runs on the standard
+`MiniMaxH3ReferenceToVideo` → `SamplerCustomAdvanced` → `VAEDecode` path,
+the panel uses PyTorch attention for the H3 model and video decoder.
+This also covers tiled decoding. The guard applies from 192 aligned frames
+(eight seconds) and a 1344 × 768 pixel budget, including the stock template's
+duration and resolution controls. It can increase render time.
+
+This requires the panel pack on the ComfyUI server. Manual runs, other
+models and unrecognized graph paths keep their existing backend. The
+guard leaves the workflow and server launch flags unchanged. For a custom
+path, select PyTorch attention at startup instead of SageAttention.
+If an illegal memory access has already occurred, restart ComfyUI before
+trying again.
+
 ## Security notes
 
 - The bridge binds to `127.0.0.1` only — nothing is reachable from your LAN.
