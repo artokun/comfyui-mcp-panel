@@ -156,6 +156,18 @@
       "what_does_this_app_do_what_do": "ماذا يفعل هذا التطبيق؟ وما معنى مدخلاته؟",
       "workflow_hidden": "🔒 سير العمل مخفي"
     },
+    "calliope": {
+      "about": "يحوّل Calliope فكرة قصة إلى فيلم مكتمل ويُصيّر كل لقطة باستخدام ComfyUI. يعمل وكيلك فيه معك من هذه المحادثة.",
+      "address": "عنوان Calliope",
+      "bad_address": "أدخل عنوان ويب، مثل {address}.",
+      "check_again": "التحقق مجددًا",
+      "checking": "جارٍ البحث عن Calliope…",
+      "get": "الحصول على Calliope",
+      "no_page": "يعمل Calliope على {address}، لكن صفحته لم تُفتح.",
+      "not_found": "لا يعمل Calliope على {address}.",
+      "tooltip": "Calliope — حوّل قصة إلى فيلم مع وكيلك، بتصيير ComfyUI.",
+      "wrong_version": "يعمل Calliope {version}، لكن هذا الإصدار لا يُفتح في اللوحة. احصل على إصدار اللوحة بدلًا منه."
+    },
     "civitai_ui": {
       "all": "الكل",
       "all_creators_search_or_pick_from_the": "كل المنشئين — ابحث، أو اختر من الأبرز",

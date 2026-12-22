@@ -1,0 +1,79 @@
+import { test, expect } from './fixtures/panelTest'
+import { routeWorktreeSource } from './fixtures/worktreeSource'
+
+const ADDRESS = 'http://127.0.0.1:8247'
+// The page side of Calliope's embed mode, reduced to its messages.
+const PAGE = `<!doctype html><h1>Film</h1><button>Draft</button><p id=got></p><script>
+  const host = new URLSearchParams(location.search).get('embed')
+  const send = (type, data) => parent.postMessage({ type: 'calliope:' + type, ...data }, host)
+  let context = { path: location.pathname }
+  addEventListener('message', (e) => {
+    got.textContent += e.data.type + ' ' + (e.data.review?.items[0].name ?? '') + ';'
+    if (e.data.type === 'calliope:navigate') {
+      context = { path: e.data.path, projectId: 3 }
+      send('context', { context })
+    }
+  })
+  document.querySelector('button').onclick = () => send('ask', { text: 'Draft the storyline.', context })
+  send('ready', { context })
+</script>`
+
+test('Calliope takes over the canvas area and works with the panel agent', async ({
+  panel, page, context, mockBridge
+}) => {
+  await page.setViewportSize({ width: 1400, height: 850 })
+  await routeWorktreeSource(context)
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+  let running = false
+  let called: any = null
+  await context.route('http://127.0.0.1:5173/**', (r) => r.abort())
+  await context.route(`${ADDRESS}/**`, (r) => {
+    if (!running) return r.abort()
+    const { pathname } = new URL(r.request().url())
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ headers })
+    if (pathname === '/api/health') return r.fulfill({ headers, json: { status: 'ok', version: '1.8.0', dry_run: false } })
+    if (pathname === '/api/host/tools') return r.fulfill({ headers, json: { protocol: 1, tools: [] } })
+    if (pathname === '/api/host/call') {
+      called = r.request().postDataJSON()
+      return r.fulfill({ headers, json: { ok: true, awaiting_review: true, review: {
+        kind: 'image', items: [{ id: 1, entity: 'character', name: 'Mara', prompt: 'red coat' }] } } })
+    }
+    return r.fulfill({ contentType: 'text/html', body: PAGE })
+  })
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+
+  const closed = await mockBridge.command('calliope', { action: 'state' })
+  expect(closed.error).toContain('not open')
+
+  await panel.root.locator('.cmcp-toolbar').getByText('Calliope', { exact: true }).click()
+  const drawer = page.locator('.cmcp-sidepanel')
+  await expect(drawer.getByText(`Calliope isn't running at ${ADDRESS}.`)).toBeVisible()
+  expect((await drawer.boundingBox())!.width).toBeLessThan(400)
+
+  running = true
+  const opened = await mockBridge.command('calliope', { action: 'open', path: '/project/3' })
+  expect(opened.result).toMatchObject({ ok: true, path: '/project/3', projectId: 3 })
+  const film = page.frameLocator('.cmcp-cal-frame')
+  await expect(film.locator('#got')).toContainText('calliope:theme')
+  // It reaches from the chat to the far edge, and the chat stays usable.
+  const box = (await page.locator('.cmcp-cal-frame').boundingBox())!
+  expect(box.width).toBeGreaterThan(900)
+  await expect(panel.root.locator('textarea').first()).toBeVisible()
+
+  const asked = mockBridge.waitForUserMessage()
+  await film.getByRole('button', { name: 'Draft' }).click()
+  const message = await asked
+  expect(message.text).toBe('In Calliope: Draft the storyline.')
+  expect(message.context).toContain('project 3). If you have a Calliope tool')
+
+  const render = await mockBridge.command('calliope', { action: 'call', tool: 'enqueue_asset_jobs' })
+  expect(called).toMatchObject({ tool: 'enqueue_asset_jobs', project_id: 3 })
+  expect(render.result).toMatchObject({ queued: false, shown: [{ name: 'Mara' }] })
+  await expect(film.locator('#got')).toContainText('calliope:review Mara')
+
+  await mockBridge.command('calliope', { action: 'close' })
+  await expect(page.locator('.cmcp-cal-frame')).toHaveCount(0)
+})

@@ -141,6 +141,18 @@
       "what_does_this_app_do_what_do": "이 앱은 무엇을 하나요? 입력값은 각각 무슨 의미인가요?",
       "workflow_hidden": "🔒 워크플로우 숨김"
     },
+    "calliope": {
+      "about": "Calliope는 이야기 아이디어를 완성된 영화로 만들고 각 장면을 ComfyUI로 렌더링합니다. 에이전트가 이 채팅에서 함께 작업합니다.",
+      "address": "Calliope 주소",
+      "bad_address": "{address} 같은 웹 주소를 입력하세요.",
+      "check_again": "다시 확인",
+      "checking": "Calliope를 찾는 중…",
+      "get": "Calliope 받기",
+      "no_page": "Calliope가 {address}에서 실행 중이지만 페이지가 열리지 않았습니다.",
+      "not_found": "Calliope가 {address}에서 실행되고 있지 않습니다.",
+      "tooltip": "Calliope — 에이전트와 함께 이야기를 영화로 만들고 ComfyUI로 렌더링합니다.",
+      "wrong_version": "Calliope {version}이(가) 실행 중이지만 이 버전은 패널에서 열 수 없습니다. 패널용 버전을 받으세요."
+    },
     "civitai_ui": {
       "all": "전체",
       "all_creators_search_or_pick_from_the": "모든 제작자 — 검색하거나 상위 목록에서 고르세요",

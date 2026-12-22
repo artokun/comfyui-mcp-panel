@@ -144,6 +144,18 @@
       "what_does_this_app_do_what_do": "این اپ چه کار می‌کند؟ ورودی‌هایش چه معنایی دارند؟",
       "workflow_hidden": "🔒 گردش‌کار پنهان است"
     },
+    "calliope": {
+      "about": "Calliope ایدهٔ داستان را به فیلمی کامل تبدیل می‌کند و هر نما را با ComfyUI رندر می‌کند. عامل شما از همین گفتگو همراه شما در آن کار می‌کند.",
+      "address": "نشانی Calliope",
+      "bad_address": "یک نشانی وب وارد کنید، مانند {address}.",
+      "check_again": "بررسی دوباره",
+      "checking": "در حال جستجوی Calliope…",
+      "get": "دریافت Calliope",
+      "no_page": "Calliope در {address} در حال اجراست، اما صفحهٔ آن باز نشد.",
+      "not_found": "Calliope در {address} در حال اجرا نیست.",
+      "tooltip": "Calliope — با عامل خود داستان را به فیلم تبدیل کنید، با رندر ComfyUI.",
+      "wrong_version": "Calliope {version} در حال اجراست، اما این نسخه در پنل باز نمی‌شود. نسخهٔ مخصوص پنل را دریافت کنید."
+    },
     "civitai_ui": {
       "all": "همه",
       "all_creators_search_or_pick_from_the": "همهٔ سازندگان — جست‌وجو کنید یا از میان برترین‌ها انتخاب کنید",

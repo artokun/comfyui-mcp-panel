@@ -147,6 +147,18 @@
       "what_does_this_app_do_what_do": "O que este app faz? O que significam as entradas dele?",
       "workflow_hidden": "🔒 Workflow oculto"
     },
+    "calliope": {
+      "about": "O Calliope transforma uma ideia de história em um filme e renderiza cada plano com o ComfyUI. Seu agente trabalha nele com você a partir deste chat.",
+      "address": "Endereço do Calliope",
+      "bad_address": "Digite um endereço web, por exemplo {address}.",
+      "check_again": "Verificar novamente",
+      "checking": "Procurando o Calliope…",
+      "get": "Obter o Calliope",
+      "no_page": "O Calliope está em execução em {address}, mas a página dele não abriu.",
+      "not_found": "O Calliope não está em execução em {address}.",
+      "tooltip": "Calliope — transforme uma história em filme com seu agente, renderizado pelo ComfyUI.",
+      "wrong_version": "O Calliope {version} está em execução, mas esta versão não abre no painel. Instale a versão do painel."
+    },
     "civitai_ui": {
       "all": "Todos",
       "all_creators_search_or_pick_from_the": "Todos os criadores — busque ou escolha entre os principais",

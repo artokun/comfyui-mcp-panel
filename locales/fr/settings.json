@@ -47,6 +47,10 @@
     "name": "Afficher RunPod / Local",
     "tooltip": "Affiche le bouton d'hôte RunPod / Local dans la barre d'outils — déployer, démarrer, arrêter ou connecter un pod GPU cloud, ou revenir en local. Activé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
   },
+  "comfyui-mcp_featureFlag_calliope": {
+    "name": "Afficher Calliope",
+    "tooltip": "Affiche le bouton Calliope dans la barre d'outils — une application qui transforme une histoire en vidéo, s'ouvre sur le canevas et travaille avec votre agent. Calliope s'installe séparément. Activé par défaut."
+  },
   "comfyui-mcp_chatMedia": {
     "name": "Médias générés dans le chat",
     "tooltip": "Affiche les images, vidéos et audios générés sous forme de cartes dans le chat. Désactivez pour garder le fil en texte seul ; l'agent reçoit toujours les sorties (y compris storyboards et cadres de fin). S'applique aux médias générés après le changement. Les cartes déjà présentes restent ; les cartes masquées ne sont pas enregistrées et ne réapparaissent pas après un rechargement."

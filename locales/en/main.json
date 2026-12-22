@@ -144,6 +144,18 @@
       "what_does_this_app_do_what_do": "What does this app do? What do its inputs mean?",
       "workflow_hidden": "🔒 Workflow hidden"
     },
+    "calliope": {
+      "about": "Calliope turns a story idea into a finished film and renders each shot with ComfyUI. Your agent works in it with you from this chat.",
+      "address": "Calliope address",
+      "bad_address": "Enter a web address, such as {address}.",
+      "check_again": "Check again",
+      "checking": "Looking for Calliope…",
+      "get": "Get Calliope",
+      "no_page": "Calliope is running at {address}, but its page didn't open.",
+      "not_found": "Calliope isn't running at {address}.",
+      "tooltip": "Calliope — turn a story into a film with your agent, rendered by ComfyUI.",
+      "wrong_version": "Calliope {version} is running, but this version can't open in the panel. Get the panel's version instead."
+    },
     "civitai_ui": {
       "all": "All",
       "all_creators_search_or_pick_from_the": "All creators — search, or pick from the top",

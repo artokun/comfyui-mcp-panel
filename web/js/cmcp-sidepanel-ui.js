@@ -25,6 +25,7 @@ import { createAppsContent } from "./cmcp-apps-ui.js";
 import { createTrainingContent } from "./cmcp-training-ui.js";
 import { createLocalContent } from "./cmcp-runpod-ui.js";
 import { createMediaContent } from "./cmcp-media-ui.js";
+import { createCalliopeContent } from "./cmcp-calliope-ui.js";
 import { tr } from "./lib/i18n.js";
 
 // key → content factory + tab presentation. Order = tab-bar order.
@@ -40,6 +41,7 @@ const TABS = [
   { key: "training", get label() { return tr("sidepanel_ui.training", "Training"); }, icon: "pi-bolt", factory: createTrainingContent },
   { key: "local", get label() { return tr("start.cloud", "Cloud"); }, icon: "pi-server", factory: createLocalContent },
   { key: "media", get label() { return tr("sidepanel_ui.media", "Media"); }, icon: "pi-images", factory: createMediaContent },
+  { key: "calliope", get label() { return "Calliope"; }, icon: "pi-video", factory: createCalliopeContent },
 ];
 // Legacy per-surface alias classes applied to the modal while that tab is active.
 const ALIAS = { civitai: "cmcp-civitai-modal", training: "cmcp-tr-modal", apps: "cmcp-apps-modal", media: "cmcp-media-modal" };
@@ -63,6 +65,9 @@ function injectCss() {
   .cmcp-cv-tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
   .cmcp-sp-title { margin-inline-end: auto; font-weight: 600; font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.1538); color: var(--p-text-color, #fafafa); padding: 0 .25rem; }
   .cmcp-cv-overlay:not(.cmcp-docked) .cmcp-sp-wide { display: none; }
+  /* An app that fills the canvas area brings its own header; only the close button stays, over it. */
+  .cmcp-docked .cmcp-sp-fills > .cmcp-cv-head { position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 1; border: 0; padding: .55rem .7rem; }
+  .cmcp-docked .cmcp-sp-fills :is(.cmcp-sp-title, .cmcp-sp-wide) { display: none; }
   .cmcp-cv-tab { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .55rem;
     border-radius: 8px; border: 1px solid transparent; background: transparent;
     color: var(--p-text-muted-color, #a1a1aa); cursor: pointer; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9846); }
@@ -129,6 +134,7 @@ const el = (tag, cls, txt) => {
 const DOCK_SLIDE_OUT_MS = 240;
 const DRAWER_WIDTH = 380;
 const DRAWER_WIDE = 760;
+const CALLIOPE_CLOSED = 'Calliope is not open. Use action "open" first.';
 function slideOutThenRemove(overlay) {
   const docked = overlay.classList.contains("cmcp-docked");
   overlay.style.pointerEvents = "none";
@@ -247,7 +253,11 @@ export function openSidePanel(ctx = {}, opts = {}) {
     overlay.style.display = "";
     if (geo?.status === "docked" && window.innerWidth >= 900) {
       overlay.classList.add("cmcp-docked");
-      const spare = Math.max(0, window.innerWidth - geo.left - geo.right - (wide ? DRAWER_WIDE : DRAWER_WIDTH));
+      // A whole app, such as Calliope, takes the canvas area instead of a drawer.
+      const fills = contents.get(activeKey)?.fillsCanvas?.() === true;
+      modal.classList.toggle("cmcp-sp-fills", fills);
+      const width = fills ? Infinity : wide ? DRAWER_WIDE : DRAWER_WIDTH;
+      const spare = Math.max(0, window.innerWidth - geo.left - geo.right - width);
       const paneOnLeft = geo.left >= geo.right;
       if (paneOnLeft) geo.right += spare; else geo.left += spare;
       modal.style.left = `${Math.round(geo.left)}px`;
@@ -457,10 +467,19 @@ export function openSidePanel(ctx = {}, opts = {}) {
     close: closeResident,
   };
 
+  const calliope = {
+    getState: () => _driveOf("calliope", CALLIOPE_CLOSED, "getState", []),
+    navigate: (path) => _driveOf("calliope", CALLIOPE_CLOSED, "navigate", [path]),
+    listTools: (o) => _driveOf("calliope", CALLIOPE_CLOSED, "listTools", [o]),
+    call: (o) => _driveOf("calliope", CALLIOPE_CLOSED, "call", [o]),
+  };
+
   return {
     close,
     isOpen: () => isOpen,
     activeTab: () => activeKey,
+    // What the agent should know about the tool on screen when the user writes.
+    chatContext: () => (isOpen ? contents.get(activeKey)?.chatContext?.() ?? null : null),
     isDocked: () => shell.isDocked(),
     setDocked,
     readCivitai,
@@ -471,5 +490,6 @@ export function openSidePanel(ctx = {}, opts = {}) {
     switchTab: (key, reseed) => { activate(key, { reseed }); return { tab: activeKey }; },
     civitai,
     training,
+    calliope,
   };
 }

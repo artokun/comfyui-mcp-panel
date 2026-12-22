@@ -144,6 +144,18 @@
       "what_does_this_app_do_what_do": "Bu uygulama ne yapıyor? Girişleri ne anlama geliyor?",
       "workflow_hidden": "🔒 İş akışı gizli"
     },
+    "calliope": {
+      "about": "Calliope bir hikâye fikrini bitmiş bir filme dönüştürür ve her çekimi ComfyUI ile işler. Ajanınız bu sohbetten sizinle birlikte Calliope'de çalışır.",
+      "address": "Calliope adresi",
+      "bad_address": "Bir web adresi girin, örneğin {address}.",
+      "check_again": "Tekrar kontrol et",
+      "checking": "Calliope aranıyor…",
+      "get": "Calliope'yi edinin",
+      "no_page": "Calliope {address} adresinde çalışıyor ama sayfası açılmadı.",
+      "not_found": "Calliope {address} adresinde çalışmıyor.",
+      "tooltip": "Calliope — ajanınızla bir hikâyeyi filme dönüştürün, ComfyUI ile işlenir.",
+      "wrong_version": "Calliope {version} çalışıyor ama bu sürüm panelde açılamıyor. Bunun yerine panelin sürümünü edinin."
+    },
     "civitai_ui": {
       "all": "Tümü",
       "all_creators_search_or_pick_from_the": "Tüm üreticiler — arayın ya da en üstten seçin",

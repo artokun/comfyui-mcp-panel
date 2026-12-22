@@ -150,6 +150,18 @@
       "what_does_this_app_do_what_do": "Что делает это приложение? Что означают его входы?",
       "workflow_hidden": "🔒 Воркфлоу скрыт"
     },
+    "calliope": {
+      "about": "Calliope превращает идею истории в готовый фильм и рендерит каждый кадр в ComfyUI. Ваш агент работает в нём вместе с вами из этого чата.",
+      "address": "Адрес Calliope",
+      "bad_address": "Введите веб-адрес, например {address}.",
+      "check_again": "Проверить снова",
+      "checking": "Поиск Calliope…",
+      "get": "Получить Calliope",
+      "no_page": "Calliope работает по адресу {address}, но его страница не открылась.",
+      "not_found": "Calliope не запущен по адресу {address}.",
+      "tooltip": "Calliope — превратите историю в фильм вместе с агентом, рендеринг выполняет ComfyUI.",
+      "wrong_version": "Calliope {version} запущен, но эта версия не открывается в панели. Установите версию для панели."
+    },
     "civitai_ui": {
       "all": "Все",
       "all_creators_search_or_pick_from_the": "Все авторы — найдите или выберите из топа",
