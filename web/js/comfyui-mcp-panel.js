@@ -10864,6 +10864,31 @@ function tryHealStaleRootWorkflowIdentity() {
   }
 }
 
+// #817: the store can announce a saved tab before the canvas shows it.
+// Only the dispatch of a classified read may wait. Never change a tag or
+// replay a command here. All save, reload, UUID and canvas checks run later.
+async function waitForSwitchedCanvasRead() {
+  const target = activeWorkflowRef();
+  const uuid = workflowObjectUuid(target);
+  const path = savedWorkflowPath(target);
+  if (!path || !uuid || !sameWorkflowObject(target, currentWorkflowRef)) return;
+
+  for (const ms of [20, 40, 80, 160, 240, 320, 400, 500]) {
+    if (staleRootHealDeadline <= monotonicNow()) return;
+    const rootGraph = app.rootGraph ?? app.graph;
+    if (!graphRootWorkflowUuidMismatches({ rootGraph, activeWorkflowUuid: uuid })) return;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    const active = activeWorkflowRef();
+    if (
+      !sameWorkflowObject(active, target) ||
+      savedWorkflowPath(active) !== path ||
+      workflowObjectUuid(active) !== uuid
+    ) {
+      throw new Error("The workflow switched again while waiting for the canvas. Read the active workflow again.");
+    }
+  }
+}
+
 /**
  * Write the panel-owned workflow-identity tag onto a root graph and record its
  * owner. One shared writer so the binding guard's rebind heal (#545/#557/#565)
@@ -30807,6 +30832,14 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           } else {
             const executor = GRAPH_TOOL_EXECUTORS[msg.cmd];
             if (!executor) throw new Error(`Unknown command "${msg.cmd}"`);
+            if (
+              staleRootHealDeadline > monotonicNow() &&
+              !graphCommandMayMutateWorkflow(msg.cmd) &&
+              !commandIsCanvasIndependent(msg.cmd) &&
+              !activeWorkflowReloadGuard()
+            ) {
+              await waitForSwitchedCanvasRead();
+            }
             // #442 / codex — the panel is mid switch-and-reload of a workflow. Running now
             // would either be overwritten by the incoming graph, or land during the change
             // tracker's re-baseline and be recorded as CLEAN — after which a later
