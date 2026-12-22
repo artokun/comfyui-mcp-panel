@@ -39712,6 +39712,12 @@ function buildPanel() {
     const unregister = cardScope == null ? () => {} : registerInteractiveCard({
       paintedOnSocketId: cardScope.socketId,
       paintedOnScope: cardScope,
+      askId: msg.ask_id,
+      supersede: () => {
+        if (done || abandoned) return;
+        abandon();
+        card.remove();
+      },
       retire: () =>
         retireInteractiveCard(card, {
           alreadyAnswered: () => done,
@@ -39776,6 +39782,29 @@ function buildPanel() {
     const record = { paintedOnSocketId: null, paintedOnScope: null, ...entry };
     liveInteractiveCards.add(record);
     return () => liveInteractiveCards.delete(record);
+  }
+
+  // A retry can replace its own expired question. The sender names the old
+  // ask_id explicitly. Never infer ownership from a shared header or URL.
+  function supersedeQuestion(msg, scope) {
+    const previousId = msg.supersedes_ask_id;
+    if (typeof previousId !== "string" || !previousId ||
+        typeof msg.ask_id !== "string" || !msg.ask_id || msg.ask_id === previousId) return;
+    for (const record of liveInteractiveCards) {
+      if (record.askId !== previousId || !record.supersede) continue;
+      const source = record.paintedOnScope;
+      const sameSocket = scope?.socketId != null && scope.socketId === record.paintedOnSocketId &&
+        !!scope.url && scope.url === source?.url && (scope.epoch == null || source.epoch == null);
+      if (!sameSocket && !sameBridgeSession({
+        sourceUrl: source?.url,
+        sourceEpoch: source?.epoch,
+        targetUrl: scope?.url,
+        targetEpoch: scope?.epoch,
+      })) continue;
+      liveInteractiveCards.delete(record);
+      record.supersede();
+      return;
+    }
   }
 
   /**
@@ -42412,6 +42441,7 @@ function buildPanel() {
       // whose `turn:working` is discarded by the stale-working guard no longer
       // reaches the classifier with a null owner.
       fenceInteractiveCard("ask_user");
+      supersedeQuestion(msg, cardScope);
       if (interactiveCardWouldDuplicate(cardScope)) return Promise.resolve(INTERACTIVE_ABANDONED);
       const p = paintQuestion(msg, cardScope);
       bumpThinking();

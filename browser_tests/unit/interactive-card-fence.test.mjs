@@ -428,6 +428,7 @@ function buildHandlers() {
     // This harness extracts the fence and host callbacks without the full card registry;
     // the registry's duplicate guard is covered by stale-interactive-card.test.mjs.
     const interactiveCardWouldDuplicate = () => false;
+    const supersedeQuestion = () => {};
     ${fenceMatch[0]}
     const host = {
       ${onAskSrc}
@@ -580,6 +581,7 @@ function buildLifecycle() {
     // This harness extracts the fence and host callbacks without the full card registry;
     // the registry's duplicate guard is covered by stale-interactive-card.test.mjs.
     const interactiveCardWouldDuplicate = () => false;
+    const supersedeQuestion = () => {};
     let lastAgentGraph = null, lastAgentGraphKey = null, lastAgentGraphEpoch = null, sessionEpoch = 0;
     const completeDedicatedWorkflowSessionSwap = () => {};
     const settlePendingDedicatedWorkflowSwapAfterCancellation = () => {};
