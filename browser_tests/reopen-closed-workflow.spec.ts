@@ -21,12 +21,15 @@
  */
 import { test, expect, deleteSavedWorkflow } from './fixtures/panelTest'
 import { claimFreshCanvas, settleCanvas } from './fixtures/canvasIdentity'
+import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 test('a saved workflow reopens after its tab was closed', async ({
   page,
+  context,
   panel,
   mockBridge
 }) => {
+  await routeWorktreeSource(context)
   await panel.goto()
   await panel.setBridgeUrl(mockBridge.url)
   await panel.openSidebar()
@@ -96,6 +99,11 @@ test('a saved workflow reopens after its tab was closed', async ({
     expect(openPaths, 'and it must be listed as OPEN, not active-but-closed').toContain(
       savedPath
     )
+    // Opening the saved file must not create unsaved changes of its own.
+    const closedAgain = await mockBridge.command('workflow_close', {
+      workflow_uuid: after.result.active.workflow_uuid
+    })
+    expect(closedAgain.ok, closedAgain.error).toBe(true)
   } finally {
     await deleteSavedWorkflow(page, savedName)
   }

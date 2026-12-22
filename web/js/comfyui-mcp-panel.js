@@ -25155,12 +25155,18 @@ const GRAPH_TOOL_EXECUTORS = {
                 // captures members off the workflow-service alias `s` with an unanchored
                 // `s\.` pattern, so `canvas.graph` reads to it as a new workflow-SERVICE
                 // dependency. This is a LiteGraph canvas, not the workflow service.
-                for (const graph of [app?.rootGraph, app?.graph, canvasView?.graph]) {
+                const removeProof = (graph) => {
                   const meta = graph?.extra?.[WORKFLOW_META_NAMESPACE];
                   if (meta && typeof meta === "object" && meta[OPEN_PROOF_FIELD] === openProofMarker) {
                     delete meta[OPEN_PROOF_FIELD];
                   }
-                }
+                };
+                for (const graph of [app?.rootGraph, app?.graph, canvasView?.graph]) removeProof(graph);
+                // 1.43 clones the repaint payload into activeState and has no
+                // captureCanvasState. On a clean open reset() would copy this
+                // attempt's marker into the saved baseline, making an ordinary
+                // close report a change the user never made.
+                if (!wasDirty && !rebindFailed) removeProof(target.changeTracker?.activeState);
               } catch {
                 /* cosmetic only — a leftover marker cannot make a later proof pass, because
                    every attempt mints a fresh one and requires an exact match */
