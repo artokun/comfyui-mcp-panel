@@ -419,6 +419,11 @@ export class MockBridge {
     const uuid = await this.activeWorkflowUuid()
     return this.sendCommand(cmd, uuid ? { ...args, workflow_uuid: uuid } : args, timeoutMs)
   }
+  /** Simulate a transient transport drop while the bridge keeps listening. */
+  disconnectClients(): void {
+    for (const socket of this.sockets) socket.terminate()
+  }
+
   /** Close all sockets and the server. */
   async close(): Promise<void> {
     for (const s of this.sockets) {

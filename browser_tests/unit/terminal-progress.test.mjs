@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guardTerminalProgress } from "../../web/js/lib/terminal-progress.js";
+import { guardTerminalProgress, reconcileIdleProgress } from "../../web/js/lib/terminal-progress.js";
 
 function fixture() {
   const frames = [];
@@ -68,4 +68,94 @@ test("#2179 filtering is installed once per API, bounded and independent across 
   for (let id = 0; id < 256; id++) api.dispatchCustomEvent("execution_success", { prompt_id: String(id) });
   assert.equal(api.dispatchCustomEvent("progress", job), false);
   assert.equal(api.dispatchCustomEvent("progress", { prompt_id: "255" }), true);
+});
+
+const empty = { queue_running: [], queue_pending: [] };
+const reply = (queue = empty) => ({ ok: true, json: async () => queue });
+
+function idleProbe() {
+  const { api, frames } = fixture();
+  const store = {
+    activeJobId: "p",
+    clears: 0,
+    clearActiveJobIfStale(active) {
+      assert.deepEqual(active, new Set());
+      this.clears++;
+      this.activeJobId = null;
+    },
+  };
+  const requests = [];
+  api.fetchApi = (path, opts) => new Promise(resolve => requests.push({ path, opts, resolve }));
+  const check = (read = () => store) => reconcileIdleProgress(api, read);
+  return { api, frames, store, requests, check };
+}
+
+test("#2272 only a confirmed idle queue retires the badge and rejects its later frames", async () => {
+  const { api, frames, store, requests, check } = idleProbe();
+  const result = check();
+  assert.equal(requests.length, 1);
+  const { path, opts, resolve } = requests[0];
+  assert.equal(path, "/queue");
+  assert.equal(opts.cache, "no-store");
+  assert.ok(opts.signal instanceof AbortSignal);
+  resolve(reply());
+  await result;
+  assert.equal(store.clears, 1);
+  assert.deepEqual(frames, [], "no invented completion or interruption");
+  assert.equal(api.dispatchCustomEvent("progress_state", late), true);
+  assert.equal(api.dispatchCustomEvent("progress", { prompt_id: "next" }), false);
+  await check();
+  assert.equal(requests.length, 1, "idle store needs no probe");
+});
+
+test("#2272 malformed, unavailable and nonempty queues cannot clear or suppress progress", async () => {
+  for (const response of [
+    null, { ...reply(), ok: false }, { ok: true, json: () => { throw Error("malformed"); } },
+    reply(null), reply({}), reply({ queue_running: [] }), reply({ queue_pending: [] }),
+    reply({ ...empty, queue_running: {} }), reply({ ...empty, queue_pending: "[]" }),
+    reply({ ...empty, queue_running: [[0, "p"]] }), reply({ ...empty, queue_pending: [[1, "q"]] }),
+  ]) {
+    const { api, store, requests, check } = idleProbe();
+    const result = check();
+    requests[0].resolve(response);
+    await result;
+    assert.equal(store.clears, 0);
+    assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+  }
+});
+
+test("#2272 stale queue reads cannot clear a newer job, store, socket or probe", async () => {
+  for (const race of ["start", "reconnecting", "reconnected", "job", "store", "probe"]) {
+    const { api, store, requests, check } = idleProbe();
+    let current = store;
+    const result = check(() => current);
+    if (race === "start") api.dispatchCustomEvent("execution_start", job);
+    if (race.startsWith("reconnect")) api.dispatchCustomEvent(race);
+    if (race === "job") store.activeJobId = "q";
+    if (race === "store") current = { ...store };
+    if (race === "probe") {
+      const next = check();
+      requests[1].resolve(reply({ ...empty, queue_running: [[0, "p"]] }));
+      await next;
+    }
+    requests[0].resolve(reply());
+    await result;
+    assert.equal(store.clears, 0, race);
+    assert.equal(current.clears, 0, race);
+    assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+  }
+});
+
+test("#2272 unsupported stores and failed reads leave native progress alone", async () => {
+  const { api, store, requests, check } = idleProbe();
+  await check(() => null);
+  await check(() => ({ activeJobId: "p" }));
+  await check(() => { throw Error("no store"); });
+  assert.equal(requests.length, 0);
+  api.fetchApi = async () => { throw Error("offline"); };
+  await check();
+  store.clearActiveJobIfStale = () => { throw Error("incompatible"); };
+  api.fetchApi = async () => reply();
+  await check();
+  assert.equal(api.dispatchCustomEvent("progress_state", late), false);
 });

@@ -928,7 +928,7 @@ import {
   runBoundedWorkflowSave,
   workflowSaveTimeoutObservation,
 } from "./lib/workflow-save-budget.js";
-import { guardTerminalProgress } from "./lib/terminal-progress.js";
+import { guardTerminalProgress, reconcileIdleProgress } from "./lib/terminal-progress.js";
 import { createRunCompletionTracker, NO_PROMPT_KEY } from "./lib/run-completion.js";
 import { createRunCompletionFlushHandler } from "./lib/run-completion-delivery.js";
 import {
@@ -42267,6 +42267,9 @@ function buildPanel() {
         if (bridgeWasDown) {
           bridgeWasDown = false;
           void reconcileRunsAfterReconnect();
+          // #2272 A bridge reconnect can miss a terminal event even with no
+          // pending receipts. Do not wait for a long history sweep to finish.
+          void reconcileIdleProgress(api, () => getPiniaStore("execution"));
         }
         resetAutoReclaim();
         clearSoftReloadGuard();
