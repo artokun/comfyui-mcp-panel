@@ -4,13 +4,15 @@
  * A thrown fetch ("Failed to fetch") is indistinguishable from a reset while
  * reading the 200. The panel used to stop there: no prompt_id, and no honest
  * "safe to retry". This module stamps a client-generated id onto extra_data
- * BEFORE the request leaves, then reconciles that id (or, for a scoped run, the
- * unique queue-position mark) against GET /queue and GET /history.
+ * BEFORE the request leaves, then reconciles that id against GET /queue and
+ * GET /history. A queue position alone is insufficient.
  *
  * extra_data is NOT extra_pnginfo: the token is a sibling so saved images do
  * not embed it. Unknown extra_data keys are stored verbatim by ComfyUI and
  * come back on the queue tuple `[number, prompt_id, prompt, extra_data, outputs]`.
  */
+
+import { withTimeout } from "./bounded-step.js";
 
 export const DISPATCH_ID_FIELD = "cmcp_dispatch_id";
 
@@ -212,9 +214,9 @@ export function matchDispatchPromptIds({ queueJson, historyJson, dispatchId, que
   return { status: "unknown", reason: "unreadable_queue_or_history" };
 }
 
-async function readJson(fetchApi, route) {
+async function readJson(fetchApi, route, options) {
   try {
-    const res = await fetchApi(route);
+    const res = await fetchApi(route, options);
     if (!res) return undefined;
     // A FAILED endpoint is not evidence of an empty one. A 500 /history whose body
     // happens to be JSON (`{error: ...}`) used to read as a valid, empty history
@@ -278,4 +280,80 @@ export async function recoverPromptIdAfterDispatch({
     if (last.status === "recovered") return last;
   }
   return last;
+}
+
+// #2071. An accepted POST can stay pending in the browser even after the
+// render finishes. Read the server's dispatch stamps while waiting. A miss,
+// a queue position, or an unrelated render can never settle a pending POST.
+// One read pair per run, including when several batch items are in flight.
+export function createPendingPromptWatch(fetchApi, {
+  delays = [1000, 2000, 3000, 6000, 12000, 18000],
+  readMs = 1500,
+} = {}) {
+  const pending = new Map();
+  let timer = null;
+  let active = null;
+
+  function schedule() {
+    if (!pending.size || timer != null || active) return;
+    const round = Math.min(...Array.from(pending.values(), entry => entry.round));
+    timer = setTimeout(probe, delays[round]);
+    timer?.unref?.();
+  }
+
+  async function probe() {
+    timer = null;
+    // A background tab can resume long after the receipt handoff expired.
+    for (const [id, entry] of pending) {
+      if (Date.now() >= entry.expires) pending.delete(id);
+    }
+    if (!pending.size) return;
+    const snapshot = [...pending];
+    const controller = new AbortController();
+    active = controller;
+    const options = { method: "GET", cache: "no-store", signal: controller.signal };
+    try {
+      // An unreadable endpoint must not hide positive proof from the other.
+      // Never pull an unbounded history or cancel the original submission.
+      const get = route => withTimeout(readJson(fetchApi, route, options), readMs, () => undefined);
+      const [queueJson, historyJson] = await Promise.all([get("/queue"), get("/history?max_items=16")]);
+      for (const [dispatchId, entry] of snapshot) {
+        if (pending.get(dispatchId) !== entry) continue;
+        if (Date.now() >= entry.expires) {
+          pending.delete(dispatchId);
+          continue;
+        }
+        const result = matchDispatchPromptIds({ queueJson, historyJson, dispatchId });
+        if (result.status === "recovered") {
+          pending.delete(dispatchId);
+          try {
+            entry.onReceipt(result.promptId);
+          } catch {
+            // One observer must not prevent the next receipt.
+          }
+        } else if (result.reason === "multiple_dispatch_id_matches" || ++entry.round >= delays.length) {
+          // Ambiguity must not turn into a success when one row ages out.
+          pending.delete(dispatchId);
+        }
+      }
+    } finally {
+      controller.abort();
+      active = null;
+      schedule();
+    }
+  }
+
+  return function watch(dispatchId, onReceipt) {
+    const entry = { onReceipt, round: 0, expires: Date.now() + 60_000 };
+    pending.set(dispatchId, entry);
+    schedule();
+    return () => {
+      if (pending.get(dispatchId) !== entry) return;
+      pending.delete(dispatchId);
+      if (pending.size) return;
+      clearTimeout(timer);
+      timer = null;
+      active?.abort();
+    };
+  };
 }

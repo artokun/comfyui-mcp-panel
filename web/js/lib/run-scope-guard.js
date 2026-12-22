@@ -38,6 +38,7 @@ import { installQueuePromptScopeAdapter } from "./queue-prompt-scope-adapter.js"
 // #2203 — a thrown /prompt fetch can still have been accepted. Stamp a client
 // dispatch id onto extra_data and reconcile it against /queue + /history.
 import {
+  createPendingPromptWatch,
   mintDispatchId,
   promptIdFromQueueRow,
   queueNumberFromRow,
@@ -1968,6 +1969,9 @@ export function createScopedRunGuard({
   const expected = (execIds ?? []).map(String);
   const maxBatch = Math.max(1, Math.floor(Number(batch)) || 1);
   const state = { observed: 0, repaired: 0, rejected: 0, refused: 0, overrun: 0, overrunError: null, inFlight: 0, indeterminate: 0, closed: false, retired: false, dropped: null, droppedReason: null, droppedBody: null, failed: null, repairedFromKeys: null, prunedRetry: null };
+  const watch = createPendingPromptWatch(origFetchApi);
+  let finishQueueWait;
+  const queueWaitDone = new Promise(resolve => { finishQueueWait = resolve; });
   const waiters = new Set();
   const notify = () => {
     for (const fire of [...waiters]) fire();
@@ -2104,15 +2108,27 @@ export function createScopedRunGuard({
           queueMark,
           ...(recoverDelayMs === undefined ? {} : { delayMs: recoverDelayMs }),
         });
-      const applyRecovered = (recovered) => {
-        if (recovered?.status !== "recovered") return false;
+      // #2071. Account for each POST exactly once. A positive match may
+      // arrive before the original HTTP response or after the command has
+      // returned. The latter still reaches the existing run_receipt handoff.
+      let accepted = false;
+      const accept = id => {
+        if (accepted) return;
+        accepted = true;
+        stopWatching();
+        state.inFlight--;
+        state.observed++;
         try {
-          onPromptId?.(recovered.promptId);
+          onPromptId?.(id);
         } catch {
-          /* capture must not hide the original fetch outcome */
+          // Receipt delivery must not change the queue outcome.
         }
-        return true;
+        notify();
       };
+      const stopWatching = watch(dispatchId, id => {
+        accept(id);
+        if (state.observed === maxBatch) finishQueueWait();
+      });
       let res;
       try {
         res = await origFetchApi(route, forwardOptions);
@@ -2124,7 +2140,7 @@ export function createScopedRunGuard({
         // Null for every other outcome, including an accepted prompt: a run ComfyUI
         // takes never reaches a second post, and the response below is the first one.
         const retry = await prunedRetryForRejection(res, forwardOptions?.body, expected);
-        if (retry) {
+        if (retry && !accepted) {
           // Record BEFORE the post, so a retry that throws is still disclosed as having
           // been attempted rather than vanishing into the dispatch-failure message.
           state.prunedRetry = { namedNode: retry.namedNode, removed: retry.removed };
@@ -2135,18 +2151,14 @@ export function createScopedRunGuard({
           res = await origFetchApi(route, retryOptions);
         }
       } catch (err) {
-        // INDETERMINATE, not "never arrived" (codex gate r6) — unless #2203
-        // reconciles the stamped dispatch id against queue/history. A unique
-        // match is an acceptance receipt; a well-formed miss is safe to retry;
-        // anything else stays unknown, because a throw after ComfyUI queued is
-        // indistinguishable from one before the request left.
+        stopWatching();
+        if (accepted) throw err;
         const recovered = await recoverLostReceipt();
-        state.inFlight--;
-        if (applyRecovered(recovered)) {
-          state.observed++;
-          notify();
+        if (recovered.status === "recovered") {
+          accept(recovered.promptId);
           throw err;
         }
+        state.inFlight--;
         if (recovered.status === "absent") {
           if (state.failed == null) {
             state.failed = scopeDispatchAbsentError({
@@ -2171,27 +2183,25 @@ export function createScopedRunGuard({
         notify();
         throw err; // the frontend sees exactly the failure it would have seen
       }
+      if (accepted) return res;
       const verdict = await classifyRunResponse(res, {
-        onRejection,
-        onPromptId,
+        onRejection: rejection => { if (!accepted) onRejection?.(rejection); },
+        onPromptId: accept,
         onAcceptedNodeErrors,
       });
-      // The request DID leave, so the reservation is now settled into a
-      // definite outcome. A malformed response keeps the slot consumed on
-      // purpose: the post reached ComfyUI and MAY have queued, and re-forwarding
-      // on that uncertainty is how a branch gets rendered twice. "Could not
-      // determine whether it queued" is not "determined it did not" — unless
-      // queue/history then produces a unique dispatch-id match (#2203).
-      state.inFlight--;
-      if (verdict === "accepted") {
-        state.observed++;
-      } else if (verdict === "rejected") {
+      stopWatching();
+      if (accepted) return res;
+      if (verdict === "rejected") {
+        state.inFlight--;
         state.rejected++;
       } else {
         const recovered = await recoverLostReceipt();
-        if (applyRecovered(recovered)) {
-          state.observed++;
-        } else if (recovered.status === "absent") {
+        if (recovered.status === "recovered") {
+          accept(recovered.promptId);
+          return res;
+        }
+        state.inFlight--;
+        if (recovered.status === "absent") {
           if (state.failed == null) {
             state.failed = scopeDispatchAbsentError({
               toNodeId,
@@ -2291,14 +2301,19 @@ export function createScopedRunGuard({
     return SCOPE_DROPPED_RESPONSE();
   };
   guard.state = state;
+  guard.queueWaitDone = queueWaitDone;
   // Called by the orchestration when it RETURNS: from here on this run has an
   // answer, and no further post of it may execute.
   guard.close = () => {
     state.closed = true;
+    // Release the temporary queueItems.push wrapper if the frontend
+    // never returns. This does not stop the late receipt handoff.
+    finishQueueWait();
   };
   // A shape retry retires only its own attempt. Other runs stay protected.
   guard.retire = () => {
     state.retired = true;
+    finishQueueWait();
   };
   // Verdict = the run reached a TERMINAL state: the whole batch verified, a
   // genuine server rejection arrived, a dispatch failure occurred (r6), or a
@@ -2837,7 +2852,12 @@ export async function dispatchScopedRun({
       // non-Error throws retain their existing identity.
       const queued = await boundedStep(
         withScopedQueueItemTargets(app, { queueMark: mark, execIds }, () =>
-          invokeQueuePromptWithBrowserStack(app, mark, batch, scopeArg),
+          Promise.race([
+            invokeQueuePromptWithBrowserStack(app, mark, batch, scopeArg),
+            // A confirmed batch need not wait for a stalled HTTP response.
+            // The frontend keeps its own response promise and normal callbacks.
+            guard.queueWaitDone,
+          ]),
         ),
         boundedBy(attemptMs),
       );
@@ -2848,7 +2868,13 @@ export async function dispatchScopedRun({
         // frontend's processor was busy and will serialize/post the item
         // LATER. Keep the guard installed and wait for the WHOLE batch to be
         // accounted (r5: never dispatched on a partial count), or the timeout.
-        await guard.waitForVerdict(attemptMs);
+        await guard.waitForVerdict(hasBudget ? boundedBy(attemptMs) : attemptMs);
+      }
+      if (!guard.verdictReached() && guard.state.inFlight > 0 && hasBudget) {
+        // The scope was already present on a real POST. No incompatible
+        // argument shapes remain to try. Give that POST the remaining
+        // command budget to produce an exact receipt or explicit rejection.
+        await guard.waitForVerdict(budget.bounded());
       }
       if (!guard.verdictReached()) {
         // GIVE-UP. The guard stays (that is now the default — the finally only
