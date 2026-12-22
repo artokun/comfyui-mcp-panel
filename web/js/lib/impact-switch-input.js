@@ -14,10 +14,12 @@ const isBranch = (slot) => /^input[1-9]\d*$/.test(slot?.name ?? "");
 // on every open changes the workflow and eventually prevents verification.
 // Only skip a notification proved to be that same saved, installed input.
 export function isRestoredSwitchBranch(node, saved, [direction, index, connected, link]) {
-  if (saved?.type !== "ImpactSwitch" || direction !== 1 || connected !== true ||
-      link?.id == null || link.target_slot !== index || node?.id == null ||
-      String(node.id) !== String(saved.id) || String(link.target_id) !== String(node.id)) return false;
-  const input = saved.inputs?.[index];
+  if (saved?.type !== "ImpactSwitch" || !Array.isArray(saved.inputs)) return false;
+  if (direction !== 1 || connected !== true || !Number.isInteger(index) || index < 0) return false;
+  if (link?.id == null || link.target_slot !== index || node?.id == null || saved.id == null ||
+      link.target_id == null || String(node.id) !== String(saved.id) ||
+      String(link.target_id) !== String(node.id)) return false;
+  const input = saved.inputs[index];
   const live = node.inputs?.[index];
   return isBranch(input) && input.link === link.id && live?.link === link.id &&
     live.name === input.name && saved.inputs.some(s => isBranch(s) && s.link == null);
@@ -28,7 +30,7 @@ export function withStableSwitchInput(node, index, edit) {
   const inputs = node.inputs;
   const input = inputs?.[index];
   const previous = node.onConnectionsChange;
-  if (!isBranch(input) || typeof previous !== "function") return edit();
+  if (!Array.isArray(inputs) || !isBranch(input) || typeof previous !== "function") return edit();
   if (input.link == null && !inputs.slice(index + 1).some(isBranch)) return edit();
 
   const own = Object.getOwnPropertyDescriptor(node, "onConnectionsChange");

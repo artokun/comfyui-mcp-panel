@@ -420,6 +420,30 @@ function nodeToNodeFixture(afterWrite) {
   return { graph, src, dst, executors: buildExecutors(graph) };
 }
 
+test("only the edited ImpactSwitch socket is held, even when an unrelated hook throws", () => {
+  const calls = [];
+  const proto = { onConnectionsChange(dir, slot) {
+    calls.push([dir, slot]);
+    if (dir === 2) throw new Error("real output error");
+  } };
+  const node = Object.assign(Object.create(proto), {
+    type: "ImpactSwitch", id: "14",
+    inputs: [{ name: "input1", link: null }, { name: "input2", link: null }],
+  });
+  const send = (dir, slot, id = 14) =>
+    node.onConnectionsChange(dir, slot, true, { target_id: id, target_slot: slot });
+  assert.throws(() => withStableSwitchInput(node, 0, () => {
+    send(1, 0);
+    send(1, 1);
+    send(1, 0, 15);
+    send(2, 0);
+  }), /real output error/);
+  assert.equal(Object.hasOwn(node, "onConnectionsChange"), false);
+  assert.deepEqual(calls, [[1, 1], [1, 0], [2, 0]]);
+  withStableSwitchInput(node, 1, () => send(1, 1));
+  assert.equal(calls.length, 4, "the last empty input still grows a new branch");
+});
+
 for (const slot of [0, 3]) {
   test(`ImpactSwitch replacement preserves the branch after input${slot === 0 ? 1 : 2}`, () => {
     const graph = mkGraph();
