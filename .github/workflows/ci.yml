@@ -132,6 +132,9 @@ jobs:
           python browser_tests/unit/test_media_routes.py
           python browser_tests/unit/test_workflow_recovery.py
 
+      - name: Check MiniMax H3 attention routing
+        run: python browser_tests/unit/test_h3_attention.py
+
       # comfy-cli parity: publishing already WARNS that "we will soon disable
       # exec and eval, and multiple statements in a single line" — when that
       # becomes a hard error it breaks `Publish to Comfy Registry`, i.e. we
