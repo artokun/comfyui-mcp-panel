@@ -104,6 +104,56 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os.listdir(self.outside), ["secret.png"])
 
 
+class StagingUsage(_RouteCase):
+    query = {"dir": "input", "subfolder": "_panel_staged", "stage_usage": "1", "limit": "1"}
+
+    async def _refusal(self, code, **overrides):
+        resp = await self.client.get("/comfyui_mcp_panel/media/list", params={**self.query, **overrides})
+        self.assertIn(resp.status, (400, 409))
+        body = await resp.json()
+        self.assertEqual(body["code"], code)
+        self.assertNotIn("total_bytes", body)
+
+    async def test_usage_counts_only_staged_files_without_a_library_scan(self):
+        _write(os.path.join(self.fp.inp, "library", "unrelated.mp4"), b"video")
+        folder = os.path.join(self.fp.inp, "_panel_staged")
+        with mock.patch.object(mr, "list_live", side_effect=AssertionError("unrelated library scan")):
+            self.assertEqual((await self.listing(**self.query))["total_bytes"], 0)
+            self.assertFalse(os.path.exists(folder))
+            _write(os.path.join(folder, "clip.mp4"), b"abcdef")
+            _write(os.path.join(folder, "extra", "file.png"), b"abc")
+            _write(os.path.join(folder, ".hidden"), b"12")
+            self.assertEqual(
+                await self.listing(**self.query),
+                {"ok": True, "api": mr.API_VERSION, "dir": "input", "total_bytes": 11},
+            )
+
+    async def test_usage_never_measures_arbitrary_directories(self):
+        await self._refusal("bad_request", subfolder="../other")
+        await self._refusal("bad_request", dir="output")
+        _write(os.path.join(self.fp.inp, "_panel_staged"))
+        await self._refusal("unsafe_staging")
+
+    async def test_incomplete_scans_are_not_free_space(self):
+        folder = os.path.join(self.fp.inp, "_panel_staged")
+        _write(os.path.join(folder, "first.png"))
+        _write(os.path.join(folder, "second.png"))
+        with mock.patch.object(mr, "_MAX_SCAN", 1):
+            await self._refusal("staging_limit")
+        with mock.patch.object(mr, "_staged_input_bytes", side_effect=PermissionError()):
+            await self._refusal("staging_unreadable")
+
+    async def test_usage_refuses_linked_folders_and_entries(self):
+        folder = os.path.join(self.fp.inp, "_panel_staged")
+        os.symlink(self.outside, folder, target_is_directory=True)
+        await self._refusal("unsafe_staging")
+        os.unlink(folder)
+        os.mkdir(folder)
+        os.symlink(self.secret, os.path.join(folder, "link"))
+        await self._refusal("unsafe_staging")
+        self.assert_secret_intact()
+
+
 class Listing(_RouteCase):
     async def test_lists_newest_first_with_subfolders_and_skips_trash_and_hidden(self):
         now = time.time()
