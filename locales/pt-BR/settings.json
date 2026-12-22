@@ -115,6 +115,10 @@
     "name": "Modelo padrão",
     "tooltip": "Modelo padrão do agente em segundo plano do Pi, escolhido entre os modelos buscados para o Pi (a mesma lista que o seletor de modelos do painel mostra). 'Auto' deixa o agente escolher. Mudar o modelo no painel atualiza isto também. Até você se conectar ao Pi, aqui pode aparecer só 'Auto' + a sua escolha salva."
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "Modelo padrão",
+    "tooltip": "Modelo padrão do agente em segundo plano do DSH, escolhido entre os modelos buscados para o DSH (a mesma lista que o seletor de modelos do painel mostra). 'Auto' deixa o agente escolher. Mudar o modelo no painel atualiza isto também. Até você se conectar ao DSH, aqui pode aparecer só 'Auto' + a sua escolha salva."
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "Modelo padrão",
     "tooltip": "Modelo padrão do agente em segundo plano do Grok, escolhido entre os modelos buscados para o Grok (a mesma lista que o seletor de modelos do painel mostra). 'Auto' deixa o agente escolher. Mudar o modelo no painel atualiza isto também. Até você se conectar ao Grok, aqui pode aparecer só 'Auto' + a sua escolha salva."
@@ -178,6 +182,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "Esforço de raciocínio padrão",
     "tooltip": "O Pi não expõe controle de esforço de raciocínio; deixe em 'Padrão do modelo'."
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "Esforço de raciocínio padrão",
+    "tooltip": "Esforço de raciocínio padrão do agente DSH, na escala dele (de baixo a máximo). 'Padrão do modelo' deixa sem definir."
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "Esforço de raciocínio padrão",

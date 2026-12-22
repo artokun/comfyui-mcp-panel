@@ -958,7 +958,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Baixando no servidor do ComfyUI",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "Gerenciador de mídia — navegue por saídas e entradas, mova renders ruins para uma lixeira restaurável."
+      "media_manager_browse_and_clean_up_outputs": "Gerenciador de mídia — navegue por saídas e entradas, mova renders ruins para uma lixeira restaurável.",
+      "execution_process": "Detalhes da execução",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "o escopo de executar até o nó não foi aplicado; nada foi enfileirado"

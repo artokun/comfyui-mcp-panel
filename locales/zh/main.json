@@ -878,7 +878,9 @@
       "server_download_failed_detail": "{name}：{reason}",
       "server_download_started": "正在 ComfyUI 服务器上下载",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "媒体管理器 — 浏览输出和输入，把失败的渲染移到可恢复的回收站。"
+      "media_manager_browse_and_clean_up_outputs": "媒体管理器 — 浏览输出和输入，把失败的渲染移到可恢复的回收站。",
+      "execution_process": "执行过程",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未应用“运行到节点”的范围限制，因此没有任何任务入队"

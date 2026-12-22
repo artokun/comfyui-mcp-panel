@@ -918,7 +918,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI sunucusunda indiriliyor",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "Medya Yöneticisi — çıktılara ve girdilere göz atın, kötü render'ları geri yüklenebilir bir çöpe taşıyın."
+      "media_manager_browse_and_clean_up_outputs": "Medya Yöneticisi — çıktılara ve girdilere göz atın, kötü render'ları geri yüklenebilir bir çöpe taşıyın.",
+      "execution_process": "İşlem ayrıntıları",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "düğüme kadar çalıştırma kapsamı uygulanmadı; kuyruğa hiçbir şey eklenmedi"

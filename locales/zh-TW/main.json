@@ -878,7 +878,9 @@
       "server_download_failed_detail": "{name}：{reason}",
       "server_download_started": "正在 ComfyUI 伺服器上下載",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "媒體管理員 — 瀏覽輸出與輸入，將失敗的算圖移至可還原的垃圾桶。"
+      "media_manager_browse_and_clean_up_outputs": "媒體管理員 — 瀏覽輸出與輸入，將失敗的算圖移至可還原的垃圾桶。",
+      "execution_process": "執行過程",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未套用「執行到指定節點」的範圍，因此沒有任何工作加入佇列"

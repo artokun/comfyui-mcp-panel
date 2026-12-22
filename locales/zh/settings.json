@@ -115,6 +115,10 @@
     "name": "默认模型",
     "tooltip": "Pi 后台智能体的默认模型，从为 Pi 获取到的模型中选择（与面板模型选择器显示的是同一份列表）。“Auto”表示交由智能体决定。在面板中更换模型也会同步更新此项。在连接到 Pi 之前，这里可能只显示“Auto”和你已保存的选择。"
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "默认模型",
+    "tooltip": "DSH 后台智能体的默认模型，从为 DSH 获取到的模型中选择（与面板模型选择器显示的是同一份列表）。“Auto”表示交由智能体决定。在面板中更换模型也会同步更新此项。在连接到 DSH 之前，这里可能只显示“Auto”和你已保存的选择。"
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "默认模型",
     "tooltip": "Grok 后台智能体的默认模型，从为 Grok 获取到的模型中选择（与面板模型选择器显示的是同一份列表）。“Auto”表示交由智能体决定。在面板中更换模型也会同步更新此项。在连接到 Grok 之前，这里可能只显示“Auto”和你已保存的选择。"
@@ -178,6 +182,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "默认推理强度",
     "tooltip": "Pi 不提供推理强度控制；请保持“Model default”。"
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "默认推理强度",
+    "tooltip": "DSH 智能体的默认推理强度，取自它的等级范围（low–max）。选择“Model default”则不设置。"
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "默认推理强度",

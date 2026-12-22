@@ -84,6 +84,7 @@ _BACKEND_PORTS = {
     "gemini": _BRIDGE_PORT,
     "antigravity": _BRIDGE_PORT,  # Google Antigravity (agy) — single-port multi-provider
     "pi": _BRIDGE_PORT,  # pi.dev (pi) — single-port multi-provider, same orchestrator (#491)
+    "dsh": _BRIDGE_PORT,
     "grok": _BRIDGE_PORT,  # single-port multi-provider — same orchestrator
     "qwen": _BRIDGE_PORT,  # Qwen Code (qwen --acp) — single-port multi-provider, same orchestrator
     "kimi": _BRIDGE_PORT,  # single-port multi-provider — same orchestrator
@@ -441,6 +442,7 @@ _PROVIDER_CLIS = {
     # The MCP spawns pi without a shell, so a Windows .cmd shim is not runnable.
     # Keep this probe aligned with its executable-only resolver (#491).
     "pi": ("pi", "pi.exe"),
+    "dsh": ("dsh", "dsh.cmd"),
     "grok": ("grok", "grok.cmd", "grok.exe"),
     "qwen": ("qwen", "qwen.cmd", "qwen.exe"),
     "kimi": ("kimi", "kimi.cmd", "kimi.exe"),
@@ -528,9 +530,52 @@ def _gui_fallback_bin_dirs():
     )
 
 
+def _dsh_cli():
+    """Advisory only. Avoid confusing the unrelated distributed shell with DSH."""
+    configured = os.environ.get("COMFYUI_MCP_DSH_BIN")
+    if configured:
+        if not os.path.isabs(configured) or not os.path.isfile(configured):
+            return False
+        if not configured.lower().endswith((".cmd", ".bat", ".ps1")):
+            return configured.lower().endswith((".js", ".cjs", ".mjs")) or os.access(configured, os.X_OK)
+        candidates = [configured]
+    else:
+        candidates = [shutil.which(name) for name in _PROVIDER_CLIS["dsh"]]
+        candidates.extend(os.path.join(d, "dsh") for d in _gui_fallback_bin_dirs())
+        if sys.platform == "win32" and os.environ.get("APPDATA"):
+            candidates.append(os.path.join(os.environ["APPDATA"], "npm", "dsh.cmd"))
+    for path in filter(None, candidates):
+        if not os.path.isabs(path) or not os.path.isfile(path):
+            continue
+        directory = os.path.dirname(path)
+        if path.lower().endswith((".cmd", ".bat", ".ps1")):
+            entries = [os.path.join(directory, prefix, "@deepseek-ai", "dsh", "lib", "bin.js")
+                       for prefix in ("node_modules", "..")]
+        else:
+            entries = [os.path.realpath(path)]
+        for entry in entries:
+            root = os.path.dirname(os.path.dirname(entry))
+            if entry != os.path.join(root, "lib", "bin.js") or not os.path.isfile(entry):
+                continue
+            manifest = os.path.join(root, "package.json")
+            if not os.path.isfile(manifest):
+                continue
+            try:
+                with open(manifest, encoding="utf-8") as f:
+                    package = json.loads(f.read(65536))
+                if (package.get("name") == "@deepseek-ai/dsh"
+                        and package.get("bin", {}).get("dsh") in ("lib/bin.js", "./lib/bin.js")):
+                    return True
+            except (OSError, ValueError, AttributeError):
+                continue
+    return False
+
+
 def _provider_cli(provider):
     """True if the provider's CLI binary is resolvable — on PATH, or in a
     well-known user/local bin dir a GUI launcher's minimal PATH omits (#434)."""
+    if provider == "dsh":
+        return _dsh_cli()
     names = _PROVIDER_CLIS.get(provider, ())
     if any(shutil.which(name) for name in names):
         return True
@@ -553,7 +598,7 @@ def _provider_auth(provider):
     model probe answers with a degraded ack that tells the user how to sign in).
     So Claude, Codex and Gemini are always unknown here, and the CLI check alone
     decides whether the panel offers them before the orchestrator has spoken."""
-    if provider in ("claude", "codex", "gemini"):
+    if provider in ("claude", "codex", "gemini", "dsh"):
         return None
     if provider == "antigravity":
         # The agy CLI keeps its Google login in the OS keyring — never read

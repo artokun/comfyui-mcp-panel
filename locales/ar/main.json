@@ -1078,7 +1078,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "جارٍ التنزيل على خادم ComfyUI",
       "server_download_started_detail": "{name} ← {where}",
-      "media_manager_browse_and_clean_up_outputs": "مدير الوسائط — تصفح المخرجات والمدخلات، وانقل عمليات العرض الفاشلة إلى سلة قابلة للاستعادة."
+      "media_manager_browse_and_clean_up_outputs": "مدير الوسائط — تصفح المخرجات والمدخلات، وانقل عمليات العرض الفاشلة إلى سلة قابلة للاستعادة.",
+      "execution_process": "تفاصيل التنفيذ",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "لم يُطبَّق نطاق التشغيل حتى العقدة؛ ولم يُدرَج أي شيء في قائمة الانتظار"

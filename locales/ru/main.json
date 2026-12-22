@@ -998,7 +998,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Загрузка на сервере ComfyUI",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "Медиаменеджер — просмотр результатов и входных файлов, неудачные рендеры — в восстанавливаемую корзину."
+      "media_manager_browse_and_clean_up_outputs": "Медиаменеджер — просмотр результатов и входных файлов, неудачные рендеры — в восстанавливаемую корзину.",
+      "execution_process": "Ход выполнения",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "область «запуск до узла» не применена; в очередь ничего не поставлено"

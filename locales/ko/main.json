@@ -878,7 +878,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI 서버에서 다운로드 중",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "미디어 관리자 — 출력과 입력을 둘러보고, 잘못된 렌더를 복원 가능한 휴지통으로 옮깁니다."
+      "media_manager_browse_and_clean_up_outputs": "미디어 관리자 — 출력과 입력을 둘러보고, 잘못된 렌더를 복원 가능한 휴지통으로 옮깁니다.",
+      "execution_process": "실행 과정",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "노드까지 실행 범위가 적용되지 않아 대기열에 아무것도 추가되지 않았습니다"

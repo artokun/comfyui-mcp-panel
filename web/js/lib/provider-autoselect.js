@@ -18,6 +18,9 @@ export function providerDiscoveryDecision({
   // the user's back, so they gate every path below without exception.
   const offerable = backends.filter((entry) => {
     if (!entry || typeof entry.backend !== "string") return false;
+    // Opening the DSH catalog launches the user's configured ACP profile.
+    // This must follow an explicit provider choice, even on a DSH-only host.
+    if (entry.backend === "dsh" && !(hasSavedChoice && selectedBackend === "dsh")) return false;
     return !entry.experimental && !entry.hidden && enabled(entry.backend);
   });
   // Reachable = "can the host see it working RIGHT NOW". `available` is the
@@ -60,7 +63,7 @@ export function providerDiscoveryDecision({
       : undefined;
   const candidates = offerable.filter((entry) => reachable(entry) || entry === savedEntry);
   // Reachable AND chosen — nothing to decide, and no card.
-  if (savedEntry && reachable(savedEntry)) return { action: "keep", candidates };
+  if (savedEntry && (reachable(savedEntry) || savedEntry.backend === "dsh")) return { action: "keep", candidates };
   if (candidates.length === 0) return { action: "none", candidates };
   // Exactly one option left. When that one option IS the saved provider (the
   // macOS-Claude shape, with nothing else offerable), this resolves to the
