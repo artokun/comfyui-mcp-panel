@@ -287,3 +287,45 @@ test("#572 #556: a sibling seed edit is still refused — settle does not licens
     stop();
   }
 });
+
+for (const rewire of [false, true]) {
+  test(`a deferred nested model ${rewire ? "rewire is terminal" : "link may settle"} even when the widget is volatile`, async () => {
+    const stop = keepAlive();
+    try {
+      const server = makeServer();
+      const apiTarget = { fetchApi: server };
+      const link = { origin_id: 3, origin_slot: 0 };
+      const subgraph = {
+        links: new Map([[7, link]]),
+        _nodes: [
+          { id: 3 }, { id: 4 },
+          { id: 29, widgets: [{ name: "model", value: "model.safetensors" }], inputs: [{ name: "model", link: 7 }] },
+        ],
+      };
+      const app = {
+        graph: { _nodes: [{ id: 135, subgraph }, { id: 34 }] },
+        queueSubmission: { processingQueue: true, queueItems: [] },
+        posted: [],
+        graphToPrompt: async () => ({ output: structuredClone(STALE_OUTPUT), workflow: {} }),
+      };
+      const send = queueFromPrompt(app, apiTarget);
+      app.queuePrompt = (...args) => {
+        if (rewire) link.origin_id = 4;
+        const output = structuredClone(SETTLED_OUTPUT);
+        output["135:29"].inputs.model[0] = "135:" + link.origin_id;
+        app.graphToPrompt = async () => ({ output, workflow: {} });
+        return send(...args);
+      };
+      const result = await dispatchScopedRun({
+        app, apiTarget, execIds: ["34"], batch: 1, toNodeId: 34, verifyTimeoutMs: 500,
+      });
+      assert.ok(result.volatileInputs.includes("135:29 model"));
+      assert.equal(app.posted.length, 1, "a later graph never receives the original request");
+      assert.equal(result.outcome, rewire ? "refused" : "dispatched");
+      assert.equal(server.calls.length, rewire ? 0 : 1);
+      if (rewire) assert.equal(result.retryable, false);
+    } finally {
+      stop();
+    }
+  });
+}

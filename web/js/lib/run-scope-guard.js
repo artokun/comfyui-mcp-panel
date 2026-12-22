@@ -34,7 +34,13 @@ import { controlAfterGenerateEntries } from "./control-after-generate.js";
 // own header), so there is not one.
 import { withTimeout } from "./bounded-step.js";
 import { scrubSecretShapedText } from "./http-failure.js";
-import { installQueuePromptScopeAdapter, queueItemsOf } from "./queue-prompt-scope-adapter.js";
+import { collectAllGraphs } from "./asset-staleness.js";
+import {
+  queuePromptWithGraphToPromptSnapshot,
+  releaseGraphToPromptSnapshot,
+  reserveGraphToPromptSnapshot,
+} from "./run-prompt-snapshot.js";
+import { installQueuePromptScopeAdapter, queueIsProcessing, queueItemsOf } from "./queue-prompt-scope-adapter.js";
 // #2203 — a thrown /prompt fetch can still have been accepted. Stamp a client
 // dispatch id onto extra_data and reconcile it against /queue + /history.
 import {
@@ -2027,6 +2033,7 @@ export function createScopedRunGuard({
   onPromptId = null,
   onAcceptedNodeErrors = null,
   onScopeDropped = null,
+  matchesWiring = null,
   recoverDelayMs = undefined,
 } = {}) {
   const expected = (execIds ?? []).map(String);
@@ -2105,7 +2112,8 @@ export function createScopedRunGuard({
     const scopeRead = readScopeFromBody(options?.body);
     let targets = scopeRead.targets;
     const contentOk =
-      contentHash && promptContentHashFromBody(options?.body, volatileInputs) === contentHash;
+      contentHash && promptContentHashFromBody(options?.body, volatileInputs) === contentHash &&
+      (!matchesWiring || matchesWiring());
     // SCOPE REPAIR — only for a body already attributed to THIS run (mark +
     // content hash), only when no usable scope is present (absent / empty /
     // not-a-list), and only on the attempt that asked for it. A body carrying
@@ -2666,6 +2674,33 @@ function runFetchLayer(api, fallback) {
   return layer;
 }
 
+// Link-driven widget values can legitimately vary across serializers (#1331).
+// A physical rewire while waiting behind another render is different. Compare
+// live endpoints, including those inside subgraphs, without serializing again.
+function deferredWiringCheck(app) {
+  const root = app.rootGraph ?? app.graph;
+  const read = () => JSON.stringify(collectAllGraphs(root).map(graph =>
+    (graph._nodes ?? []).map(node => [
+      node.id, node.type, node.mode,
+      (node.inputs ?? []).flatMap((input, index) => {
+        const id = input?.link;
+        if (id == null) return [];
+        const links = graph.links;
+        const wire = typeof links?.get === "function" ? links.get(id) : links?.[id];
+        return [[input.name ?? index, wire?.origin_id ?? wire?.[1] ?? id, wire?.origin_slot ?? wire?.[2]]];
+      }),
+    ])
+  ));
+  const original = read();
+  return () => {
+    try {
+      return root === (app.rootGraph ?? app.graph) && original === read();
+    } catch {
+      return false;
+    }
+  };
+}
+
 export async function dispatchScopedRun({
   app,
   apiTarget,
@@ -2778,6 +2813,7 @@ export async function dispatchScopedRun({
     let contentCanon = null;
     let volatileInputs = null;
     let fingerprintCause = null;
+    let prompt = null;
     try {
       if (typeof app.graphToPrompt === "function") {
         // Prefer the workflow root when the canvas is still inside a subgraph
@@ -2800,13 +2836,14 @@ export async function dispatchScopedRun({
         if ("error" in built) throw built.error;
         contentCanon = canonicalizePrompt(built.value?.output, volatileInputs);
         contentHash = contentCanon ? fnv1aHex(JSON.stringify(contentCanon)) : null;
+        if (contentHash) prompt = built.value;
       }
     } catch (err) {
       contentHash = null;
       contentCanon = null;
       fingerprintCause = err;
     }
-    return { contentHash, contentCanon, volatileInputs, fingerprintCause };
+    return { contentHash, contentCanon, volatileInputs, fingerprintCause, prompt };
   };
   const yieldStampTurn = async () => {
     if (hasBudget && typeof budget.exhausted === "function" && budget.exhausted()) return TIMED_OUT;
@@ -2887,7 +2924,9 @@ export async function dispatchScopedRun({
         error: "The run identifier is already in use. No new prompt was submitted.",
       };
     }
+    const deferred = queueIsProcessing(app);
     const guard = createScopedRunGuard({
+      matchesWiring: deferred ? deferredWiringCheck(app) : null,
       origFetchApi: layer.forward,
       execIds,
       contentHash,
@@ -2905,6 +2944,7 @@ export async function dispatchScopedRun({
     // #1565 — this attempt's slice of the command budget, taken ONCE so the queue
     // call and the observation wait are quoted the same number in the refusal.
     const attemptMs = shareFor(attempts.length - attemptIndex);
+    let snapshot = null;
     try {
       // #1565 — BOUNDED. `await app.queuePrompt(…)` had no bound of any kind, and it is
       // the single most reachable hang on the run path: the reporter's own machine has
@@ -2918,10 +2958,17 @@ export async function dispatchScopedRun({
       // queuePrompt emits later still meets the fence and is refused rather than
       // dispatched scopeless. An Error throw is decorated with its browser stack;
       // non-Error throws retain their existing identity.
+      // Reserve only a single deferred item. Batches must keep the native
+      // before/after hooks that advance each seed across submissions.
+      if (deferred && batch === 1) {
+        snapshot = reserveGraphToPromptSnapshot(app, fp.prompt, app.rootGraph ?? app.graph);
+      }
       const queued = await boundedStep(
         withScopedQueueItemTargets(app, { queueMark: mark, execIds }, () =>
           Promise.race([
-            invokeQueuePromptWithBrowserStack(app, mark, batch, scopeArg),
+            queuePromptWithGraphToPromptSnapshot(app, snapshot, () =>
+              invokeQueuePromptWithBrowserStack(app, mark, batch, scopeArg),
+            ),
             // A confirmed batch need not wait for a stalled HTTP response.
             // The frontend keeps its own response promise and normal callbacks.
             guard.queueWaitDone,
@@ -3025,6 +3072,7 @@ export async function dispatchScopedRun({
         guard.close();
         layer.guards.set(mark, null);
       }
+      if (snapshot) releaseGraphToPromptSnapshot(app, snapshot);
     }
     // r6: the dispatch itself failed (fetch threw / malformed response) —
     // terminal, truthful, NEVER queued:true.
@@ -3100,6 +3148,17 @@ export async function dispatchScopedRun({
     // still blocks the old identity, and dispatch once. A live graph that does
     // not match the refused body is a real concurrent edit and still refuses.
     if (guard.state.observed === 0 && guard.state.droppedReason === "graph_changed") {
+      // #1050 permits a short settle retry for an immediate serialization
+      // race. After a real wait, the live graph may contain subsequent edits.
+      // This refusal must also be terminal for older bridges.
+      if (deferred) {
+        return {
+          outcome: "refused", queueMark: mark, verified: 0, volatileInputs: volatileList,
+          retryable: false,
+          error: `The graph CHANGED while the run to node ${toNodeId} waited in the browser queue. ` +
+            "Nothing was queued. Check the current inputs before requesting another run.",
+        };
+      }
       if (!restampUsed) {
         const live = await fingerprintOnce();
         const bodyHash = live.contentHash
@@ -3112,6 +3171,7 @@ export async function dispatchScopedRun({
         ) {
           restampUsed = true;
           restampAgain = true;
+          fp = live;
           contentHash = live.contentHash;
           contentCanon = live.contentCanon;
           volatileInputs = live.volatileInputs;

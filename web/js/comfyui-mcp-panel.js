@@ -21867,6 +21867,9 @@ const GRAPH_TOOL_EXECUTORS = {
                 `was sent. Check queue(action:"list") and history before re-running.`,
         };
       }
+      if (runScopeResult.retryable === false) {
+        return { queued: false, error: runScopeResult.error, retryable: false };
+      }
       return { queued: false, error: runScopeResult.error };
     }
     // #1565 — THE FULL RUN WAS ABANDONED AT THE COMMAND BUDGET. Everything below this
