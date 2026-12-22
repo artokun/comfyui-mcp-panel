@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
+  pendingSuppressedEdit,
   trackerCaptureSuppressed,
   trackerGraphLoading,
   unchangedCaptureMatches,
@@ -697,4 +698,25 @@ test("#2353 an unverifiable, busy, stale or non-root tab cannot be repainted aft
     disturb(fixture);
     assert.equal(firstSaveRebindReady(fixture.workflow, fixture.app, fixture.snapshot), false, String(disturb));
   }
+});
+
+test("#2424 only a suppressed capture for a successful edit on the owning tracker can wait", () => {
+  const tracker = { changeCount: 1, captureCanvasState() {} };
+  const graph = {};
+  const edit = { graph, rootGraph: graph };
+  const idle = () => {};
+  let owner = true;
+  const owns = () => owner;
+  deferChangeTrackerSnapshot(tracker, idle, idle, owns);
+  assert.equal(pendingSuppressedEdit(), null, "a read scheduled the capture");
+  deferChangeTrackerSnapshot(tracker, idle, idle, owns, edit);
+  assert.deepEqual(pendingSuppressedEdit(), { tracker, ...edit });
+  owner = false;
+  assert.equal(pendingSuppressedEdit(), null, "another tab owns the canvas");
+  owner = true;
+  tracker.changeCount = 0;
+  assert.equal(pendingSuppressedEdit(), null, "an ordinary flush needs no wait");
+  assert.equal(flushPendingChangeTrackerSnapshot(tracker), true);
+  tracker.changeCount = 1;
+  assert.equal(pendingSuppressedEdit(), null, "the deferred capture is already consumed");
 });

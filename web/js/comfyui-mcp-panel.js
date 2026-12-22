@@ -719,6 +719,7 @@ import {
 import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
+  pendingSuppressedEdit,
   trackerCaptureSuppressed,
   trackerGraphLoading,
   unchangedCaptureMatches,
@@ -952,6 +953,7 @@ import {
   graphRootWorkflowUuidMatches,
   graphRootMatchesState,
   graphShape,
+  pendingEditShape,
   graphRootReproducesStateContent,
   graphRootStructureExtendsActiveWorkflow,
   applySavedNodePresentation,
@@ -10886,6 +10888,57 @@ async function waitForSwitchedCanvasRead() {
       throw new Error("The workflow switched again while waiting for the canvas. Read the active workflow again.");
     }
   }
+}
+
+// #2424. A node add can extend a clean snapshot, then a disconnect removes
+// an old link. Until the native transaction ends even the next connect sees
+// a foreign shape. Wait before dispatch, without reloading or replaying. Only
+// the original canvas can proceed through the normal fences after the wait.
+function pendingEditWait(cmd) {
+  if (!cmd.startsWith("graph_") || commandIsCanvasIndependent(cmd)) return null;
+  const edit = pendingSuppressedEdit();
+  if (!edit || comfyBackendIsDown() || postReconnectBindingSettleWindow()) return null;
+  const { tracker, graph, rootGraph } = edit;
+  if (app.graph !== rootGraph || app.canvas?.graph !== graph) return null;
+  const target = activeWorkflowRef();
+  const uuid = workflowObjectUuid(target);
+  if (!uuid || target?.changeTracker !== tracker || target.isModified === true ||
+      activeWorkflowReloadGuard() || !graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: uuid })) return null;
+  const verdict = resolveGraphBindingVerdict({
+    graph, rootGraph, activeWorkflow: target, activeWorkflowUuid: uuid,
+    inSubgraph: graph !== rootGraph, ...graphCommandBindingBar(cmd),
+  });
+  if (verdict?.reason !== "root-shape-mismatch") return null;
+
+  const snapshot = pendingEditShape(rootGraph.serialize(), cmd);
+  if (!snapshot) return null;
+  const previous = tracker.activeState;
+  const generation = workflowBindingGeneration;
+  const epoch = backendReconnectEpoch;
+  const path = savedWorkflowPath(target);
+  const deadline = monotonicNow() + 2000;
+  return async () => {
+    for (const ms of [20, 40, 80, 160, 320, 400, 500]) {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      const active = activeWorkflowRef();
+      if (monotonicNow() > deadline || generation !== workflowBindingGeneration ||
+          epoch !== backendReconnectEpoch || activeWorkflowReloadGuard() ||
+          !sameWorkflowObject(active, target) || active.changeTracker !== tracker ||
+          savedWorkflowPath(active) !== path || workflowObjectUuid(active) !== uuid) return false;
+      // Mutations already flush before their binding check. Reads leave
+      // serialization to the native tracker or the deferred timer (#2003).
+      if (!trackerCaptureSuppressed(tracker) &&
+          (graphCommandMayMutateWorkflow(cmd) || tracker.activeState !== previous)) break;
+    }
+    if (trackerCaptureSuppressed(tracker)) {
+      throw new Error("ComfyUI is still recording the previous edit. This command was not applied. Keep this workflow open.");
+    }
+    // Do not call getGraphCtx here. It may repair a stale canvas, which
+    // must remain behind the dispatch reconnect gate (#646).
+    return app.graph === rootGraph && app.canvas?.graph === graph &&
+      graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: uuid }) &&
+      pendingEditShape(rootGraph.serialize(), cmd) === snapshot;
+  };
 }
 
 /**
@@ -30859,6 +30912,10 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
                 throw new Error("The first save is still in progress. This command was not applied. Keep this workflow open and wait for the save to finish.");
               }
             }
+            const waitForEdit = pendingEditWait(msg.cmd);
+            if (waitForEdit && (!(await waitForEdit()) || !isActive() || thisSock.readyState !== WebSocket.OPEN)) {
+              throw new Error("The canvas or connection changed while waiting for the previous edit. This command was not applied.");
+            }
             const reloadGuard = activeWorkflowReloadGuard();
             const appliedOpenReceipt = latestOpenReceipt(openReceipts);
             let switchFenceActive = null;
@@ -31278,7 +31335,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // panel#1563 r2 — ownership, re-read on every attempt: the retry chain can still
         // be armed when another workflow opens, and a capture writes the LIVE canvas into
         // this tracker's state. See `trackerStillOwnsCanvas`.
-        deferChangeTrackerSnapshot(changeTrackerToSnapshot, undefined, undefined, trackerStillOwnsCanvas);
+        deferChangeTrackerSnapshot(changeTrackerToSnapshot, undefined, undefined, trackerStillOwnsCanvas, visibleMutationTarget);
         // ask_user / request_secret paint their OWN cards and their replies carry
         // user input (a choice, or a SECRET) — never echo them as an activity card
         // (and never record them). The CivitAI/training DRIVE cmds animate the

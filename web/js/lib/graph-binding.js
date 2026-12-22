@@ -2827,6 +2827,26 @@ export function graphCommandMayMutateWorkflow(command) {
   return !READ_ONLY_GRAPH_COMMANDS.has(command);
 }
 
+// #2424. On all four tested frontends LoadImageMask grew from 106 to
+// 318 pixels high while its preview loaded. A connect or read leaves that
+// height alone. Only omit it from the comparison across this brief wait.
+// Never change the serialized graph or the normal dispatch checks.
+export function pendingEditShape(state, cmd) {
+  if (cmd !== "graph_connect" && graphCommandMayMutateWorkflow(cmd)) return graphShape(state);
+  if (!Array.isArray(state?.nodes)) return null;
+  const nodes = [];
+  for (const node of state.nodes) {
+    if (node?.type !== "LoadImageMask") {
+      nodes.push(node);
+      continue;
+    }
+    const size = node.size;
+    if (!Array.isArray(size) || size.length !== 2 || !size.every(Number.isFinite)) return null;
+    nodes.push({ ...node, size: [size[0], 0] });
+  }
+  return graphShape({ ...state, nodes });
+}
+
 // An explicit retry asks for the original outcome. Losing the request ID
 // after eviction or restart is not permission to add, remove, queue or save
 // again. Keep pure reads (including workflow_list) live on a cache miss.
