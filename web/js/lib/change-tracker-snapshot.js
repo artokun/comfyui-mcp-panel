@@ -284,8 +284,14 @@ function captureNow(changeTracker) {
   // `checkState` is DEPRECATED upstream — it warns, then delegates to this — so
   // prefer the current name and keep the old one as the fallback for older
   // frontends (mirrors captureCanvasIntoTracker's resolution order).
-  const capture = changeTracker?.captureCanvasState ?? changeTracker?.checkState;
+  const nativeCapture = changeTracker?.captureCanvasState;
+  const capture = nativeCapture ?? changeTracker?.checkState;
   if (typeof capture !== "function") return { attempted: false, landed: false, suppressed: false };
+  // Older checkState ignores _restoringState. Leave the retry armed so
+  // undo can finish restoring the graph before we take its snapshot.
+  if (!nativeCapture && trackerCaptureSuppressed(changeTracker)) {
+    return { attempted: false, landed: false, suppressed: true };
+  }
   // Read through a guard: `activeState` is a plain field today, but a version that
   // makes it a throwing accessor must not blow past the deferred timer.
   const readState = () => {

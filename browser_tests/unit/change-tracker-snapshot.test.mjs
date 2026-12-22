@@ -285,6 +285,22 @@ test("#1563 a SWALLOWED deferred capture is retried until upstream stops skippin
   assert.equal(queue.length, 0, "a landed capture arms nothing further");
 });
 
+test("an older checkState that ignores restore cannot capture a partially restored graph", () => {
+  const tracker = {
+    _restoringState: true, activeState: 0,
+    checkState() { this.activeState++; },
+  };
+  const queue = [];
+  deferChangeTrackerSnapshot(tracker, cb => queue.push(cb), () => {}, owns(tracker));
+  queue.shift()();
+  assert.equal(tracker.activeState, 0);
+  assert.equal(queue.length, 1);
+  tracker._restoringState = false;
+  queue.shift()();
+  assert.equal(tracker.activeState, 1);
+  assert.equal(queue.length, 0);
+});
+
 test("#1563 the retry chain is BOUNDED — a window that never closes cannot spin forever", () => {
   const tracker = upstreamTracker({ suppressed: true });
   const queue = [];

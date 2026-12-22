@@ -63,10 +63,11 @@ test("#939 the production adapter repaints before it captures and persists the c
   const adapter = readFileSync(new URL("../../web/js/lib/workflow-save.js", import.meta.url), "utf8");
   assert.match(adapter, /await svc\.openWorkflow\(copy\);/);
   assert.match(adapter, /await repaintCanvas\(copy, finalTargetPath\)/);
-  assert.match(adapter, /copy\?\.changeTracker\?\.prepareForSave\?\.\(\)/);
+  const capture = adapter.indexOf("captureBoundWorkflowForSave(svc, copy)");
   assert.ok(
-    adapter.indexOf("await repaintCanvas(copy, finalTargetPath)") < adapter.indexOf("await svc.saveWorkflow(copy)"),
-    "the repaint must be complete before the copy is persisted",
+    adapter.indexOf("await repaintCanvas(copy, finalTargetPath)") < capture &&
+      capture < adapter.indexOf("await svc.saveWorkflow(copy)"),
+    "the copy must be captured after repaint and before writing",
   );
   const panel = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
   assert.match(panel, /repaintSaveAsCanvas/);

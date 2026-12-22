@@ -1,5 +1,6 @@
 import { retainFirstSaveGraphId } from "./workflow-first-save.js";
 import { rawWorkflowObject } from "./workflow-chat-identity.js";
+import { trackerGraphLoading } from "./change-tracker-snapshot.js";
 import { describeSaveFailureCause } from "./userdata-failure-cause.js";
 // #1757 — a save write whose request never COMPLETED has no status and no body to
 // explain it, and used to leave the tool with the browser's bare "Failed to fetch".
@@ -31,6 +32,27 @@ import { diskBytesEqualText } from "./workflow-open-staleness.js";
 // actual saveAs result (including Vue proxies), never by its path or graph UUID.
 // This is a read barrier only. Actual succession still needs the post-save proof.
 const pendingFirstSaves = new WeakMap();
+
+// Only call with a proven binding. Frontend 1.43 has no prepareForSave.
+// Its checkState serializes the shared root even on an inactive tracker
+// or during undo, so supply the missing guards before using that API.
+function captureBoundWorkflowForSave(svc, wf) {
+  const tracker = wf?.changeTracker;
+  if (!tracker) return;
+  if (tracker.prepareForSave != null) {
+    tracker.prepareForSave();
+    return;
+  }
+  const capture = tracker.captureCanvasState ?? tracker.checkState;
+  if (typeof capture !== "function") return;
+  const active = svc.activeWorkflow;
+  if (rawWorkflowObject(active) !== rawWorkflowObject(wf)) return;
+  if (rawWorkflowObject(active.changeTracker) !== rawWorkflowObject(tracker)) return;
+  if (tracker.workflow && rawWorkflowObject(tracker.workflow) !== rawWorkflowObject(wf)) return;
+  if (tracker.changeCount !== 0 || tracker._restoringState !== false || tracker.preview) return;
+  if (trackerGraphLoading(tracker) !== false) return;
+  capture.call(tracker);
+}
 
 export function pendingFirstSaveSource(workflow) {
   return pendingFirstSaves.get(rawWorkflowObject(workflow))?.source ?? null;
@@ -1436,15 +1458,14 @@ export async function saveActiveWorkflow(
   //   · A THROWING capture REFUSES the save. It leaves the tracker knowably behind
   //     the canvas, and writing anyway would silently drop the newest edit — the
   //     precise failure this fix exists to remove, reintroduced one line later.
-  //   · An ABSENT tracker/method is not a throw. Optional chaining takes no capture,
-  //     which is the same position as an unproven binding and stays allowed.
+  //   · An absent tracker or capture method still leaves freshness to the save guard.
   //
   // WHY "bound" IS ENOUGH, since it is the highest-risk question here (codex).
   // `prepareForSave()` serializes the ONE shared root into whichever tracker is
   // ACTIVE, so the worry is a bound canvas coexisting with a non-active `wf`. It
   // cannot write the wrong graph either way: ComfyUI's `prepareForSave` is a
-  // documented no-op unless its own workflow is the active one (isActiveTracker) —
-  // the same fact the copy route relies on below — so a `wf` that is not active
+  // documented no-op unless its own workflow is the active one (isActiveTracker).
+  // The legacy fallback checks this explicitly, so a `wf` that is not active
   // captures NOTHING, and a `wf` that IS active captures a canvas "bound" has
   // already proven to be this workflow's. Both branches are safe; the guard is the
   // belt over ComfyUI's braces, not the only thing standing between us and #708.
@@ -1455,7 +1476,7 @@ export async function saveActiveWorkflow(
   // no other JS runs between them.
   if (normalizeCanvasBinding(canvasBinding, wf) === "bound") {
     try {
-      wf?.changeTracker?.prepareForSave?.();
+      captureBoundWorkflowForSave(svc, wf);
     } catch (err) {
       throw new Error(
         `refusing to save "${currentName || finalTargetPath}" in place: the live canvas is this ` +
@@ -1683,9 +1704,8 @@ function resolveSaveAsCopy(
       //
       // No #330 re-assert is needed around it: the caller re-asserted `expect`
       // immediately before this adapter with no await in between, and the capture is
-      // self-guarding anyway — ComfyUI's `prepareForSave` is a documented no-op unless
-      // its own workflow is the active one (isActiveTracker), so a tab that is no longer
-      // active cannot be written to and no OTHER tab can be written to by this call.
+      // guarded by isActiveTracker in ComfyUI's `prepareForSave`, or by an
+      // explicit owner check in the legacy fallback.
       // A capture that THROWS is not the same as one we chose not to take (codex gate).
       // "bound" proves the canvas is this tab's; it does not prove `serialize()` works,
       // and a serializer that throws mid-capture leaves the tracker holding a state we
@@ -1693,11 +1713,10 @@ function resolveSaveAsCopy(
       // capture sat inside the trio's try, so the throw propagated and nothing was
       // written); swallowing it here would silently downgrade that into a reported
       // success that quietly dropped the user's latest edit. So REFUSE, matching main.
-      // An ABSENT tracker/method is not a throw — optional chaining simply takes no
-      // capture, which is the same position as an unproven binding and stays allowed.
+      // An absent tracker or capture method still leaves freshness to the save guard.
       if (normalizeCanvasBinding(canvasBinding, wf) === "bound") {
         try {
-          wf?.changeTracker?.prepareForSave?.();
+          captureBoundWorkflowForSave(svc, wf);
         } catch (err) {
           throw new Error(
             `refusing to save "${effectiveName}": the live canvas is this workflow's, but capturing ` +
@@ -1957,7 +1976,7 @@ function resolveSaveAsCopy(
         // later graph edit/no-name save.
         if (canvasRepainted) {
           try {
-            copy?.changeTracker?.prepareForSave?.();
+            captureBoundWorkflowForSave(svc, copy);
           } catch (err) {
             throw markPreCommit(
               new Error(

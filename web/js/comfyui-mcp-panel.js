@@ -4336,6 +4336,7 @@ function captureCanvasIntoTracker(wf) {
   // the current name and keep the old one as the fallback for older frontends.
   const capture = tracker?.captureCanvasState ?? tracker?.checkState;
   if (typeof capture !== "function") return { verdict: "unavailable" };
+  if (!tracker.captureCanvasState && trackerCaptureSuppressed(tracker)) return { verdict: "unverified" };
   // A capture that SEES a change assigns a brand-new state object. Identity change is
   // therefore positive proof the snapshot landed, and needs no knowledge of internals.
   // Read through a guard: `activeState` is a plain field today, but a version that
