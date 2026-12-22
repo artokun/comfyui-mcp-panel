@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { applySavedSubgraphHostWidgets } from "../../web/js/lib/subgraph-instance-widgets.js";
+import { captureImportBaseline } from "../../web/js/lib/import-baseline.js";
 import { sanitizeNodesAuxId } from "../../web/js/lib/aux-id-sanitize.js";
 import { resolveLoadGraphArgs } from "../../web/js/lib/session-rebind.js";
 import {
@@ -157,6 +158,7 @@ function extractGraphLoad(getGraphCtx) {
     "resolveLoadGraphArgs",
     "installNodeConfigureIsolation",
     "retryNodeRestores",
+    "captureImportBaseline",
     "loadLandedWorkflowUuid",
     "applySavedSubgraphHostWidgets",
     `const GRAPH_TOOL_EXECUTORS = {${graphLoadSource}\n}; return GRAPH_TOOL_EXECUTORS.graph_load;`,
@@ -172,6 +174,7 @@ function extractGraphLoad(getGraphCtx) {
     resolveLoadGraphArgs,
     installNodeConfigureIsolation,
     retryNodeRestores,
+    captureImportBaseline,
     () => null,
     applySavedSubgraphHostWidgets,
   );
@@ -236,6 +239,7 @@ test("#874 removing the post-load apply leaves the host at definition defaults",
     "resolveLoadGraphArgs",
     "installNodeConfigureIsolation",
     "retryNodeRestores",
+    "captureImportBaseline",
     "loadLandedWorkflowUuid",
     "applySavedSubgraphHostWidgets",
     `const GRAPH_TOOL_EXECUTORS = {${graphLoadSource}\n}; return GRAPH_TOOL_EXECUTORS.graph_load;`,
@@ -251,6 +255,7 @@ test("#874 removing the post-load apply leaves the host at definition defaults",
     resolveLoadGraphArgs,
     installNodeConfigureIsolation,
     retryNodeRestores,
+    captureImportBaseline,
     () => null,
     () => ({ restored: 0, skipped: 0 }),
   );
