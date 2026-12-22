@@ -28,17 +28,24 @@ function errorText(err) {
   }
 }
 
-function cloneSerializedValue(value, seen = new Map()) {
+function cloneSerializedValue(value, owner = null, seen = new Map()) {
   if (value === null || typeof value !== "object") return value;
   const prior = seen.get(value);
   if (prior) return prior;
   const clone = Array.isArray(value) ? [] : {};
   seen.set(value, clone);
   for (const key of Object.keys(value)) {
+    const item = value[key];
+    // LiteGraph can pass an already hydrated slot to configure. Its enumerable
+    // _node points back to the live receiver, then into the entire reactive
+    // graph. Copying that once per node can stall the page for 30 seconds.
+    // Omit only this runtime reference. An authored field of the same name
+    // still belongs to the retry snapshot.
+    if (owner && key === "_node" && item === owner) continue;
     Object.defineProperty(clone, key, {
       configurable: true,
       enumerable: true,
-      value: cloneSerializedValue(value[key], seen),
+      value: cloneSerializedValue(item, owner, seen),
       writable: true,
     });
   }
@@ -338,7 +345,7 @@ export function installNodeConfigureIsolation(LG, graph = null) {
     entered += 1;
     let serializedSnapshot = null;
     try {
-      serializedSnapshot = info == null ? null : cloneSerializedValue(info);
+      serializedSnapshot = info == null ? null : cloneSerializedValue(info, this);
     } catch {
       // An uncloneable payload cannot be safely verified after a throw.
       serializedSnapshot = null;

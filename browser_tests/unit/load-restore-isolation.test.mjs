@@ -892,3 +892,58 @@ test("#1668 does not equate JSON null with a live NaN widget value", () => {
   assert.equal(result.verified, false);
   assert.deepEqual(result.differences, ["widgets_values.value"]);
 });
+
+test("hydrated slot owners never lead configure snapshots into the live graph", async () => {
+  const LG = makeLiteGraph();
+  const original = LG.LGraphNode.prototype.configure;
+  let graphReads = 0;
+  const graph = {
+    getNodeById: (id) => nodes.get(id),
+    get reactiveState() {
+      graphReads++;
+      throw new Error("a node backup reached the graph");
+    },
+  };
+  const nodes = new Map();
+  let failOnce = true;
+  let receivedOwner = false;
+  LG.LGraphNode.prototype.configure = function (info) {
+    if (this.id === 11 && failOnce) {
+      failOnce = false;
+      receivedOwner = info.inputs[0]._node === this && info.outputs[0]._node === this;
+      info.inputs[0].link = null;
+      info.outputs[0].links.length = 0;
+      info.properties._node.label = "changed by extension";
+      throw new Error("widgets not ready");
+    }
+    return original.call(this, info);
+  };
+  const isolation = installNodeConfigureIsolation(LG, graph);
+  try {
+    for (let id = 1; id <= 225; id++) {
+      const node = new LG.LGraphNode(id);
+      node.graph = graph;
+      nodes.set(id, node);
+      node.configure({
+        id, type: "Example",
+        inputs: [{ name: "in", link: 12, _node: node }],
+        outputs: [{ name: "out", links: [15], _node: node }],
+        properties: { _node: { label: "authored" } },
+      });
+    }
+  } finally {
+    isolation.restore();
+  }
+  assert.equal(graphReads, 0);
+  assert.equal(receivedOwner, true, "configure itself gets the original live slots");
+  assert.equal(isolation.failures.length, 1);
+  const result = await retryNodeRestores(graph, isolation.failures);
+  assert.deepEqual(result.restored, [{ id: 11, type: "Example" }]);
+  assert.deepEqual(nodes.get(11).configured, [{
+    id: 11, type: "Example",
+    inputs: [{ name: "in", link: 12 }],
+    outputs: [{ name: "out", links: [15] }],
+    properties: { _node: { label: "authored" } },
+  }]);
+  assert.equal(nodes.get(225).configured.length, 1);
+});
