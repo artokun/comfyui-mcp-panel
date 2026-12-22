@@ -382,6 +382,7 @@ export function deferChangeTrackerSnapshot(
   schedule = setTimeout,
   cancel = clearTimeout,
   stillOwnsCanvas = null,
+  editedCanvas = null,
 ) {
   if (
     typeof changeTracker?.captureCanvasState !== "function" &&
@@ -402,6 +403,7 @@ export function deferChangeTrackerSnapshot(
   }
   const record = {
     tracker: changeTracker,
+    editedCanvas,
     schedule,
     attempt: 0,
     stillOwnsCanvas: typeof stillOwnsCanvas === "function" ? stillOwnsCanvas : null,
@@ -446,4 +448,15 @@ export function flushPendingChangeTrackerSnapshot(changeTracker) {
     record.attempt += 1;
   }
   return outcome.attempted;
+}
+
+// #2424. A read can also schedule a capture. Only a successful graph edit
+// identifies the canvas whose native change transaction we may wait for.
+export function pendingSuppressedEdit() {
+  const record = pendingSnapshot;
+  if (!record?.editedCanvas || !trackerCaptureSuppressed(record.tracker) || !recordMayCapture(record)) {
+    return null;
+  }
+  const { graph, rootGraph } = record.editedCanvas;
+  return { tracker: record.tracker, graph, rootGraph };
 }

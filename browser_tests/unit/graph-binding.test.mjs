@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  pendingEditShape,
   activeWorkflowNodeCount,
   activeWorkflowCurrentNodeCount,
   activeWorkflowProvenEmpty,
@@ -4187,4 +4188,32 @@ test("#618: activeWorkflowCurrentNodeCount reads ONLY the current state — the 
     "a canvas matching the CURRENT state is not mid-population, whatever the baseline held",
   );
   assert.equal(activeWorkflowCurrentNodeCount({}), null, "no current state → no evidence");
+});
+
+test("#2424 only a pending connect or read tolerates mask preview height", () => {
+  const mask = { id: 11, type: "LoadImageMask", size: [300, 106], widgets_values: ["mask.png", "red"] };
+  const before = { nodes: [mask] };
+  const resized = { nodes: [{ ...mask, size: [300, 318] }] };
+  for (const cmd of ["graph_connect", "graph_outline"]) {
+    const signature = pendingEditShape(before, cmd);
+    assert.ok(signature);
+    assert.equal(pendingEditShape(resized, cmd), signature);
+    for (const drift of [
+      { id: 12 }, { type: "LoadImage" }, { size: [400, 318] }, { pos: [1, 2] },
+      { widgets_values: ["mask.png", "green"] }, { inputs: [{ link: 7 }] },
+    ]) {
+      assert.notEqual(pendingEditShape({ nodes: [{ ...mask, ...drift }] }, cmd), signature);
+    }
+    assert.notEqual(pendingEditShape({ ...resized, links: [[2, 11, 0, 1, 5, "MASK"]] }, cmd), signature);
+    for (const size of [null, [300], [300, NaN], [300, "318"]]) {
+      assert.equal(pendingEditShape({ nodes: [{ ...mask, size }] }, cmd), null);
+    }
+    const other = { ...mask, type: "EmptyImage" };
+    assert.notEqual(pendingEditShape({ nodes: [other] }, cmd),
+      pendingEditShape({ nodes: [{ ...other, size: [300, 318] }] }, cmd));
+  }
+  for (const cmd of ["graph_resize_node", "graph_set_widget", "graph_undefined"]) {
+    assert.notEqual(pendingEditShape(resized, cmd), pendingEditShape(before, cmd));
+  }
+  assert.deepEqual(mask.size, [300, 106]);
 });
