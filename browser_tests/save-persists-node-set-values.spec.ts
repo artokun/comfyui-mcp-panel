@@ -16,6 +16,7 @@
  */
 import { test, expect, deleteSavedWorkflow } from './fixtures/panelTest'
 import { claimFreshCanvas, settleCanvas } from './fixtures/canvasIdentity'
+import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 /** Read a saved workflow back off disk through ComfyUI's userdata API. */
 async function readWidgetsFromDisk(
@@ -160,8 +161,9 @@ test('#2353 grounding keeps the same workflow editable across turns and saves th
 
 for (const hook of ['first write', 'loadGraphData', 'loadGraphDataNow']) {
   test(`#2353 a late edit at ${hook} survives a delayed first-save rebind`, async ({
-    page, panel, mockBridge
+    page, context, panel, mockBridge
   }) => {
+    await routeWorktreeSource(context)
     await panel.goto()
     await panel.setBridgeUrl(mockBridge.url)
     await panel.openSidebar()
@@ -247,6 +249,25 @@ for (const hook of ['first write', 'loadGraphData', 'loadGraphDataNow']) {
       expect(await inspect()).toEqual({ ...identity, dirty: false, width })
     }
     await saveWidth(1337)
+    if (hook === 'first write') {
+      // Reproduce the 50 ms debounce expiring after the next widget write
+      // but before the bridge's deferred undo capture. Flush the actual
+      // frontend timer from the widget callback instead of racing a sleep.
+      await page.evaluate(id => {
+        const app = (window as any).comfyAPI.app.app
+        const squash = app.extensionManager.workflow.activeWorkflow.changeTracker.squashState
+        if (typeof squash?.flush !== 'function') return
+        const widget = app.graph.getNodeById(id).widgets.find((w: any) => w.name === 'width')
+        const callback = widget.callback
+        widget.callback = function (...args: any[]) {
+          widget.callback = callback
+          const result = callback?.apply(this, args)
+          squash.flush()
+          return result
+        }
+        void squash()
+      }, nodeId)
+    }
     const again = await mockBridge.command('graph_set_widget', {
       node_id: nodeId, widget: 'width', value: 832, workflow_uuid: original
     })

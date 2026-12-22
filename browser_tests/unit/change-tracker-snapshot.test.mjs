@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
+  flushPendingUndoGroup,
   pendingSuppressedEdit,
   trackerCaptureSuppressed,
   trackerGraphLoading,
@@ -15,6 +16,31 @@ import {
   trackerExposesCaptureComparator,
   trackerSnapshotBehindCanvas,
 } from "../../web/js/lib/change-tracker-snapshot.js";
+
+test("finish a pending native undo group only for the bound, idle graph", () => {
+  const graph = {};
+  const calls = [];
+  const squashState = Object.assign(() => assert.fail("must not start another timer"), {
+    isPending: { value: true },
+    flush() {
+      assert.equal(this, squashState);
+      this.isPending.value = false;
+      calls.push("flushed");
+    },
+  });
+  const tracker = { workflow: { graph }, squashState };
+  assert.equal(flushPendingUndoGroup(null, graph), false);
+  assert.equal(flushPendingUndoGroup({ squashState: () => {} }, graph), false);
+  assert.equal(flushPendingUndoGroup(tracker, null), false);
+  assert.equal(flushPendingUndoGroup(tracker, {}), false);
+  for (const gate of [{ _restoringState: true }, { changeCount: 1 }, { preview: {} }, { isLoadingGraph: true }]) {
+    assert.equal(flushPendingUndoGroup({ ...tracker, ...gate }, graph), false);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(flushPendingUndoGroup(tracker, graph), true);
+  assert.equal(flushPendingUndoGroup(tracker, graph), false);
+  assert.deepEqual(calls, ["flushed"]);
+});
 
 test("#581 defers the captured tracker snapshot and preserves its receiver", () => {
   let queued = null;
