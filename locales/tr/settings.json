@@ -55,6 +55,10 @@
     "name": "Sohbette satır içi video oynatma",
     "tooltip": "Oluşturulan videoları sohbet içinde oynat. RAM'den tasarruf etmek için kapat: video, ilk karesi ve dosya adını gösteren bir yer tutucu olarak görünür; tıklamak videonun tamamını ışık kutusunda açar. Videoları sohbetten gizlemez — bunun için Sohbette oluşturulan medya ayarını kullanın. Değişiklikten sonra oluşturulan videolar için geçerlidir; sohbette zaten bulunan kartlar oynatıcılarını korur."
   },
+  "comfyui-mcp_textSymbols": {
+    "name": "Sohbette metin simgelerini tercih et",
+    "tooltip": "Uzun konuşmalarda emoji yazı tiplerinin kullanımını azaltmak için simgeleri mümkün olduğunda metin olarak gösterir. İletiler kopyalandığında özgün metin korunur. Windows için ComfyUI Desktop’ta varsayılan olarak açıktır."
+  },
   "comfyui-mcp_mobileAppLinks": {
     "name": "Beta uygulamayı edinin",
     "tooltip": "ComfyUI MCP mobil uygulamasının test sürümü indirmeleri. iOS, Apple TestFlight üzerinden; Android, Firebase App Distribution üzerinden kurulur. İki kanal da beta: sürümler sık güncellenir ve bu panelle yeniden eşleştirme gerekebilir."

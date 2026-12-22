@@ -55,6 +55,10 @@
     "name": "Inline video playback in chat",
     "tooltip": "Play generated videos inline in the chat. Turn off to save RAM: a video then appears as a placeholder with its first frame and filename, and clicking it opens the full video in the lightbox. This does not hide videos from the chat — use Generated media in chat for that. Applies to videos generated after the change; cards already in the chat keep their player."
   },
+  "comfyui-mcp_textSymbols": {
+    "name": "Prefer text symbols in chat",
+    "tooltip": "Show symbols as text where available to reduce emoji font use in long conversations. This keeps the original text when copying messages. On by default in ComfyUI Desktop on Windows."
+  },
   "comfyui-mcp_mobileAppLinks": {
     "name": "Get the beta app",
     "tooltip": "Tester downloads for the ComfyUI MCP mobile app. iOS installs via Apple TestFlight; Android via Firebase App Distribution. Both channels are beta: builds update frequently and may require re-pairing with this panel."
