@@ -164,3 +164,46 @@ for (const changed of [false, true]) {
     }
   })
 }
+
+test('#2303 the first refresh request can finish on the new connection while the old download is stuck', async ({
+  page, context, panel, mockBridge
+}) => {
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const uuid = await claimFreshCanvas(page, mockBridge)
+  const add = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+  expect(add.ok, add.error).toBe(true)
+  await settleCanvas(page)
+  await page.waitForTimeout(1700)
+
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  await page.route(/\/object_info(\?.*)?$/, async route => {
+    if (++reads === 1) await hold
+    await route.continue()
+  })
+  const manual = mockBridge.command('refresh_nodes', { workflow_uuid: uuid }, 12000)
+  try {
+    await expect.poll(() => reads).toBe(1)
+    await page.evaluate(() => {
+      const w = window as any
+      const api = w.comfyAPI?.api?.api || w.api
+      api.dispatchEvent(new CustomEvent('reconnecting'))
+      api.dispatchEvent(new CustomEvent('reconnected'))
+    })
+    const reply = await manual
+    expect(reply.ok, reply.error).toBe(true)
+    expect(reply.result.refreshed, reply.result.reason).toBe(true)
+    expect(reads).toBeGreaterThan(1)
+    const listed = await mockBridge.command('workflow_list', {}, 7500)
+    expect(listed.ok, listed.error).toBe(true)
+    expect(listed.result.active.workflow_uuid).toBe(uuid)
+    expect(listed.result.active_confirmed).toBe(true)
+  } finally {
+    release()
+  }
+})

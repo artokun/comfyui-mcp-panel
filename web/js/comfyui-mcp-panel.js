@@ -2164,6 +2164,16 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
   // #1223 — the epoch this run STARTED on, captured before any fetch. The recording below
   // is refused if a reconnect lands while the fetch is in flight, so a pre-restart schema
   // can never be filed under post-restart provenance.
+  const supersededVerdict = () => ({
+    refreshed: false,
+    reason: NODE_DEF_REFRESH_REASONS.REFRESH_SUPERSEDED,
+    detail:
+      "This refresh started before the current ComfyUI connection was established, so its " +
+      "completion cannot certify the node definitions now served by the backend.",
+    remedy:
+      "The refresh was superseded by a ComfyUI reconnect. Retry after the post-reconnect " +
+      "refresh settles; do not rely on this run's registry or combo lists.",
+  });
   const runStartedAtEpoch = backendReconnectEpoch;
   const runStartedAtGeneration = verifiedNodeDefCache.generation();
   // A refresh is not authoritative while any of its frontend mutation work is still
@@ -2222,7 +2232,11 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       typeof a.reloadNodeDefs === "function" && a.reloadNodeDefs.length === 1;
     let nativeReloadDefs = null;
     if (!defs && typeof api?.getNodeDefs === "function") {
-      runControl?.beginCatalogFetch?.(runStartedAtEpoch);
+      // An in-flight getNodeDefs can outlive the socket that started it.
+      // Stop awaiting it on reconnect. Neither its answer nor a late error
+      // can start local registration, retry the read or certify freshness.
+      const interrupted = runControl?.beginCatalogFetch?.(runStartedAtEpoch);
+      const waitForCatalog = (read) => interrupted ? Promise.race([read, interrupted]) : read;
       // #954 — retry a TRANSIENT failure. A refresh issued just after a restart-related
       // operation landed in a reconnect window and came back
       // `object_info_fetch_failed / "Failed to fetch"` while other reads succeeded moments
@@ -2346,8 +2360,9 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       let clientRouteThrew = false;
       let clientRouteError = null;
       try {
-        defs = await fetchNodeDefsWithRetry(
+        defs = await waitForCatalog(fetchNodeDefsWithRetry(
           async () => {
+            if (runStartedAtEpoch !== backendReconnectEpoch) return null;
             // Unreachable as written — `shouldRetry` ends the loop on the first timeout, so
             // this can never be observed true on entry. Kept because it is the invariant that
             // makes the flag safe, not a consequence of it: a future `shouldRetry` that
@@ -2376,9 +2391,9 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
             delays: NODE_DEFS_RETRY_DELAYS_MS,
             // An abandoned attempt is still downloading the whole document. Retrying it races
             // the retry against its own predecessor; an instantly-refused one costs nothing.
-            shouldRetry: () => !lastAttemptTimedOut,
+            shouldRetry: () => !lastAttemptTimedOut && runStartedAtEpoch === backendReconnectEpoch,
           },
-        );
+        ));
       } catch (err) {
         clientRouteThrew = true;
         clientRouteError = err;
@@ -2425,12 +2440,13 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       // open deliberately: nothing has reported it, the reported install has the client
       // route and it is the one that fails, and widening the entry condition would change
       // what a build without the API is told on evidence nobody has.
+      if (runStartedAtEpoch !== backendReconnectEpoch) return supersededVerdict();
       if (clientRouteThrew || !defs || typeof defs !== "object" || Array.isArray(defs)) {
         const {
           defs: fallbackDefs,
           failures: fallbackFailures,
           outcomes: fallbackOutcomes,
-        } = await fetchWholeObjectInfo({
+        } = await waitForCatalog(fetchWholeObjectInfo({
           // ALREADY ASKED. The loop above IS the client route — with this path's own retry
           // schedule, its bound and its error attribution — so handing it to the oracle
           // again would spend the reserve on the transport that just failed.
@@ -2452,7 +2468,8 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
           // it hands the second transport the 1ms floor — a bound that only a synchronous
           // double beats and no real /object_info ever does.
           deadlineMs: nodeDefsBudgetLeft(runDeadline),
-        });
+        }));
+        if (runStartedAtEpoch !== backendReconnectEpoch) return supersededVerdict();
         if (fallbackDefs) {
           // The question is answered. The run continues exactly as it would have on a
           // client-route success — recorded, snapshotted, registered, reapplied — because
@@ -2522,6 +2539,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
     if (defs && typeof runControl?.beforeLocalWork === "function") {
       const localWorkGate = runControl.beforeLocalWork();
       if (localWorkGate) await localWorkGate;
+      if (runStartedAtEpoch !== backendReconnectEpoch) return supersededVerdict();
     }
     // Record observed backend history (#458 trust root) — covers reconnect, the forced
     // refresh_nodes path, add_node payloads, and download-triggered refreshes.
@@ -2996,16 +3014,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
         // slowly for this command's window".
         fetchAbandonedAtBound,
       })
-    : {
-        refreshed: false,
-        reason: NODE_DEF_REFRESH_REASONS.REFRESH_SUPERSEDED,
-        detail:
-          "This refresh started before the current ComfyUI connection was established, so its " +
-          "completion cannot certify the node definitions now served by the backend.",
-        remedy:
-          "The refresh was superseded by a ComfyUI reconnect. Retry after the post-reconnect " +
-          "refresh settles; do not rely on this run's registry or combo lists.",
-      };
+    : supersededVerdict();
   };
   const verdict = buildRefreshVerdict();
   // #1275 — VERIFY the refresh was ADDITIVE over the live graph.
@@ -3288,6 +3297,7 @@ function setupListeners() {
       // #1695 — force a trailing run instead of joining a refresh that began before this
       // reconnect. The old promise may still be registering the replaced backend's defs;
       // the acknowledgement path must observe the post-reconnect successor.
+      nodeDefRefreshInFlight?.supersedeCatalogFetch?.(backendReconnectEpoch);
       void refreshComfyNodeDefs(undefined, { force: true }).catch(() => {});
       // #663: PROACTIVELY re-prove the canvas binding instead of leaving the
       // settle window to run its full 30s (or, for a restore that never
