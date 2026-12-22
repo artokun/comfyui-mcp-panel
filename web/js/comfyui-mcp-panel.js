@@ -43085,19 +43085,17 @@ function buildPanel() {
         canvasToolsProvenEpoch = agentSessionEpoch;
     },
     onCommand(cmd, msg, reply) {
+      // Zoom reads the panel and canvas bounds. Appending the card first can
+      // force Electron to wait for a compositor commit on every widget edit.
+      const followed = focusFollowOnCommand(cmd, msg, reply);
       // Ownership fence for the transcript half only: the command already
       // executed against the canvas (canvas targeting is governed by the
       // workflow-UUID fences), but its activity card belongs to the turn's
       // owning conversation, not the one now on screen.
       if (!turnOutputFenced()) appendActivity(cmd, msg, reply);
       bumpThinking();
-      // After an edit, follow the action: dart to the edited NODE (25% pad) so
-      // the user watches the change land, then zoom back out to a full fit once
-      // the burst goes quiet (focusFollowOnCommand handles both). Structural ops
-      // with no single node target (subgraph/group/paste) fall back to the plain
-      // debounced fit so the view still settles.
       if (reply.ok) {
-        const followed = focusFollowOnCommand(cmd, msg, reply);
+        // Structural edits without a single target still get a debounced fit.
         if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleAutoFit();
         // A fast graph_run can beat the 600 ms workflow poll after a new
         // canvas or first save. Check the live canvas once the reply is on
