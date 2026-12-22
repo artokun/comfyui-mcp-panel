@@ -10894,8 +10894,12 @@ async function waitForSwitchedCanvasRead() {
 // an old link. Until the native transaction ends even the next connect sees
 // a foreign shape. Wait before dispatch, without reloading or replaying. Only
 // the original canvas can proceed through the normal fences after the wait.
-function pendingEditWait(edit, cmd) {
+function pendingEditWait(cmd) {
+  if (!cmd.startsWith("graph_") || commandIsCanvasIndependent(cmd)) return null;
+  const edit = pendingSuppressedEdit();
+  if (!edit || comfyBackendIsDown() || postReconnectBindingSettleWindow()) return null;
   const { tracker, graph, rootGraph } = edit;
+  if (app.graph !== rootGraph || app.canvas?.graph !== graph) return null;
   const target = activeWorkflowRef();
   const uuid = workflowObjectUuid(target);
   if (!uuid || target?.changeTracker !== tracker || target.isModified === true ||
@@ -10929,8 +10933,9 @@ function pendingEditWait(edit, cmd) {
     if (trackerCaptureSuppressed(tracker)) {
       throw new Error("ComfyUI is still recording the previous edit. This command was not applied. Keep this workflow open.");
     }
-    const live = getGraphCtx();
-    return live.graph === graph && live.rootGraph === rootGraph &&
+    // Do not call getGraphCtx here. It may repair a stale canvas, which
+    // must remain behind the dispatch reconnect gate (#646).
+    return app.graph === rootGraph && app.canvas?.graph === graph &&
       graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: uuid }) &&
       pendingEditShape(rootGraph.serialize(), cmd) === snapshot;
   };
@@ -30907,12 +30912,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
                 throw new Error("The first save is still in progress. This command was not applied. Keep this workflow open and wait for the save to finish.");
               }
             }
-            if (msg.cmd.startsWith("graph_") && !commandIsCanvasIndependent(msg.cmd)) {
-              const pendingEdit = pendingSuppressedEdit();
-              const wait = pendingEdit && pendingEditWait(pendingEdit, msg.cmd);
-              if (wait && (!(await wait()) || !isActive() || thisSock.readyState !== WebSocket.OPEN)) {
-                throw new Error("The canvas or connection changed while waiting for the previous edit. This command was not applied.");
-              }
+            const waitForEdit = pendingEditWait(msg.cmd);
+            if (waitForEdit && (!(await waitForEdit()) || !isActive() || thisSock.readyState !== WebSocket.OPEN)) {
+              throw new Error("The canvas or connection changed while waiting for the previous edit. This command was not applied.");
             }
             const reloadGuard = activeWorkflowReloadGuard();
             const appliedOpenReceipt = latestOpenReceipt(openReceipts);
