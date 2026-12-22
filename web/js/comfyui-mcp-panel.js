@@ -19523,11 +19523,11 @@ const GRAPH_TOOL_EXECUTORS = {
             return fetchWholeObjectInfo({
               getNodeDefs: typeof api?.getNodeDefs === "function" ? () => api.getNodeDefs() : null,
               fetchApi: typeof api?.fetchApi === "function" ? (route, init) => api.fetchApi(route, init) : null,
+              // While another request downloads the full catalog, give
+              // this write the short probe. Still require fresh class
+              // evidence if that probe gets no response.
               deadlineMs: budget.bounded(
                 reuseSnapshot &&
-                  // A refresh is already reading the whole catalog. Give
-                  // this write the short live probe, then require the same
-                  // fresh class evidence as any other silent broad read.
                   (verifiedNodeDefCache.takeShortProbe(backendReconnectEpoch) ||
                     nodeDefRefreshInFlight?.isFetchingAt?.(backendReconnectEpoch) === true ||
                     (typeof objectInfoSnapshot.isReusable === "function" &&
