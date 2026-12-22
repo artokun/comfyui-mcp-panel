@@ -308,6 +308,21 @@ test("WIRING: production alias witness keeps outer, immediate, and terminal name
     };
 
     const entries = makeWitnesses(parent);
+    // Legacy frontends also expose an upload button, e.g. alongside "image".
+    // The unrelated button must not mint a second entry for the input.
+    const paired = makeWitnesses({
+      ...parent,
+      widgets: [projectedWidget, { name: "upload", label: "choose file to upload" }],
+      properties: { proxyWidgets: [[188, testCase.immediate], [188, "upload"], [188, testCase.immediate]] },
+    });
+    assert.equal(paired.filter((entry) => entry.widget === testCase.immediate).length, 1);
+    assert.equal(paired.filter((entry) => entry.widget === "outer display").length, 1);
+    assert.ok(paired.some((entry) => entry.widget === "upload"));
+    const conflicting = makeWitnesses({
+      ...parent,
+      properties: { proxyWidgets: [[188, testCase.immediate], [189, testCase.immediate]] },
+    });
+    assert.equal(conflicting.filter((entry) => entry.widget === testCase.immediate).length, 2);
     const witness = entries.find((entry) => entry.widget === testCase.outer);
     assert.deepEqual(witness, {
       widget: testCase.outer,

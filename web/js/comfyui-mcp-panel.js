@@ -11293,6 +11293,12 @@ function promotedHostAliasRecords(subgraphNode) {
   const projectedWidgets = Array.isArray(subgraphNode?.widgets) ? subgraphNode.widgets : [];
   const add = (widget, relation, error) => {
     if (typeof widget !== "string" || widget.length === 0) return;
+    const relationKey = relation
+      ? `${String(relation.nodeId)}:${relation.widgetName.toLowerCase()}`
+      : "unbound";
+    const key = `${widget.toLowerCase()}|${relationKey}|${error ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
     const existingUnbound = records.find(
       (record) =>
         record.widget.toLowerCase() === widget.toLowerCase() &&
@@ -11303,13 +11309,6 @@ function promotedHostAliasRecords(subgraphNode) {
       existingUnbound.relation = relation;
       return;
     }
-    if (!relation && !error && existingUnbound) return;
-    const relationKey = relation
-      ? `${String(relation.nodeId)}:${relation.widgetName.toLowerCase()}`
-      : "unbound";
-    const key = `${widget.toLowerCase()}|${relationKey}|${error ?? ""}`;
-    if (seen.has(key)) return;
-    seen.add(key);
     records.push({ widget, ...(relation ? { relation } : {}), ...(error ? { error } : {}) });
   };
 
@@ -11386,15 +11385,12 @@ function promotedHostAliasRecords(subgraphNode) {
     }
     const relation = { nodeId, widgetName };
     const aliases = new Set();
+    // #435: a legacy image input and upload button can both be promoted.
+    // Being linked to *some* host input does not bind a widget to this pair.
+    // The input aliases below already include its linked widget's aliases.
     for (const widget of projectedWidgets) {
       const widgetAliases = promotedInputAliases(widget, widget?._subgraphSlot);
-      const linkedInput = inputs.some(
-        (input) => input?._widget === widget || input?.widget === widget,
-      );
-      if (
-        linkedInput ||
-        widgetAliases.some((alias) => alias.toLowerCase() === widgetName.toLowerCase())
-      ) {
+      if (widgetAliases.some((alias) => alias.toLowerCase() === widgetName.toLowerCase())) {
         for (const value of widgetAliases) aliases.add(value);
       }
     }

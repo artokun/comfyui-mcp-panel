@@ -9,7 +9,7 @@ function sharedLoadImage(original: string) {
   const input = { name: 'image', type: 'COMBO', widget: { name: 'image' } }
   const host = (id: number) => ({
     ...common, id, type, pos: [(id - 76) * 420, 0], inputs: [{ ...input, link: null }], outputs: [],
-    properties: { proxyWidgets: [['68', 'image']] }, widgets_values: [original]
+    properties: { proxyWidgets: [['68', 'image'], ['68', 'upload']] }, widgets_values: [original]
   })
   const inner = {
     ...common, id: 68, type: 'LoadImage', pos: [0, 0], inputs: [{ ...input, link: 1 }],
@@ -69,8 +69,26 @@ test('#435 native MaskEditor loads and updates only the chosen instance', async 
   }
   await ok('graph_load', { graph: sharedLoadImage(original) })
   await settleCanvas(page)
-  const { set } = await ok('graph_set_widget', { node_id: 76, widget: 'image', value: selected })
-  expect(set.promoted_from.mask_editor_scope).toBe('instance')
+  const { promoted_terminals } = await ok('graph_get_subgraph', { node_id: 76 })
+  const image = promoted_terminals.filter((entry: any) => entry.widget === 'image')
+  expect(image).toHaveLength(1)
+  expect(String(image[0].terminal_node_id)).toBe('68')
+  const perInstance = !!image[0].parent_rail.widget_id
+  const args = { node_id: 76, widget: 'image', value: selected }
+  if (!perInstance) {
+    // ComfyUI 0.21.1 / frontend 1.43 has only a definition-wide image.
+    const refused = await mockBridge.command('graph_set_widget', args)
+    expect(refused.error).toMatch(/would also change its siblings/)
+    const unchanged = (await ok('graph_serialize')).workflow
+    expect(unchanged.definitions.subgraphs[0].nodes[0].widgets_values[0]).toBe(original)
+    const single = sharedLoadImage(original)
+    single.nodes.pop()
+    await ok('graph_load', { graph: single })
+    await settleCanvas(page)
+  }
+  const { set } = await ok('graph_set_widget', args)
+  if (perInstance) expect(set.promoted_from.mask_editor_scope).toBe('instance')
+  else expect(set.promoted_from.value_scope).toBe('subgraph_definition')
   await ok('graph_enter_subgraph', { node_id: 76 })
   await page.evaluate(() => {
     const w = window as any
@@ -90,7 +108,13 @@ test('#435 native MaskEditor loads and updates only the chosen instance', async 
   await ok('graph_exit_subgraph')
   const { workflow } = await ok('graph_serialize')
   const value = (id: number) => workflow.nodes.find((n: any) => n.id === id).widgets_values[0]
-  expect(value(76)).toMatch(/(cmcp-e2e-mask-|clipspace).*\.png/)
-  expect(value(77)).toBe(original)
-  expect(workflow.definitions.subgraphs[0].nodes[0].widgets_values[0]).toBe(original)
+  const saved = /(cmcp-e2e-mask-|clipspace).*\.png/
+  const shared = workflow.definitions.subgraphs[0].nodes[0].widgets_values[0]
+  if (perInstance) {
+    expect(value(76)).toMatch(saved)
+    expect(value(77)).toBe(original)
+    expect(shared).toBe(original)
+  } else {
+    expect(shared).toMatch(saved)
+  }
 })

@@ -2662,6 +2662,26 @@ export function promotedInputAliases(input, subgraphInput = input?._subgraphSlot
  *  walk forever on the inner-write retarget path (#2109). */
 const MAX_ENCLOSING_SUBGRAPH_WALKS = 10000;
 
+function hasOtherImageHost(host) {
+  const pending = [host.graph?.rootGraph ?? host.graph];
+  const visited = new Set();
+  while (pending.length) {
+    const graph = pending.pop();
+    if (!graph || visited.has(graph)) continue;
+    if (visited.size >= MAX_ENCLOSING_SUBGRAPH_WALKS) {
+      throw new WidgetWriteError("Could not verify the owners of this shared LoadImage.");
+    }
+    visited.add(graph);
+    for (const node of graph._nodes ?? []) {
+      const child = node?.subgraph;
+      if (!child) continue;
+      if (child === host.subgraph && node !== host) return true;
+      if (!visited.has(child)) pending.push(child);
+    }
+  }
+  return false;
+}
+
 /**
  * The SubgraphNode whose inner graph is `innerNode.graph`. MCP's promoted-write
  * protocol addresses the INNER terminal after entering the subgraph; locating
@@ -3167,6 +3187,16 @@ export function applyWidgetWrite(
   // widget after all, the definition changes, and that is a failure, not a success.
   const valueScope = promotedFrom ? promotedValueScope(node, promotedHostInput) : null;
   const instanceScoped = valueScope === "instance";
+  // #435: older frontends store an image only on the definition. A write
+  // intended for one host would silently change every copy of that node.
+  if (valueScope === "subgraph_definition" && targetNode.type === "LoadImage" &&
+      w.name === "image" && coerced !== w.value && hasOtherImageHost(node)) {
+    throw new WidgetWriteError(
+      `This frontend shares LoadImage ${targetNode.id} across multiple subgraph instances. ` +
+        `Changing the image on node ${node.id} would also change its siblings. ` +
+        "Use a frontend with per-instance widget values or a separate subgraph definition.",
+    );
+  }
   // The widget this write's VALUE lands on, and the node that OWNS that widget.
   // Everything downstream — the bound-property binding, the widget callback, the
   // read-back verification, normalization and the reported result — keys on these,

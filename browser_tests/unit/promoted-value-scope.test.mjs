@@ -1278,6 +1278,30 @@ test("#435: instance LoadImage warns about MaskEditor without touching its share
   }
 });
 
+test("#435: a legacy image write cannot change another host, including one in a nested graph", () => {
+  const sg = makeReusableSubgraph({ definitionValue: "old.png" });
+  sg.inner.type = "LoadImage";
+  Object.assign(sg.inner.widgets[0], { name: "image", type: "text" });
+  const host = sg.instance(76, { instanceKey: false });
+  const sibling = sg.instance(77, { instanceKey: false });
+  for (const wrapper of [host, sibling]) {
+    Object.assign(wrapper.rail, { name: "image", type: "text" });
+    wrapper.input.name = wrapper.input.widget.name = wrapper.input._subgraphSlot.name = "image";
+  }
+  const nested = { _nodes: [sibling.node] };
+  host.node.graph = { _nodes: [host.node, { subgraph: nested }] };
+  const write = () => applyWidgetWrite(host.node, "image", "new.png", {
+    resolveSource: () => ({ sourceNodeId: "10", sourceWidgetName: "image" }),
+  });
+  assert.throws(write, /would also change its siblings/);
+  assert.equal(sg.definition(), "old.png");
+  assert.deepEqual(sg.events.innerCallback, []);
+  nested._nodes = [];
+  assert.equal(write().promoted_from.value_scope, "subgraph_definition");
+  assert.equal(sg.definition(), "new.png");
+  assert.deepEqual(sg.events.innerCallback, ["new.png"]);
+});
+
 function editableMask() {
   const sg = makeReusableSubgraph({ definitionValue: "old.png" });
   sg.inner.type = "LoadImage";
