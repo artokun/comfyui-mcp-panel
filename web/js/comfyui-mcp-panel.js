@@ -928,6 +928,7 @@ import {
   runBoundedWorkflowSave,
   workflowSaveTimeoutObservation,
 } from "./lib/workflow-save-budget.js";
+import { guardTerminalProgress } from "./lib/terminal-progress.js";
 import { createRunCompletionTracker, NO_PROMPT_KEY } from "./lib/run-completion.js";
 import { createRunCompletionFlushHandler } from "./lib/run-completion-delivery.js";
 import {
@@ -3211,6 +3212,11 @@ let seenDoneDownloads = new Set();
 function setupListeners() {
   if (!api) return;
   comfyListenersApi = api;
+  try {
+    guardTerminalProgress(api);
+  } catch (err) {
+    console.warn("[comfyui-mcp-panel] Terminal progress filtering unavailable:", err);
+  }
   try {
     // comfyui-mcp#1606 — subscribed HERE, at panel load, and not when an install
     // is dispatched: the Manager broadcasts a task's result as the queue drains,
