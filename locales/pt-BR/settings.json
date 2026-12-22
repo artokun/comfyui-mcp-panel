@@ -49,7 +49,7 @@
   },
   "comfyui-mcp_featureFlag_calliope": {
     "name": "Mostrar Calliope",
-    "tooltip": "Mostra o botão do Calliope na barra de ferramentas — um app que transforma histórias em vídeo, abre sobre o canvas e trabalha com seu agente. O Calliope é instalado separadamente. Ativado por padrão."
+    "tooltip": "Mostra o botão do Calliope na barra de ferramentas — um app que transforma histórias em vídeo, abre sobre o canvas e trabalha com seu agente. O Calliope é instalado separadamente. Desativado por padrão."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Mídia gerada no chat",

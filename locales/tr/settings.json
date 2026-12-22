@@ -49,7 +49,7 @@
   },
   "comfyui-mcp_featureFlag_calliope": {
     "name": "Calliope'yi göster",
-    "tooltip": "Araç çubuğunda Calliope düğmesini gösterir — tuvalin üzerinde açılan ve ajanınızla çalışan bir hikâyeden videoya uygulaması. Calliope ayrıca kurulur. Varsayılan olarak açıktır."
+    "tooltip": "Araç çubuğunda Calliope düğmesini gösterir — tuvalin üzerinde açılan ve ajanınızla çalışan bir hikâyeden videoya uygulaması. Calliope ayrıca kurulur. Varsayılan olarak kapalıdır."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Sohbette oluşturulan medya",

@@ -472,6 +472,7 @@ export function openSidePanel(ctx = {}, opts = {}) {
     navigate: (path) => _driveOf("calliope", CALLIOPE_CLOSED, "navigate", [path]),
     listTools: (o) => _driveOf("calliope", CALLIOPE_CLOSED, "listTools", [o]),
     call: (o) => _driveOf("calliope", CALLIOPE_CLOSED, "call", [o]),
+    look: (jobId) => _driveOf("calliope", CALLIOPE_CLOSED, "look", [jobId]),
   };
 
   return {

@@ -49,7 +49,7 @@
   },
   "comfyui-mcp_featureFlag_calliope": {
     "name": "Show Calliope",
-    "tooltip": "Show the Calliope button in the toolbar — a story-to-video app that opens over the canvas and works with your agent. Calliope is installed separately. On by default."
+    "tooltip": "Show the Calliope button in the toolbar — a story-to-video app that opens over the canvas and works with your agent. Calliope is installed separately. Off by default."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Generated media in chat",

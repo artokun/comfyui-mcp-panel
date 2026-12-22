@@ -7839,9 +7839,9 @@ function panelSettingsList() {
       sortOrder: 149,
       tooltip:
         "Show the Calliope button in the toolbar — a story-to-video app that opens over the canvas and works with " +
-        "your agent. Calliope is installed separately. On by default.",
+        "your agent. Calliope is installed separately. Off by default.",
       type: "boolean",
-      defaultValue: true,
+      defaultValue: false,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyFlagCalliope?.(!!v);
@@ -43031,6 +43031,10 @@ function buildPanel() {
     // The agent's Calliope tool: open Calliope over the canvas and work in it.
     async onCalliopeCmd(msg) {
       if (msg.action === "open") {
+        // Unlike the other toolbar flags, this one turns the feature itself off.
+        if (getSetting(SETTING_FLAG_CALLIOPE) !== true) {
+          throw new Error("Calliope is turned off. The user can turn it on in ComfyUI's Settings › Comfy MCP Agent › Features › Show Calliope.");
+        }
         const { calliope } = openSidePanelTab("calliope");
         return msg.path ? calliope.navigate(String(msg.path)) : calliope.getState();
       }

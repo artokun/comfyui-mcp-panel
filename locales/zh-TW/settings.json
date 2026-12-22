@@ -49,7 +49,7 @@
   },
   "comfyui-mcp_featureFlag_calliope": {
     "name": "顯示 Calliope",
-    "tooltip": "在工具列中顯示 Calliope 按鈕——一款故事轉影片應用程式，在畫布上方開啟並與你的代理協作。Calliope 需另行安裝。預設開啟。"
+    "tooltip": "在工具列中顯示 Calliope 按鈕——一款故事轉影片應用程式，在畫布上方開啟並與你的代理協作。Calliope 需另行安裝。預設關閉。"
   },
   "comfyui-mcp_chatMedia": {
     "name": "在聊天中顯示產生的媒體",

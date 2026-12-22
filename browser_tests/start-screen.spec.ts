@@ -1,6 +1,7 @@
 import { test, expect } from './fixtures/panelTest'
 import { MockBridge } from './fixtures/MockBridge'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
+import { turnOnCalliope } from './fixtures/calliope'
 
 test.beforeEach(async ({ context }) => {
   await routeWorktreeSource(context)
@@ -56,7 +57,7 @@ test('tools sit beside the chat when there is room, and open a drawer that leave
     root.parentElement!.style.width = w
   }, width)
   const tools = panel.root.locator('.cmcp-toolbar')
-  await expect(tools.locator('.cmcp-toolbtn:visible')).toHaveCount(6)
+  await expect(tools.locator('.cmcp-toolbtn:visible')).toHaveCount(5)
 
   await resize('300px')
   await expect(panel.root).not.toHaveClass(/cmcp-railed/)
@@ -66,6 +67,7 @@ test('tools sit beside the chat when there is room, and open a drawer that leave
   const chat = (await panel.composerInput.boundingBox())!
   expect(rail.x).toBeGreaterThanOrEqual(chat.x + chat.width)
 
+  await turnOnCalliope(page)
   const drawer = page.locator('.cmcp-sidepanel')
   for (const name of ['Media', 'CivitAI', 'Apps', 'Training', 'Cloud', 'Calliope']) {
     await tools.getByText(name, { exact: true }).click()

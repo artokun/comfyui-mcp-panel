@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/panelTest'
+import { setCalliope, turnOnCalliope } from './fixtures/calliope'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 const ADDRESS = 'http://127.0.0.1:8247'
@@ -44,6 +45,15 @@ test('Calliope takes over the canvas area and works with the panel agent', async
   await panel.setBridgeUrl(mockBridge.url)
   await panel.openSidebar()
   await panel.connect()
+
+  // Off until the user turns it on, for the agent too; then the button appears at once.
+  const button = panel.root.locator('.cmcp-toolbar').getByText('Calliope', { exact: true })
+  await setCalliope(page, false)
+  await expect(button).toBeHidden()
+  const off = await mockBridge.command('calliope', { action: 'open' })
+  expect(off.error).toContain('Show Calliope')
+  await turnOnCalliope(page)
+  await expect(button).toBeVisible()
 
   const closed = await mockBridge.command('calliope', { action: 'state' })
   expect(closed.error).toContain('not open')

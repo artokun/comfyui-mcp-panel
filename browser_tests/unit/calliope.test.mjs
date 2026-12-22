@@ -14,7 +14,7 @@ const serve = (routes) => async (url) => {
 const health = { status: "ok", version: "1.8.0", dry_run: false };
 const beat = { name: "add_beat", groups: ["story"], description: "Insert a beat. Order is optional.", parameters: { type: "object" } };
 const actor = { name: "add_actor", groups: ["shot"], description: "Add an actor.", parameters: {} };
-const host = { protocol: 1, tools: [beat, actor] };
+const host = { protocol: 1, guide: "Write the story yourself.", tools: [beat, actor] };
 
 test("an address is reduced to its origin, and anything but a web address is refused", () => {
   assert.equal(calliopeAddress(" 192.168.1.5:8247/projects "), "http://192.168.1.5:8247");
@@ -42,10 +42,11 @@ test("a Calliope that can run in the panel is preferred to one that can't", asyn
 
 test("the tool list is short until a tool is asked for by name", async () => {
   const fetchFn = serve({ [`${A}/api/host/tools`]: host });
-  assert.deepEqual(await listCalliopeTools(A, { group: "story", fetchFn }), [
-    { name: "add_beat", groups: ["story"], about: "Insert a beat" },
-  ]);
-  assert.deepEqual(await listCalliopeTools(A, { names: ["add_actor"], fetchFn }), [actor]);
+  assert.deepEqual(await listCalliopeTools(A, { fetchFn }), {
+    guide: "Write the story yourself.", groups: { story: ["add_beat"], shot: ["add_actor"] },
+  });
+  assert.deepEqual(await listCalliopeTools(A, { group: "story", fetchFn }), { tools: [{ name: "add_beat", about: "Insert a beat" }] });
+  assert.deepEqual(await listCalliopeTools(A, { names: ["add_actor"], fetchFn }), { tools: [actor] });
 });
 
 test("a refused call carries Calliope's own reason", async () => {
@@ -54,15 +55,21 @@ test("a refused call carries Calliope's own reason", async () => {
   await assert.rejects(callCalliope(A, { tool: "x" }, { fetchFn: refuse([{ loc: ["body"] }]) }), /refused x \(HTTP 422\).*body/);
 });
 
-test("the agent sees an image job's picture, and is told when there is none", async () => {
+test("the agent sees a job's picture or video frames, and is told when there is neither", async () => {
   const fetchFn = serve({
     [`${A}/api/jobs/1`]: { id: 1, kind: "image", status: "done", output_paths: ["/a b/x.png"] },
     [`${A}/api/file?path=%2Fa%20b%2Fx.png`]: "pixels",
     [`${A}/api/jobs/2`]: { id: 2, kind: "video", status: "running", output_paths: [] },
+    [`${A}/api/jobs/3`]: { id: 3, kind: "video", status: "done", output_paths: ["/v.mp4"] },
+    [`${A}/api/file?path=%2Fv.mp4`]: "film",
   });
   const shrink = (blob) => blob.text();
   assert.deepEqual(await readCalliopePicture(A, 1, { fetchFn, shrink }), { ok: true, job_id: 1, mimeType: "image/jpeg", image: "pixels" });
-  await assert.rejects(readCalliopePicture(A, 2, { fetchFn, shrink }), /Job 2 \(video, running\) has no picture/);
+  await assert.rejects(readCalliopePicture(A, 2, { fetchFn, shrink }), /Job 2 \(video, running\) has nothing to look at/);
+  const frames = async (blob) => ({ image: `four of ${await blob.text()}`, seconds: 5 });
+  const seen = await readCalliopePicture(A, 3, { fetchFn, shrink, frames });
+  assert.equal(seen.image, "four of film");
+  assert.equal(seen.seconds, 5);
 });
 
 test("the agent is told where the user is", () => {

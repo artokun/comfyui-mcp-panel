@@ -49,7 +49,7 @@
   },
   "comfyui-mcp_featureFlag_calliope": {
     "name": "Calliopeを表示",
-    "tooltip": "ツールバーにCalliopeボタンを表示します。物語を動画にするアプリで、キャンバスの上に開き、エージェントと連携します。Calliopeは別途インストールが必要です。既定でオンです。"
+    "tooltip": "ツールバーにCalliopeボタンを表示します。物語を動画にするアプリで、キャンバスの上に開き、エージェントと連携します。Calliopeは別途インストールが必要です。既定でオフです。"
   },
   "comfyui-mcp_chatMedia": {
     "name": "チャットに生成メディアを表示",
