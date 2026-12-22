@@ -49,8 +49,43 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
                 "access_token": self.issued_access, "refresh_token": self.issued_refresh, "expires_in": 3600,
             })
 
+        self.verified = []
+        self.reactions = []
+        self.verification = (401, {"error": "invalid_token"})
+        self.chunked = False
+        self.reaction_status = 200
+
+        async def verify(request):
+            header = request.headers.get("Authorization")
+            self.verified.append(header)
+            if header == "Bearer " + self.issued_access:
+                return web.json_response({"email": "private@example.com"})
+            status, payload = self.verification
+            if status == 307:
+                raise web.HTTPTemporaryRedirect(location="/token")
+            if self.chunked:
+                response = web.StreamResponse(status=status, headers={"Content-Type": "application/json"})
+                await response.prepare(request)
+                await response.write(b"{")
+                await asyncio.sleep(0.01)
+                await response.write(json.dumps(payload).encode()[1:])
+                await response.write_eof()
+                return response
+            return web.json_response(payload, status=status)
+
+        async def react(request):
+            header = request.headers.get("Authorization")
+            self.reactions.append((header, (await request.json())["json"]["entityId"]))
+            valid = header == "Bearer " + self.issued_access
+            return web.json_response(
+                {"result": {"data": {"json": None}}} if valid else {"error": "UNAUTHORIZED"},
+                status=self.reaction_status if valid else 401,
+            )
+
         issuer = web.Application()
         issuer.router.add_post("/token", issue)
+        issuer.router.add_get("/userinfo", verify)
+        issuer.router.add_post("/api/trpc/reaction.toggle", react)
         self.issuer = TestServer(issuer)
         await self.issuer.start_server()
         self.addAsyncCleanup(self.issuer.close)
@@ -59,6 +94,13 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
             ("_OAUTH_EXCHANGE_URL", str(self.issuer.make_url("/token"))),
         ):
             mock = patch.object(cp, key, value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        for mock in (
+            patch.object(cp, "_OAUTH_USERINFO_URL", str(self.issuer.make_url("/userinfo"))),
+            patch.object(cp, "_host_ok", lambda url: url == str(self.issuer.make_url("/api/trpc/reaction.toggle"))),
+        ):
             mock.start()
             self.addCleanup(mock.stop)
 
@@ -231,6 +273,88 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(state["signed_in"])
             self.assertFalse(state["refreshable"])
         self.assertEqual(len(self.exchange), 1)
+
+    async def like(self, image_id=42):
+        url = str(self.issuer.make_url("/api/trpc/reaction.toggle"))
+        spec = {
+            "url": url,
+            "method": "POST",
+            "auth": True,
+            "body": {"json": {"entityType": "image", "entityId": image_id, "reaction": "Like"}},
+        }
+        return await self.ui.post("/comfyui_mcp_panel/civitai/api", json=spec, headers=self.headers)
+
+    def save_stale(self, refresh="one-use"):
+        cp._save_tokens({"access": "old", "refresh": refresh, "exp": time.time() + 3600})
+
+    async def test_like_renews_a_rejected_unexpired_session_before_the_only_write(self):
+        self.save_stale()
+        self.chunked = True
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(self.verified, [])
+        response = await self.like()
+        self.assertEqual(response.status, 200)
+        self.assertNotIn("private@", await response.text())
+        self.assertEqual([x["refresh_token"] for x in self.exchange], ["one-use"])
+        self.assertEqual(self.reactions, [("Bearer " + self.issued_access, 42)])
+
+    async def test_parallel_likes_renew_once_and_only_send_each_write_once(self):
+        self.save_stale()
+        replies = await asyncio.gather(*(self.like(i) for i in range(4)))
+        self.assertEqual([r.status for r in replies], [200] * 4)
+        self.assertEqual(len(self.exchange), 1)
+        self.assertCountEqual(self.reactions, [("Bearer " + self.issued_access, i) for i in range(4)])
+
+    async def test_like_without_a_renewable_session_does_not_make_an_anonymous_write(self):
+        self.save_stale(refresh=None)
+        self.assertEqual((await self.like()).status, 401)
+        self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual((await self.like()).status, 401)
+        self.assertEqual(self.reactions, [])
+        self.assertEqual(self.exchange, [])
+
+    async def test_no_retry_or_stale_write_after_uncertain_rotation(self):
+        self.save_stale()
+        self.outcome = 0
+        for _ in range(2):
+            self.assertEqual((await self.like()).status, 401)
+            self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(self.reactions, [])
+        self.assertEqual(len(self.exchange), 1)
+
+    async def test_a_reaction_denial_never_replays_or_rotates_a_valid_grant(self):
+        for status in (401, 403, 503):
+            with self.subTest(status=status):
+                self.reactions.clear()
+                self.reaction_status = status
+                cp._save_tokens({"access": self.issued_access, "refresh": "one-use", "exp": time.time() + 3600})
+                reply = await self.like()
+                self.assertEqual(reply.status, status)
+                self.assertNotIn("private@", await reply.text())
+                self.assertEqual(self.reactions, [("Bearer " + self.issued_access, 42)])
+                self.assertTrue((await self.status())["signed_in"])
+                self.assertEqual(self.exchange, [])
+
+    async def test_uncertain_validation_does_not_discard_or_rotate_a_session(self):
+        for status in (401, 403, 503, 307):
+            with self.subTest(status=status):
+                self.save_stale()
+                self.verification = (status, {"error": "unknown"})
+                self.verified.clear()
+                self.reactions.clear()
+                self.assertEqual((await self.like()).status, 401)
+                self.assertEqual(self.verified, ["Bearer old"])
+                self.assertTrue((await self.status())["signed_in"])
+                self.assertEqual(self.exchange, [])
+                self.assertEqual(self.reactions, [("Bearer old", 42)])
+
+    async def test_only_small_explicit_issuer_rejections_can_retire_a_session(self):
+        self.save_stale()
+        self.verification = (401, {"error": "invalid_token", "detail": "x" * 4096})
+        self.assertEqual((await self.like()).status, 401)
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(self.exchange, [])
+        self.assertEqual(self.reactions, [("Bearer old", 42)])
 
     async def test_comfyui_shutdown_closes_pending_listener(self):
         _, params = await self.start()
