@@ -30042,6 +30042,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     // replacement would retire question cards that are still perfectly answerable
     // (codex). This id changes only when a WebSocket is constructed.
     thisSock.__cmcpSocketId = ++socketSeq;
+    // Per-dial identity for read-only receipt probes. Keep no retired
+    // WebSocket alive via the bounded command ledger.
+    const receiptOwner = {};
     // Stamp the socket with the bridge it belongs to, so a replay onto it can be checked
     // against the entry's origin rather than against the mutable current `url`.
     try {
@@ -30234,6 +30237,19 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         }
         return;
       }
+      if (msg?.type === "request_mutation_reply") {
+        // This control frame cannot dispatch a command, even if malformed.
+        if (isCommandFrame || thisSock.readyState !== WebSocket.OPEN) return;
+        const reply = commandRidLedger.settledMutation(msg.request_id, thisSock.__cmcpBridgeEpoch, receiptOwner);
+        if (reply?.ok === true) {
+          try {
+            thisSock["send"](JSON.stringify({ type: "mutation_reply", reply }));
+          } catch {
+            // Best effort. The original timeout and late-reply path still apply.
+          }
+        }
+        return;
+      }
       if (isCommandFrame) {
         // Agent command — execute against the graph, reply with the rid.
         // Executors may be async (run, save) — await uniformly.
@@ -30416,7 +30432,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         // mark cannot be told apart from one belonging to a connection that has since been
         // retired — see deliverReply.
         const inFlightMark = rehelloGate.began(msg.cmd);
-        const settleRid = commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation);
+        const settleRid = commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation, receiptOwner);
         let reply;
         // #584 — an agent-commanded frontend reload must ACK on this socket
         // before the page navigates and tears that socket down. The callback is

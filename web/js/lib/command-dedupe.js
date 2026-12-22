@@ -84,7 +84,8 @@ export function commandFingerprint(msg) {
  * @returns {{
  *   get(rid: string, fingerprint: string, scope?: unknown): object | Promise<object> | undefined,
  *   lookupRetry(rid: string, fingerprint: string, scope?: unknown): { status: "match", reply: object | Promise<object> } | { status: "mismatch" } | { status: "unknown" },
- *   begin(rid: string, fingerprint: string, scope?: unknown, mutation?: boolean): (reply: object) => void,
+ *   settledMutation(rid: string, scope: unknown, owner: object): object | undefined,
+ *   begin(rid: string, fingerprint: string, scope?: unknown, mutation?: boolean, owner?: object): (reply: object) => void,
  * }} get() returns undefined for a fresh rid+fingerprint, the settled reply
  *    object once the command completed, or a promise of it while the first
  *    execution is still in flight. lookupRetry() additionally distinguishes an
@@ -155,7 +156,20 @@ export function createCommandDedupeLedger(cap = 200, onRidReuse) {
       }
       return { status: "unknown" };
     },
-    begin(rid, fingerprint, scope, mutation = false) {
+    // #517: a read-only probe has just the original request ID. Restrict
+    // it to one unambiguous edit from this socket and epoch. Never join
+    // work, touch the LRU, or expose interactive replies (including secrets).
+    settledMutation(rid, scope, owner) {
+      if (!owner || typeof rid !== "string" || !rid) return undefined;
+      let hit;
+      for (const entry of entries.values()) {
+        if (entry.scope !== scope || entry.rid !== rid) continue;
+        if (hit || entry.owner !== owner || !entry.mutation || entry.inflight) return undefined;
+        hit = entry;
+      }
+      return hit?.reply?.rid === rid ? hit.reply : undefined;
+    },
+    begin(rid, fingerprint, scope, mutation = false, owner) {
       // begin() only runs after get() missed, so any same-rid entry exists
       // under a DIFFERENT fingerprint — the bridge reused a request id for
       // different work. Warn ONCE: this new entry dedupes its own replays, so
@@ -171,7 +185,7 @@ export function createCommandDedupeLedger(cap = 200, onRidReuse) {
       }
       const key = keyFor(scope, rid, fingerprint);
       let settle;
-      entries.set(key, { scope, rid, mutation, inflight: true, promise: new Promise((resolve) => { settle = resolve; }) });
+      entries.set(key, { scope, rid, mutation, owner, inflight: true, promise: new Promise((resolve) => { settle = resolve; }) });
       evictSettled();
       let settled = false;
       return (reply) => {
