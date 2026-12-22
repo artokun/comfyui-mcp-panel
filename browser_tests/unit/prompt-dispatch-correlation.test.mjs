@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DISPATCH_ID_FIELD,
+  createPendingPromptWatch,
   extraDataFromHistoryEntry,
   extraDataFromQueueRow,
   matchDispatchPromptIds,
@@ -190,4 +191,95 @@ test("#2203 recoverPromptIdAfterDispatch stops immediately when both reads throw
   });
   assert.equal(recovered.status, "unknown");
   assert.equal(n, 3, "one /queue, /history?max_items=64, then /history, then stop");
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const row = (promptId, dispatchId) => [5, promptId, {}, { [DISPATCH_ID_FIELD]: dispatchId }, []];
+
+test("#2071 pending posts share a bounded read pair, including a completed render", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads = [];
+  const ids = [];
+  const watch = createPendingPromptWatch(async (route, options) => {
+    reads.push([route, options.method]);
+    return { json: async () => route === "/queue"
+      ? { queue_running: [row("other", "another")], queue_pending: [row("p1", "d1")] }
+      : { p2: { prompt: row("p2", "d2") } } };
+  });
+  watch("d1", id => ids.push(id));
+  watch("d2", id => ids.push(id));
+  const stop = watch("another", id => ids.push(id));
+  stop();
+  t.mock.timers.tick(999);
+  assert.deepEqual(reads, []);
+  t.mock.timers.tick(1);
+  await flush();
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.deepEqual(ids, ["p1", "p2"]);
+  assert.deepEqual(reads, [["/queue", "GET"], ["/history?max_items=16", "GET"]]);
+});
+
+test("#2071 a marker alone, ambiguous matches, and a miss cannot authorize a receipt", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let polls = 0;
+  const ids = [];
+  const watch = createPendingPromptWatch(async route => {
+    if (route !== "/queue") return { json: async () => ({}) };
+    polls++;
+    const rows = [row("unrelated", "foreign"), row("one", "duplicate")];
+    if (polls === 1) rows.push(row("two", "duplicate"));
+    if (polls === 2) rows.push(row("found", "late"));
+    return { json: async () => ({ queue_running: rows, queue_pending: [] }) };
+  }, { delays: [10, 15] });
+  for (const key of ["missing", "late", "duplicate"]) watch(key, id => ids.push(id));
+  t.mock.timers.tick(10);
+  await flush();
+  assert.deepEqual(ids, []);
+  t.mock.timers.tick(15);
+  await flush();
+  t.mock.timers.tick(60000);
+  await flush();
+  assert.deepEqual(ids, ["found"]);
+  assert.equal(polls, 2);
+});
+
+test("#2071 normal acknowledgement cancels a racing probe without duplicate notification", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ids = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  let signal;
+  const watch = createPendingPromptWatch(async (route, opts) => {
+    signal = opts.signal;
+    await blocked;
+    return { json: async () => ({ p: { prompt: row("p", "d") } }) };
+  });
+  const stop = watch("d", id => ids.push(id));
+  t.mock.timers.tick(1000);
+  assert.equal(signal.aborted, false);
+  stop();
+  assert.equal(signal.aborted, true);
+  release();
+  await flush();
+  assert.deepEqual(ids, []);
+});
+
+test("#2071 a stuck history read cannot obscure an exact running id", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ids = [];
+  let signal;
+  const watch = createPendingPromptWatch(async (route, opts) => {
+    if (route === "/queue") return { json: async () => ({ queue_running: [row("p", "d")], queue_pending: [] }) };
+    signal = opts.signal;
+    return new Promise(() => {});
+  });
+  watch("d", id => ids.push(id));
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.deepEqual(ids, []);
+  t.mock.timers.tick(1500);
+  await flush();
+  assert.deepEqual(ids, ["p"]);
+  assert.equal(signal.aborted, true);
 });

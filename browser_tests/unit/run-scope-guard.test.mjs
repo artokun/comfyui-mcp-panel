@@ -48,6 +48,7 @@ import {
   withScopedQueueItemTargets,
 } from "../../web/js/lib/run-scope-guard.js";
 import { resolveRunToNodeTarget } from "../../web/js/lib/subgraph-scope.js";
+import { makeCommandBudget } from "../../web/js/lib/command-budget.js";
 import { DISPATCH_ID_FIELD } from "../../web/js/lib/prompt-dispatch-correlation.js";
 
 // A Response double with the surface the guard + frontend rejection path use.
@@ -5492,4 +5493,122 @@ test("an explicit mark cannot reopen a completed run or displace its guard", asy
   } finally {
     stop();
   }
+});
+
+test("#2071 a history receipt completes the scoped command while the original POST still awaits its reply", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ids = [];
+  let posts = 0;
+  let submitted;
+  let release;
+  let request;
+  const reply = new Promise(resolve => { release = resolve; });
+  const apiTarget = {
+    fetchApi: async (route, options) => {
+      if (isPromptPostCall(route, options)) {
+        posts++;
+        submitted = JSON.parse(options.body);
+        return reply;
+      }
+      if (route === "/queue") return jsonResponse(200, {
+        queue_running: [[MARK_A, "foreign", {}, {}]], queue_pending: [],
+      });
+      return jsonResponse(200, { ours: { prompt: [MARK_A, "ours", {}, submitted.extra_data] } });
+    },
+  };
+  const app = {
+    queueItems: [],
+    graphToPrompt: async () => ({ output: OUR_OUTPUT }),
+    queuePrompt(number) {
+      request = apiTarget.fetchApi(...promptPost(frontendBody({ number, targets: ["14"] })));
+      return request;
+    },
+  };
+  const run = dispatchScopedRun({
+    app, apiTarget, execIds: ["14"], queueMark: MARK_A, toNodeId: 14,
+    onPromptId: id => ids.push(id),
+  });
+  t.mock.timers.tick(1); // graph stamp settle turn
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts, 1);
+  t.mock.timers.tick(1000);
+  const result = await run;
+  assert.equal(result.outcome, "dispatched");
+  assert.equal(result.verified, 1);
+  assert.deepEqual(ids, ["ours"]);
+  assert.equal(app.queueItems.push, Array.prototype.push, "the temporary queue hook was restored");
+  const res = jsonResponse(200, { prompt_id: "ours" });
+  release(res);
+  assert.equal(await request, res, "the frontend still gets the actual HTTP response");
+  assert.deepEqual(ids, ["ours"]);
+  assert.equal(posts, 1);
+  const replay = await apiTarget.fetchApi(...promptPost(submitted));
+  assert.equal(replay.status, 400);
+  assert.equal(posts, 1, "the late sentinel is still installed");
+});
+
+test("#2071 a still pending item occupies its batch slot and a late receipt cannot double-count it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ids = [];
+  let release;
+  const reply = new Promise(resolve => { release = resolve; });
+  const rows = [];
+  const guard = createScopedRunGuard({
+    origFetchApi: async (route, options) => {
+      if (isPromptPostCall(route, options)) {
+        const body = JSON.parse(options.body);
+        rows.push([MARK_A, "accepted", body.prompt, body.extra_data]);
+        return reply;
+      }
+      if (route === "/queue") return jsonResponse(200, { queue_pending: rows, queue_running: [] });
+      return jsonResponse(200, {});
+    },
+    execIds: ["14"], contentHash: OUR_HASH, queueMark: MARK_A, batch: 1,
+    onPromptId: id => ids.push(id),
+  });
+  const submit = () => guard(...promptPost(frontendBody({ targets: ["14"] })));
+  const pending = submit();
+  assert.equal(guard.state.inFlight, 1);
+  assert.equal((await submit()).status, 400);
+  guard.close(); // the command has already returned queued_unknown
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(ids, ["accepted"]);
+  assert.equal(guard.state.inFlight, 0);
+  assert.equal(guard.state.observed, 1);
+  release(jsonResponse(200, { prompt_id: "accepted" }));
+  await pending;
+  assert.equal(guard.state.observed, 1);
+  assert.equal(guard.state.inFlight, 0);
+  assert.deepEqual(ids, ["accepted"]);
+  assert.equal(rows.length, 1);
+});
+
+test("#2071 a scoped POST can still report rejection after the argument-shape slice expires", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const errors = [];
+  let reply;
+  const server = makeServer(() => new Promise(resolve => { reply = resolve; }));
+  const apiTarget = { fetchApi: server };
+  const app = {
+    graphToPrompt: async () => ({ output: OUR_OUTPUT }),
+    queuePrompt: number => apiTarget.fetchApi(...promptPost(frontendBody({ number, targets: ["14"] }))),
+  };
+  const run = dispatchScopedRun({
+    app, apiTarget, execIds: ["14"], toNodeId: 14,
+    budget: makeCommandBudget(15000, Date.now),
+    onRejection: rejection => errors.push(rejection.error.message),
+  });
+  // One tick per await boundary, through both 3.75s waits but still
+  // within the command deadline. The server has not accepted anything.
+  for (const delta of [1, 3750, 3750, 2000]) {
+    t.mock.timers.tick(delta);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  reply(jsonResponse(400, { error: { message: "validation failed" } }));
+  const result = await run;
+  assert.equal(result.outcome, "dispatched", "the command can report the actual validation response");
+  assert.equal(result.verified, 0);
+  assert.deepEqual(errors, ["validation failed"]);
+  assert.equal(promptCallCount(server), 1);
 });
