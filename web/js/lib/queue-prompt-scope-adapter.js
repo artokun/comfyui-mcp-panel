@@ -44,6 +44,11 @@ export function queueItemsOf(app) {
   return Array.isArray(items) ? items : null;
 }
 
+export function queueIsProcessing(app) {
+  const queue = readProp(app, "queueSubmission");
+  return (readProp(queue, "processingQueue") ?? readProp(app, "processingQueue")) === true;
+}
+
 function isUsableProto(proto) {
   return !!proto && proto !== Object.prototype && proto !== Function.prototype && proto !== Array.prototype;
 }
