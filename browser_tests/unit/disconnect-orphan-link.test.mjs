@@ -44,6 +44,7 @@
  * verification helpers injected — so deleting the fix from the panel source (not
  * merely from the helper module) fails them.
  */
+import { withStableSwitchInput } from "../../web/js/lib/impact-switch-input.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -106,6 +107,7 @@ function buildDisconnect(graph) {
     "orphanedInputLinkId",
     "clearOrphanedInputLink",
     "clearStrandedInputLinks",
+    "withStableSwitchInput",
     "verifyDisconnect",
     "danglingInputLinks",
     `return ({
@@ -121,6 +123,7 @@ ${disconnectSrc}
     orphanedInputLinkId,
     clearOrphanedInputLink,
     clearStrandedInputLinks,
+    withStableSwitchInput,
     verifyDisconnect,
     danglingInputLinks,
   );

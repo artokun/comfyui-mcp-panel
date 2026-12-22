@@ -26,6 +26,7 @@
  * add-node-loaded-subgraph. A helper-only test would stay green against an
  * unwired call site, which is the failure mode those files exist to avoid.
  */
+import { withStableSwitchInput } from "../../web/js/lib/impact-switch-input.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -191,6 +192,7 @@ function buildConnect(graph, titleDeps = {}) {
     snapshotGraphState,
     snapshotInputSlotLinks,
     snapshotInputSlotNames,
+    withStableSwitchInput,
     verifyConnect,
     connectCollateralBullets,
     connectCollateralWarning,

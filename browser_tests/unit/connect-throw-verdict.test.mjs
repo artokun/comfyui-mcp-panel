@@ -27,6 +27,7 @@
  * stayed green against the unfixed call site, which is the defect this file exists
  * to avoid.
  */
+import { withStableSwitchInput } from "../../web/js/lib/impact-switch-input.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -171,6 +172,7 @@ function buildExecutors(graph, canvas = {}) {
     "snapshotGraphState",
     "snapshotInputSlotLinks",
     "snapshotInputSlotNames",
+    "withStableSwitchInput",
     "verifyConnect",
     "connectCollateralBullets",
     "connectCollateralWarning",
@@ -222,6 +224,7 @@ return GRAPH_TOOL_EXECUTORS;`,
     snapshotGraphState,
     snapshotInputSlotLinks,
     snapshotInputSlotNames,
+    withStableSwitchInput,
     verifyConnect,
     connectCollateralBullets,
     connectCollateralWarning,
