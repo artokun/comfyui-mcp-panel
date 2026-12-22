@@ -7,6 +7,7 @@
 // reported, and what the warning says) lives entirely at this call site, where a
 // helper-level test cannot see it.
 import test from "node:test";
+import { canonicalNodeId, resolveLiveNode } from "../../web/js/lib/node-id.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -65,6 +66,8 @@ function realCreateGroup(graph) {
   const getGraphCtx = () => ({ graph, LG: { LGraphGroup: LGraphGroupDouble } });
   return new Function(
     "getGraphCtx",
+    "canonicalNodeId",
+    "resolveLiveNode",
     "tr",
     "syncGraphNodeAreas",
     "syncNodeArea",
@@ -83,6 +86,8 @@ function realCreateGroup(graph) {
      return executors.graph_create_group;`,
   )(
     getGraphCtx,
+    canonicalNodeId,
+    resolveLiveNode,
     (_key, fallback) => fallback,
     syncGraphNodeAreas,
     syncNodeArea,
@@ -201,4 +206,22 @@ test("mcp#1877 a rect that REFUSES the resync is named, not blamed on the layout
     !/contiguous region/.test(group.warning),
     `a stuck rect is not a layout problem: ${group.warning}`,
   );
+});
+
+test("#220 create_group uses live nodes even when the index is stale or points elsewhere", () => {
+  for (const id of [81, "sampler", "513:81"]) {
+    const n = { ...collapsedNode81(), id };
+    const graph = graphOf(n);
+    graph.getNodeById = () => ({ ...n, pos: [0, 0] });
+    const { group } = realCreateGroup(graph)({ node_ids: [id, "gone"] });
+    assert.deepEqual(group.node_ids, [id]);
+    assert.deepEqual(group.requested_node_ids, [id, "gone"]);
+    assert.deepEqual(group.missing_node_ids, ["gone"]);
+  }
+});
+
+test("#220 an ambiguous live ID cannot group a stale index entry", () => {
+  const graph = graphOf(collapsedNode81(), collapsedNode81());
+  assert.throws(() => realCreateGroup(graph)({ node_ids: [81] }), /none of the given/);
+  assert.deepEqual(graph._groups, []);
 });

@@ -14,6 +14,7 @@
  * restore turns these red.
  */
 import test from "node:test";
+import { resolveLiveNode } from "../../web/js/lib/node-id.js";
 import assert from "node:assert/strict";
 import { ensureLinkIdHeadroom } from "../../web/js/lib/link-id-headroom.js";
 import { readFileSync } from "node:fs";
@@ -323,6 +324,7 @@ function shippedCopyPaste(srcGraph, srcCanvas, srcLG) {
   const copy = new Function(
     "getGraphCtx",
     "collectCopySelection",
+    "resolveLiveNode",
     "snapshotCopyLayout",
     "snapshotCopyWidgetState",
     "withInMemoryClipboard",
@@ -342,6 +344,7 @@ function shippedCopyPaste(srcGraph, srcCanvas, srcLG) {
   )(
     () => ({ graph: srcGraph, canvas: srcCanvas, LG: srcLG }),
     collectCopySelection,
+    resolveLiveNode,
     snapshotCopyLayout,
     snapshotCopyWidgetState,
     withInMemoryClipboard,
