@@ -2,8 +2,10 @@
 import copy
 import os
 import sys
+import threading
 import unittest
 from collections import namedtuple
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -119,6 +121,32 @@ class RoutingTests(unittest.TestCase):
         self.context = Context("job", "125")
         self.assertEqual(self.route(), "sage")
         self.assertEqual(self.queue.call_count, 2)
+
+    def test_concurrent_manual_and_agent_jobs_have_independent_backends(self):
+        state = threading.local()
+        barrier = threading.Barrier(2, timeout=5)
+        jobs = [(0, "agent", fixture(), PANEL), (1, "manual", fixture(), {})]
+        queue = Mock(return_value=(jobs, []))
+        route = h3._route(lambda: state.ctx, queue, self.sage, self.torch)
+
+        def execute(prompt_id):
+            state.ctx = Context(prompt_id, "125")
+            results = []
+            for _ in range(8):
+                barrier.wait()
+                results.append(route())
+            return results
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            agent, manual = pool.map(execute, ["agent", "manual"])
+        self.assertEqual(agent, ["pytorch"] * 8)
+        self.assertEqual(manual, ["sage"] * 8)
+        self.assertEqual(queue.call_count, 2)
+
+    def test_does_not_use_pending_or_past_queue_entries_as_evidence(self):
+        self.queue.return_value = ([(0, "past", fixture(), PANEL)], [(1, "job", fixture(), PANEL)])
+        self.assertEqual(self.route(), "sage")
+        self.torch.assert_not_called()
 
     def test_never_replay_a_backend_error(self):
         self.torch.side_effect = RuntimeError("backend failed")
