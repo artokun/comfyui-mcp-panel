@@ -2834,9 +2834,9 @@ export async function dispatchScopedRun({
         // `"error" in` rather than a truthiness test: a falsy thrown value (`throw undefined`)
         // used to propagate out of here, and a bound must not swallow it.
         if ("error" in built) throw built.error;
-        prompt = built.value;
-        contentCanon = canonicalizePrompt(prompt?.output, volatileInputs);
+        contentCanon = canonicalizePrompt(built.value?.output, volatileInputs);
         contentHash = contentCanon ? fnv1aHex(JSON.stringify(contentCanon)) : null;
+        if (contentHash) prompt = built.value;
       }
     } catch (err) {
       contentHash = null;
