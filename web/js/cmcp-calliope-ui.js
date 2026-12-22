@@ -5,7 +5,7 @@
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import {
-  CALLIOPE_ADDRESSES, CALLIOPE_HOME, calliopeAddress, calliopeChatContext, callCalliope, findCalliope, listCalliopeTools,
+  CALLIOPE_HOME, calliopeAddress, calliopeAddresses, calliopeChatContext, callCalliope, findCalliope, listCalliopeTools, readCalliopePicture,
 } from "./lib/calliope.js";
 
 const ADDRESS_KEY = "comfyui-mcp.calliope.address";
@@ -65,6 +65,7 @@ const session = () => sessionStorage;
 
 export function createCalliopeContent(ctx, shell) {
   injectStyle();
+  const addresses = calliopeAddresses(location.hostname);
   let address = calliopeAddress(stored(local, ADDRESS_KEY));
   let latest = 0; // only the newest check may draw
   let frame = null;
@@ -164,7 +165,7 @@ export function createCalliopeContent(ctx, shell) {
     input.inputMode = "url";
     input.spellcheck = false;
     input.dir = "ltr";
-    input.placeholder = CALLIOPE_ADDRESSES[0];
+    input.placeholder = addresses[0];
     input.value = address ?? "";
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !isImeComposing(e)) input.blur();
@@ -172,7 +173,7 @@ export function createCalliopeContent(ctx, shell) {
     input.addEventListener("change", () => {
       const next = calliopeAddress(input.value);
       const ok = next || !input.value.trim();
-      input.setCustomValidity(ok ? "" : tr("calliope.bad_address", "Enter a web address, such as {address}.", { address: CALLIOPE_ADDRESSES[0] }));
+      input.setCustomValidity(ok ? "" : tr("calliope.bad_address", "Enter a web address, such as {address}.", { address: addresses[0] }));
       if (!ok) { input.reportValidity(); return; }
       address = next;
       store(local, ADDRESS_KEY, next ?? "");
@@ -195,13 +196,13 @@ export function createCalliopeContent(ctx, shell) {
     failed = null;
     root.replaceChildren(el("p", "cmcp-cal-muted", tr("calliope.checking", "Looking for Calliope…")));
     shell.applyDock();
-    const found = await findCalliope(address ? [address] : CALLIOPE_ADDRESSES);
+    const found = await findCalliope(address ? [address] : addresses);
     if (mine !== latest) return;
     if (found?.embeds) showFrame(found);
     else if (found) {
       showHelp(tr("calliope.wrong_version", "Calliope {version} is running, but this version can't open in the panel. Get the panel's version instead.", { version: found.version }));
     } else {
-      showHelp(tr("calliope.not_found", "Calliope isn't running at {address}.", { address: address ?? CALLIOPE_ADDRESSES[0] }));
+      showHelp(tr("calliope.not_found", "Calliope isn't running at {address}.", { address: address ?? addresses[0] }));
     }
   }
 
@@ -237,6 +238,10 @@ export function createCalliopeContent(ctx, shell) {
       await onScreen();
       return { ok: true, tools: await listCalliopeTools(frameOrigin, options) };
     },
+    async look(jobId) {
+      await onScreen();
+      return readCalliopePicture(frameOrigin, jobId);
+    },
     async call({ tool, args, projectId, sessionId }) {
       await onScreen();
       projectId ??= context?.projectId;
@@ -249,7 +254,7 @@ export function createCalliopeContent(ctx, shell) {
         ok: true,
         queued: false,
         shown: review.items.map(({ id, entity, name, prompt }) => ({ id, entity, name, prompt })),
-        note: "Nothing has rendered. Calliope is showing the user these prompts, and only their Generate button there queues them. Check list_jobs once they say they pressed it.",
+        note: "Nothing has rendered. Calliope is showing the user these prompts, and only their Generate button there queues them. Check list_jobs once they say they pressed it, then look at the result. Calliope renders on its own ComfyUI, so models missing from this canvas's ComfyUI say nothing about whether it will work.",
       };
     },
   };

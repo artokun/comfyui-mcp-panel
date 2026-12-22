@@ -3,8 +3,14 @@
 // for the panel's agent and a page mode without Calliope's own chat.
 
 export const CALLIOPE_HOME = "https://github.com/artokun/Calliope/tree/panel-embed";
-/** Calliope serving its own page, then its development web server. */
-export const CALLIOPE_ADDRESSES = ["http://127.0.0.1:8247", "http://127.0.0.1:5173"];
+/**
+ * Where to look when the user gave no address: beside ComfyUI when that is another
+ * computer, then on this one, then Calliope's development web server.
+ */
+export function calliopeAddresses(comfyHost = "") {
+  const here = ["http://127.0.0.1:8247", "http://127.0.0.1:5173"];
+  return /^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(comfyHost) ? here : [`http://${comfyHost}:8247`, ...here];
+}
 
 /** The origin of what the user typed, or null if it isn't a web address. */
 export function calliopeAddress(text) {
@@ -71,6 +77,31 @@ export async function callCalliope(address, { tool, args, projectId, sessionId }
     throw new Error(typeof detail === "string" ? detail : `Calliope refused ${tool} (HTTP ${res.status}): ${JSON.stringify(detail ?? null)}`);
   }
   return body;
+}
+
+/** The picture an image job made, small enough to send to the agent. */
+export async function readCalliopePicture(address, jobId, { fetchFn = fetch, timeoutMs = 15000, shrink = shrinkPicture } = {}) {
+  const job = await getJson(`${address}/api/jobs/${jobId}`, fetchFn, timeoutMs);
+  const path = job.output_paths?.find((p) => /\.(png|jpe?g|webp)$/i.test(p));
+  if (!path) throw new Error(`Job ${jobId} (${job.kind}, ${job.status}) has no picture to look at.`);
+  const url = `${address}/api/file?path=${encodeURIComponent(path)}`;
+  const res = await fetchFn(url, { credentials: "omit", signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`Calliope couldn't send the picture (HTTP ${res.status}).`);
+  return { ok: true, job_id: job.id, mimeType: "image/jpeg", image: await shrink(await res.blob()) };
+}
+
+async function shrinkPicture(blob, longest = 1024) {
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, longest / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const draw = canvas.getContext("2d");
+  draw.fillStyle = "#fff"; // JPEG has no transparency
+  draw.fillRect(0, 0, canvas.width, canvas.height);
+  draw.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
 /** What the agent should know when the user writes while Calliope is on screen. */

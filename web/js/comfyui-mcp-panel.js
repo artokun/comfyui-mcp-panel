@@ -43044,6 +43044,7 @@ function buildPanel() {
         case "state": return calliope.getState();
         case "tools": return calliope.listTools({ names: msg.names, group: msg.group });
         case "call": return calliope.call({ tool: msg.tool, args: msg.args, projectId: msg.project_id, sessionId: msg.session_id });
+        case "look": return calliope.look(msg.job_id);
         default: throw new Error(`unknown calliope action "${msg.action}"`);
       }
     },
