@@ -181,6 +181,7 @@ function cardRegistryHarness(src) {
     "sameBridgeSession",
     `const liveInteractiveCards = new Set();
      ${namedFunctionSource(src, "registerInteractiveCard")}
+     ${namedFunctionSource(src, "supersedeQuestion")}
      ${namedFunctionSource(src, "interactiveCardWouldDuplicate")}
      ${namedFunctionSource(src, "bindInteractiveCardsToHandshake")}
      ${namedFunctionSource(src, "retireInteractiveCardsFromPreviousSessions")}
@@ -190,7 +191,7 @@ function cardRegistryHarness(src) {
          retireInteractiveCardsFromPreviousSessions(bridgeScope);
        }
      }
-     return { registerInteractiveCard, interactiveCardWouldDuplicate, onStatus, size: () => liveInteractiveCards.size };`,
+     return { registerInteractiveCard, interactiveCardWouldDuplicate, supersedeQuestion, onStatus, size: () => liveInteractiveCards.size };`,
   )(sameBridgeSession);
 }
 
@@ -270,8 +271,39 @@ test("#2218: an unproven same-URL retry cannot create a second interactive card"
   );
 
   const panel = readFileSync(PANEL_JS, "utf8");
-  assert.match(panel, /fenceInteractiveCard\("ask_user"\);\r?\n\s*if \(interactiveCardWouldDuplicate\(cardScope\)\)/);
+  assert.match(panel, /fenceInteractiveCard\("ask_user"\);\s*supersedeQuestion\(msg, cardScope\);\s*if \(interactiveCardWouldDuplicate\(cardScope\)\)/);
   assert.match(panel, /fenceInteractiveCard\("request_secret"\);\r?\n\s*if \(interactiveCardWouldDuplicate\(cardScope\)/);
+});
+
+test("#1764: only the same socket or proven session can replace the exact abandoned question", () => {
+  const src = readFileSync(PANEL_JS, "utf8");
+  const url = "ws://agent";
+  const request = { ask_id: "replacement", supersedes_ask_id: "old" };
+  for (const epoch of [undefined, "first"]) {
+    const make = cardRegistryHarness(src);
+    const scope = { url, epoch, socketId: 1 };
+    const retired = [];
+    for (const id of ["old", "other", undefined]) {
+      make.registerInteractiveCard({
+        paintedOnScope: scope,
+        paintedOnSocketId: scope.socketId,
+        askId: id,
+        supersede: () => retired.push(id),
+      });
+    }
+    make.supersedeQuestion({ ask_id: "old" }, scope);
+    make.supersedeQuestion({ ...request, ask_id: "old" }, scope);
+    make.supersedeQuestion(request, { ...scope, url: "ws://other" });
+    make.supersedeQuestion(request, { ...scope, socketId: 2, epoch: "second" });
+    make.supersedeQuestion(request, { ...scope, socketId: 2, epoch: undefined });
+    if (epoch) make.supersedeQuestion(request, { ...scope, epoch: "second" });
+    assert.equal(make.size(), 3);
+    const retryScope = epoch ? { ...scope, socketId: 2 } : scope;
+    make.supersedeQuestion(request, retryScope);
+    make.supersedeQuestion(request, retryScope);
+    assert.deepEqual(retired, ["old"]);
+    assert.equal(make.size(), 2);
+  }
 });
 
 test("#2218: repeated handshakes in one bridge session retire nothing", () => {
