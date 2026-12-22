@@ -15,6 +15,7 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   const calls: string[] = []
+  const saves: unknown[] = []
   const json = (route: Route, value: unknown) =>
     route.fulfill({ json: { result: { data: { json: value } } } })
   await page.route('**/comfyui_mcp_panel/civitai/**', async route => {
@@ -32,6 +33,12 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
     const authorized = session.signedIn
     calls.push(method)
     if (method === hold && calls.indexOf(method) === calls.length - 1) await blocked
+    if (method === 'collection.saveItem') {
+      saves.push(request.postDataJSON().body.json)
+      if (!session.signedIn || hold === 'denied-save') {
+        return route.fulfill({ status: 401, json: { error: 'Sign in' } })
+      }
+    }
     if (!authorized && method === 'reaction.toggle') {
       return route.fulfill({ status: 401, json: { error: 'Sign in' } })
     }
@@ -76,7 +83,7 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
     await page.evaluate(() => new Promise<void>(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   }
-  return { card, heart, count, logout, release, finish }
+  return { card, heart, count, saves, logout, release, finish }
 }
 
 test('opening the final post once fetches generation data once', async ({ page, panel, mockBridge }) => {
@@ -118,6 +125,60 @@ test('generation data arriving after logout cannot refill the cache', async ({ p
     await expect(page.locator('.cmcp-cv-lb-prompt')).toHaveCount(0)
   } finally { fx.release() }
 })
+
+for (const logout of [false, true]) {
+  test(`slow Favorites writes ${logout ? 'stop at logout' : 'follow Like then Unlike in order'}`, async ({ page, panel, mockBridge }) => {
+    const fx = await browse(page, panel, mockBridge, 'collection.saveItem')
+    try {
+      await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ id: 81, name: 'Favorites' })), collectionKey)
+      await fx.heart.evaluate(click)
+      await expect.poll(() => fx.count('collection.saveItem')).toBe(1)
+      await fx.card.evaluate(click)
+      const heart = page.locator('.cmcp-cv-lb .cmcp-cv-like')
+      await expect(heart).toHaveClass(/\bon\b/)
+      const unlike = page.waitForResponse(r => r.url().endsWith('/civitai/api') &&
+        r.request().postDataJSON().url.endsWith('/reaction.toggle'))
+      await heart.evaluate(click)
+      await (await unlike).finished()
+      await expect(heart).not.toHaveClass(/\bon\b/)
+      if (logout) {
+        await page.keyboard.press('Escape')
+        await fx.logout()
+      }
+      await fx.finish()
+      const added = { imageId: 54, type: 'Image', collections: [{ collectionId: 81 }] }
+      const removed = { imageId: 54, type: 'Image', collections: [], removeFromCollectionIds: [81] }
+      await expect.poll(() => fx.saves).toEqual(logout ? [added] : [added, removed])
+      expect(fx.count('reaction.toggle')).toBe(2)
+      expect(fx.count('collection.saveItem')).toBe(logout ? 1 : 2)
+      await expect(fx.heart).not.toHaveClass(/\bon\b/)
+    } finally { fx.release() }
+  })
+}
+
+for (const expired of [false, true]) {
+  test(`denied collection update preserves Like unless the session expired (${expired})`, async ({ page, panel, mockBridge }) => {
+    const session = { signedIn: true, offline: false }
+    const fx = await browse(page, panel, mockBridge, expired ? 'collection.saveItem' : 'denied-save', session)
+    try {
+      await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ id: 81, name: 'Favorites' })), collectionKey)
+      await fx.heart.evaluate(click)
+      await expect.poll(() => fx.count('collection.saveItem')).toBe(1)
+      if (expired) {
+        session.signedIn = false
+        await fx.finish()
+        await expect(fx.heart).toHaveAttribute('title', 'Sign in to CivitAI to like')
+        await expect(fx.heart).not.toHaveClass(/\bon\b/)
+        expect(await page.evaluate(key => localStorage.getItem(key), collectionKey)).toBeNull()
+      } else {
+        await expect(page.getByText(/Couldn't update collection/)).toBeVisible()
+        await expect(fx.heart).toHaveClass(/\bon\b/)
+      }
+      expect(fx.count('collection.saveItem')).toBe(1)
+      expect(fx.count('reaction.toggle')).toBe(1)
+    } finally { fx.release() }
+  })
+}
 
 test('a late Like cannot write to a collection after logout', async ({ page, panel, mockBridge }) => {
   const fx = await browse(page, panel, mockBridge, 'reaction.toggle')

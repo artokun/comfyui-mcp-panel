@@ -888,35 +888,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
     const foot = el("div", "cmcp-cv-cardfoot", `${it.author ? "@" + it.author : ""}  ♥ ${it.reactions || 0}`);
     card.appendChild(foot);
-    {
-      // Hover like — no need to open the lightbox to react. Shares _liked with
-      // the lightbox heart; stays visible while lit so likes are scannable.
-      // Signed out? The heart doubles as a sign-in button.
-      const likeBtn = el("button", "cmcp-cv-cardlike");
-      const paintLike = () => {
-        const on = _liked.get(it.id) === true;
-        likeBtn.classList.toggle("on", on);
-        likeBtn.innerHTML = `<i class="pi ${on ? "pi-heart-fill" : "pi-heart"}"></i>`;
-        likeBtn.title = !state.signedIn
-          ? tr("civitai_ui.sign_in_to_civitai_to_like", "Sign in to CivitAI to like")
-          : on
-            ? tr("civitai_ui.unlike_on_civitai", "Unlike on CivitAI")
-            : tr("civitai_ui.like_on_civitai", "Like on CivitAI");
-      };
-      card._paintLike = paintLike;
-      paintLike();
-      card.addEventListener("mouseenter", paintLike); // resync after lightbox toggles
-      likeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (!state.signedIn) {
-          toast(tr("civitai_ui.sign_in_to_civitai_to_like_opening", "Sign in to CivitAI to like — opening sign-in…"));
-          accountFlow();
-          return;
-        }
-        void toggleLike(it, paintLike);
-      });
-      card.appendChild(likeBtn);
-    }
+    const heart = likeButton(it, "cmcp-cv-cardlike");
+    card._paintLike = heart._paintLike;
+    card.appendChild(heart);
     card.addEventListener("click", () => openViewer(idx));
     return card;
   }
@@ -962,15 +936,76 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
   }
 
+  const collectionWrites = new Map();
+  let viewerLike = null;
+
+  function likeButton(it, className) {
+    const button = el("button", className);
+    button.dataset.id = String(it.id);
+    button._paintLike = () => {
+      const on = _liked.get(it.id) === true;
+      button.disabled = pendingLikes.has(it.id);
+      button.classList.toggle("on", on);
+      button.innerHTML = `<i class="pi ${on ? "pi-heart-fill" : "pi-heart"}"></i>`;
+      button.title = !state.signedIn
+        ? tr("civitai_ui.sign_in_to_civitai_to_like", "Sign in to CivitAI to like")
+        : on
+          ? tr("civitai_ui.unlike_on_civitai", "Unlike on CivitAI")
+          : tr("civitai_ui.like_on_civitai", "Like on CivitAI");
+    };
+    button._paintLike();
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!state.signedIn) {
+        toast(tr("civitai_ui.sign_in_to_civitai_to_like_opening", "Sign in to CivitAI to like — opening sign-in…"));
+        accountFlow();
+        return;
+      }
+      void toggleLike(it);
+    });
+    return button;
+  }
+
+  function paintLikes(id) {
+    for (const card of grid.querySelectorAll(`.cmcp-cv-card[data-id="${CSS.escape(String(id))}"]`)) {
+      card._paintLike?.();
+    }
+    if (viewerLike?.dataset.id === String(id)) viewerLike._paintLike();
+  }
+
+  // A slow add must finish before a later removal on the same image.
+  // Keep reactions responsive, and recheck the account and folder at dispatch.
+  function syncCollection(id, col, next, epoch) {
+    if (!col?.id) return;
+    const current = () => isOpen && epoch === authEpoch && col.id === likesCollection()?.id;
+    if (!current()) return;
+    const previous = collectionWrites.get(id) ?? Promise.resolve();
+    const write = previous.then(async () => {
+      if (!current()) return;
+      try {
+        await client.setImageInCollection(id, col.id, next);
+      } catch (e) {
+        if (current() && e?.status === 401) await refreshAuth();
+        if (!current()) return;
+        toast(tr("civitai_ui.couldn_t_update_collection", "Couldn't update collection \"{name}\": {error}",
+          { name: col.name, error: e.message || e }));
+      }
+    }).finally(() => {
+      if (collectionWrites.get(id) === write) collectionWrites.delete(id);
+    });
+    collectionWrites.set(id, write);
+  }
+
   /** The card and lightbox share a single in-flight toggle per image. */
-  async function toggleLike(it, paint) {
+  async function toggleLike(it) {
     if (pendingLikes.has(it.id)) return;
     const epoch = authEpoch;
     const col = likesCollection();
     pendingLikes.add(it.id);
     const next = !(_liked.get(it.id) === true);
     try {
-      _liked.set(it.id, next); paint();
+      _liked.set(it.id, next);
+      paintLikes(it.id);
       await client.toggleReaction(it.id);
     } catch (e) {
       if (!isOpen || epoch !== authEpoch) return;
@@ -993,17 +1028,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     } finally {
       if (isOpen && epoch === authEpoch) {
         pendingLikes.delete(it.id);
-        paint();
+        paintLikes(it.id);
       }
     }
-    // A later login or collection change must not redirect a pending write.
-    if (isOpen && epoch === authEpoch && col?.id && col.id === likesCollection()?.id) {
-      client.setImageInCollection(it.id, col.id, next).catch((e) => {
-        if (!isOpen || epoch !== authEpoch) return;
-        toast(tr("civitai_ui.couldn_t_update_collection", "Couldn't update collection \"{name}\": {error}",
-          { name: col.name, error: e.message || e }));
-      });
-    }
+    syncCollection(it.id, col, next, epoch);
   }
 
   function openViewer(startIdx) {
@@ -1033,7 +1061,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       renderSeq++;
       lb.remove();
       document.removeEventListener("keydown", onKey, true);
-      if (_activeLightboxClose === closeLb) _activeLightboxClose = null;
+      if (_activeLightboxClose === closeLb) {
+        _activeLightboxClose = null;
+        viewerLike = null;
+      }
       releaseLightbox();
     };
     // Track the live lightbox so the modal's unified close() can dismiss it (and
@@ -1099,34 +1130,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         : tr("civitai_ui.civitai_image", "CivitAI image");
       titleRow.appendChild(el("span", null,
         `${it.type === "video" ? "🎬" : "🖼"} ${it.author ? "@" + it.author : kindLabel}`));
-      {
-        // Like toggle — the same tRPC mutation the CivitAI site fires
-        // (reaction.toggle; calling it again un-likes). Optimistic flip,
-        // reverted with a toast on failure. Favorites-tab items start lit;
-        // signed out, the heart doubles as a sign-in button.
-        if (!_liked.has(it.id) && tabDef().fav) _liked.set(it.id, true);
-        const likeBtn = el("button", "cmcp-cv-iconbtn cmcp-cv-like");
-        const paintLike = () => {
-          const on = _liked.get(it.id) === true;
-          likeBtn.classList.toggle("on", on);
-          likeBtn.innerHTML = `<i class="pi ${on ? "pi-heart-fill" : "pi-heart"}"></i>`;
-          likeBtn.title = !state.signedIn
-            ? tr("civitai_ui.sign_in_to_civitai_to_like", "Sign in to CivitAI to like")
-            : on
-              ? tr("civitai_ui.unlike_on_civitai", "Unlike on CivitAI")
-              : tr("civitai_ui.like_on_civitai", "Like on CivitAI");
-        };
-        paintLike();
-        likeBtn.addEventListener("click", () => {
-          if (!state.signedIn) {
-            toast(tr("civitai_ui.sign_in_to_civitai_to_like_opening", "Sign in to CivitAI to like — opening sign-in…"));
-            accountFlow();
-            return;
-          }
-          void toggleLike(it, paintLike);
-        });
-        titleRow.appendChild(likeBtn);
-      }
+      if (!_liked.has(it.id) && tabDef().fav) _liked.set(it.id, true);
+      viewerLike = likeButton(it, "cmcp-cv-iconbtn cmcp-cv-like");
+      titleRow.appendChild(viewerLike);
       side.appendChild(titleRow);
       const count = () => `♥ ${it.reactions || 0} · ${idx + 1} / ${state.items.length}${state.done ? "" : "+"}`;
       const counter = el("div", "cmcp-cv-lb-muted", count());
@@ -2173,6 +2179,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       _genCache.clear();
       _liked.clear();
       pendingLikes.clear();
+      collectionWrites.clear();
       if (source !== "remote") setLikesCollection(null);
       // Propagate confirmed expiry as well as explicit account changes.
       // Never echo a notification received from another tab.
