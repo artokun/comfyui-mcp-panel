@@ -25758,7 +25758,7 @@ const GRAPH_TOOL_EXECUTORS = {
     const { graph, canvas } = getGraphCtx();
     if (!canvas) throw new Error("canvas unavailable");
     const ns = (Array.isArray(node_ids) ? node_ids : [])
-      .map((id) => graph.getNodeById(Number(id)))
+      .map((id) => resolveLiveNode(graph, id))
       .filter(Boolean);
     if (!ns.length) throw new Error("no matching nodes to select");
     if (typeof canvas.selectItems === "function") canvas.selectItems(ns);
@@ -26520,15 +26520,17 @@ const GRAPH_TOOL_EXECUTORS = {
     if (typeof canvas.copyToClipboard !== "function") {
       throw new Error("copyToClipboard unavailable on this frontend");
     }
+    let explicitNodes;
     if (Array.isArray(node_ids) && node_ids.length) {
-      const resolved = node_ids.map((id) => ({ id, node: graph.getNodeById(Number(id)) }));
+      const resolved = node_ids.map((id) => ({ id, node: resolveLiveNode(graph, id) }));
       const missing = resolved.filter((r) => !r.node).map((r) => r.id);
       // Fail loudly on any unknown id rather than silently copying a partial subset
       // (the agent would think it grabbed everything).
       if (missing.length) {
         throw new Error(`node_ids not found in the current graph: ${missing.join(", ")}`);
       }
-      const ns = resolved.map((r) => r.node);
+      const ns = [...new Set(resolved.map((r) => r.node))];
+      explicitNodes = ns;
       // #2004: some frontends' selectItems is additive, so leftover nodes/groups
       // would otherwise stay selected and be serialized with the explicit ids.
       canvas.selectedItems?.clear?.();
@@ -26538,7 +26540,9 @@ const GRAPH_TOOL_EXECUTORS = {
       if (typeof canvas.selectItems === "function") canvas.selectItems(ns);
       else if (typeof canvas.selectNodes === "function") canvas.selectNodes(ns);
     }
-    const selected = canvas.selectedItems;
+    // Recent frontends may update the selection asynchronously. Use the
+    // verified objects for an explicit copy even before the highlight paints.
+    const selected = explicitNodes ?? canvas.selectedItems;
     const selectedCount = selected?.size ?? (Array.isArray(selected) ? selected.length : 0);
     if (!selectedCount) {
       throw new Error("nothing selected to copy — pass node_ids or select nodes first");
@@ -27122,8 +27126,11 @@ const GRAPH_TOOL_EXECUTORS = {
     if (Array.isArray(node_ids) && node_ids.length) {
       // Record EVERY requested id (including ids that don't resolve) so the
       // honesty report below can list nonexistent ones as missing (#297).
-      requestedIds = node_ids.map(Number).filter(Number.isFinite);
-      const ns = node_ids.map((id) => graph.getNodeById(Number(id))).filter(Boolean);
+      // #220: match graph_query and widget edits against the live list.
+      // The index may lag after a reconnect or custom node ID change.
+      // Preserve named and qualified IDs in the membership report.
+      requestedIds = node_ids.map(canonicalNodeId).filter((id) => typeof id === "string" || Number.isFinite(id));
+      const ns = node_ids.map((id) => resolveLiveNode(graph, id)).filter(Boolean);
       if (!ns.length) throw new Error("none of the given node_ids exist in the current graph");
       // Force-sync each REQUESTED node's cached rect to its live pos/size — even if
       // collapsed — so it is a geometric member of the box we build around it. The
