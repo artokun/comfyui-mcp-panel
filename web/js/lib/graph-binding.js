@@ -1350,10 +1350,13 @@ function reorderedOpenShape(state) {
     // PreviewImage gains an empty pair while its temporary image widget is
     // mounted. Reopening after a render omits both. Preserve any actual value,
     // any other node type, and the exact comparison outside this watched open.
+    // PreviewImage has no widget values. Frontend 1.43 materializes []
+    // on load, while later versions can also write an empty named map.
+    const named = node.widgets_values_named;
     if (node.type === "PreviewImage" && Array.isArray(node.widgets_values) &&
-        node.widgets_values.length === 0 && node.widgets_values_named != null &&
-        typeof node.widgets_values_named === "object" && !Array.isArray(node.widgets_values_named) &&
-        Object.keys(node.widgets_values_named).length === 0) {
+        node.widgets_values.length === 0 && (named === undefined ||
+          (named !== null && typeof named === "object" && !Array.isArray(named) &&
+            Object.keys(named).length === 0))) {
       delete copy.widgets_values;
       delete copy.widgets_values_named;
     }
