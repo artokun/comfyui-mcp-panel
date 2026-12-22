@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 
 import {
   ACTIVE_STALE_WINDOW_MS,
+  rememberReconnectCanvas,
   activeWorkflowPossiblyStale,
   activeStaleHint,
 } from "../../web/js/lib/reconnect-staleness.js";
@@ -229,4 +230,24 @@ test("#429 wiring: every group-membership READ handler resyncs live rects BEFORE
       `handler ${sig} must resync BEFORE computing membership (sync@${syncAt} vs read@${readMatch.index})`,
     );
   }
+});
+
+test("#2030 only the same live canvas can cross the reconnect window early", () => {
+  const evidence = {
+    active: {}, tracker: {}, rootGraph: {}, graph: {},
+    uuid: "a", routingKey: "tmp:a", snapshot: "32 nodes",
+  };
+  const prior = rememberReconnectCanvas(evidence, 2, 5);
+  assert.equal(rememberReconnectCanvas({ ...evidence, tracker: null }, 2, 5), null);
+  assert.equal(prior.matches({ ...evidence, snapshot: "blank" }, 2, 5), false);
+  for (const key of ["active", "tracker", "rootGraph", "graph", "uuid", "routingKey"]) {
+    assert.equal(prior.matches({ ...evidence, [key]: {} }, 2, 5), false, key);
+  }
+  assert.equal(prior.matches(evidence, 3, 5), false, "later outage");
+  assert.equal(prior.matches(evidence, 2, 6), false, "another open started");
+  assert.equal(prior.matches({ ...evidence }, 2, 5), true);
+  const edited = { ...evidence, snapshot: "33 nodes" };
+  assert.equal(prior.matches(edited, 2, 5), true);
+  assert.equal(prior.matches({ ...edited, active: {} }, 2, 5), false, "a later tab switch");
+  assert.equal(prior.matches({ ...edited, graph: {} }, 2, 5), false, "a different subgraph");
 });
