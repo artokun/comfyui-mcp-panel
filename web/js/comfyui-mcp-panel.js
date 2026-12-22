@@ -84,6 +84,7 @@ import { createCardNavigator } from "./lib/card-navigation.js";
 import { describeVoiceError } from "./lib/voice-error.js";
 import { voiceRecognitionLang } from "./lib/voice-language.js";
 import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.js";
+import { preferTextSymbols } from "./lib/chat-symbols.js";
 import { marked } from "./vendor/marked.esm.js";
 import DOMPurify from "./vendor/purify.es.js";
 import qrcodegen from "./vendor/qrcode.esm.js";
@@ -6771,6 +6772,7 @@ const SETTING_FLAG_RUNPOD = "comfyui-mcp.featureFlag.runpod";
 // it needs no live-apply hook — cards already in the log are untouched.
 // This is NOT the hide-cards switch; that is SETTING_CHAT_MEDIA (#2034).
 const SETTING_VIDEO_PREVIEWS = "comfyui-mcp.videoPreviews";
+const SETTING_TEXT_SYMBOLS = "comfyui-mcp.textSymbols";
 // #2034 — auto-paint generated image/video/audio cards into the chat log. On
 // by default; off keeps the transcript text-only. Agent-visible inlineImages /
 // videos / storyboard / completion frames are untouched. Read per executed
@@ -7045,6 +7047,19 @@ function applyPanelUiScale(raw, target) {
     // A frontend that refuses the style write keeps the default size; a panel
     // that is merely not scaled is still a usable panel.
   }
+}
+
+function textSymbolsEnabled(value) {
+  return preferTextSymbols(value, {
+    userAgent: globalThis.navigator?.userAgent,
+    electronBridge: globalThis.window?.electronAPI ?? globalThis.window?.comfyAPI?.electron,
+  });
+}
+
+function applyPanelTextSymbols(value, target) {
+  const enabled = textSymbolsEnabled(value);
+  const roots = target ? [target] : document.querySelectorAll(".cmcp-root");
+  for (const root of roots) root.classList.toggle("cmcp-text-symbols", enabled);
 }
 
 function getSetting(id) {
@@ -7826,6 +7841,18 @@ function panelSettingsList() {
         "cards already in the chat keep their player.",
       type: "boolean",
       defaultValue: true,
+    },
+    {
+      id: SETTING_TEXT_SYMBOLS,
+      name: "Prefer text symbols in chat",
+      get category() { return cat(tr("panel.general", "General"), "Prefer text symbols in chat"); },
+      sortOrder: 152,
+      tooltip:
+        "Show symbols as text where available to reduce emoji font use in long conversations. " +
+        "This keeps the original text when copying messages. On by default in ComfyUI Desktop on Windows.",
+      type: "boolean",
+      defaultValue: textSymbolsEnabled(),
+      onChange: (value) => applyPanelTextSymbols(value),
     },
     {
       // Link rows — same custom-HTMLElement trick as "Star on GitHub"; no
@@ -32856,6 +32883,9 @@ const PANEL_CSS = `
   display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem var(--cmcp-gutter);
   line-height: 1.55;
 }
+/* #2023 — let the renderer choose text glyphs without rewriting the transcript.
+   Browsers without font-variant-emoji support keep their normal rendering. */
+.cmcp-root.cmcp-text-symbols .cmcp-log { font-variant-emoji: text; }
 /* #1801 — keep the long-lived transcript out of canvas-adjacent reflow/paint.
    The feed's direct children are one message each (bubbles, tool/question cards,
    A2UI cards, status notices, and the live thinking row). Contain the message,
@@ -34553,6 +34583,7 @@ function buildPanel() {
   // workflow switch that re-mounts the sidebar), not only to one that is open
   // when the slider moves. Read it here, at the one place a root is created.
   applyPanelUiScale(getSetting(SETTING_UI_SCALE), root);
+  applyPanelTextSymbols(getSetting(SETTING_TEXT_SYMBOLS), root);
   // Same reasoning as the scale above, for text direction: Arabic and Persian ship in the
   // language dropdown, so a root that mounts in one of them has to lay out right-to-left.
   // Scoped to OUR root on purpose — setting `dir` on documentElement would re-lay-out
