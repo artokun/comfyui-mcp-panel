@@ -55,6 +55,10 @@
     "name": "Reprodução de vídeo no chat",
     "tooltip": "Reproduz os vídeos gerados embutidos no chat. Desative para economizar RAM: o vídeo aparece então como um placeholder com o primeiro quadro e o nome do arquivo, e clicar nele abre o vídeo completo no lightbox. Isso não esconde vídeos do chat — use Mídia gerada no chat para isso. Aplica-se aos vídeos gerados após a mudança; os cartões já presentes no chat mantêm o player."
   },
+  "comfyui-mcp_textSymbols": {
+    "name": "Preferir símbolos de texto no chat",
+    "tooltip": "Exibe os símbolos como texto sempre que possível para reduzir o uso de fontes de emoji em conversas longas. O texto original é mantido ao copiar mensagens. Ativado por padrão no ComfyUI Desktop para Windows."
+  },
   "comfyui-mcp_mobileAppLinks": {
     "name": "Baixar o app beta",
     "tooltip": "Downloads para testadores do app de celular do ComfyUI MCP. No iOS a instalação é pelo Apple TestFlight; no Android, pelo Firebase App Distribution. Os dois canais são beta: as builds mudam com frequência e podem exigir um novo pareamento com este painel."

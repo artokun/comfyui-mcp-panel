@@ -55,6 +55,10 @@
     "name": "在聊天中內嵌播放影片",
     "tooltip": "在聊天中內嵌播放生成的影片。關閉以節省記憶體：影片會顯示為帶有第一幀和檔名的佔位符，點擊即可在燈箱中開啟完整影片。這不會把影片從聊天中隱藏——請用「在聊天中顯示產生的媒體」。適用於變更後生成的影片；聊天中已有的卡片保留其播放器。"
   },
+  "comfyui-mcp_textSymbols": {
+    "name": "聊天時優先以文字顯示符號",
+    "tooltip": "盡量以文字顯示符號，減少長篇對話中表情符號字型的使用。複製訊息時會保留原文。Windows 版 ComfyUI Desktop 預設開啟此選項。"
+  },
   "comfyui-mcp_mobileAppLinks": {
     "name": "取得 Beta 版 App",
     "tooltip": "ComfyUI MCP 手機 App 的測試版下載。iOS 透過 Apple TestFlight 安裝，Android 透過 Firebase App Distribution。兩個管道都是 Beta：版本更新頻繁，可能需要重新與這個面板配對。"
