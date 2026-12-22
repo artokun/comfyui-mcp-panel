@@ -221,19 +221,9 @@ test("#1478 the in-place UI path still PRESERVES the instance — the field only
   assert.match(body, /__cmcpKeepInstance: true/, "the in-place keep-instance option is intact");
 });
 
-test("#1478 ROOT CAUSE: an API-format load forks the per-instance uuid", () => {
-  // This is the claim the whole PR rests on, and the one an earlier investigation got
-  // wrong by measuring the workflow OBJECT instead of its identity.
-  //
-  // `loadApiJson` reaches the creation-boundary wrapper WITHOUT `__cmcpKeepInstance`, so
-  // the KEEP branch is unreachable and this predicate decides. API/prompt JSON has no
-  // `extra`, so the incoming uuid is undefined — which differs from the fenced cached
-  // uuid, so the wrapper drops the object's cached uuid and mints a fresh one ONTO THE
-  // SAME OBJECT.
-  //
-  // Hence: the object is unchanged (`afterIsSameObject: true`) while the identity moves.
-  // "The object did not change" is NOT evidence that the fence survived, and the fence
-  // keys on the uuid.
+test("#1478 a creation-boundary reload without an incoming uuid still forks", () => {
+  // This covers the generic reload predicate. Native API imports can bypass
+  // loadGraphData entirely. Exercise actual imports in api-workflow-target.spec.ts.
   assert.equal(
     shouldForkInPlaceReload({ cachedUuid: "e592452b-c172-416d-a8bc-0ec6b96b56e1", incomingUuid: undefined }),
     true,

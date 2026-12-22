@@ -986,6 +986,7 @@ import {
   rootContentProvesActiveWorkflow,
   rootContentProvesActiveWorkflowDespiteEdits,
   contentProofExclusiveAmongOpen,
+  apiImportProvesTarget,
 } from "./lib/graph-binding.js";
 import { summarizePromptRejection, buildQueueAcceptResult } from "./lib/queue-rejection.js";
 import { honestRunAck } from "./lib/delivery-ack.js";
@@ -5861,6 +5862,46 @@ function loadLandedWorkflowUuid(appRef, targetedWorkflow) {
     // one, which is strictly worse than the stale fence it is reporting. An omitted field
     // is the fail-closed answer the orchestrator already handles.
     return undefined;
+  }
+}
+
+function apiImportWitness(appRef, target) {
+  try {
+    if (!target) return null;
+    const open = appRef.extensionManager.workflow.openWorkflows;
+    return {
+      uuid: workflowObjectUuid(target),
+      state: target.changeTracker?.activeState,
+      nodes: new Set((appRef.rootGraph ?? appRef.graph)._nodes),
+      otherStates: new Map(open.filter((w) => !sameWorkflowObject(w, target))
+        .map((w) => [w, w.changeTracker?.activeState ?? w.activeState])),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Native API imports clear root.extra. Bind only a proven replacement, while
+// the original tab is still active and before the next edit dirties the tab.
+function sealImportedApiRoot(appRef, target, before, apiData) {
+  try {
+    const uuid = before?.uuid;
+    if (!uuid || loadLandedWorkflowUuid(appRef, target) !== uuid) return;
+    const root = appRef.rootGraph ?? appRef.graph;
+    if (!root || appRef.graph !== root || root.extra?.comfyui_mcp?.workflow_uuid != null) return;
+    const state = target.changeTracker?.activeState;
+    const open = appRef.extensionManager.workflow.openWorkflows;
+    if (!Array.isArray(open) || !open.some((w) => sameWorkflowObject(w, target))) return;
+    const others = open.filter((w) => !sameWorkflowObject(w, target));
+    if (!apiImportProvesTarget({ rootGraph: root, state, before, apiData, others })) return;
+    // Serialization can invoke extension hooks. Recheck the live references
+    // and any tag they installed before writing the proven identity.
+    if (appRef.graph !== root || (appRef.rootGraph ?? root) !== root ||
+        state !== target.changeTracker?.activeState || root.extra?.comfyui_mcp?.workflow_uuid != null ||
+        loadLandedWorkflowUuid(appRef, target) !== uuid) return;
+    stampGraphRootWorkflowUuid(root, uuid, target);
+  } catch {
+    // Unreadable or ambiguous evidence leaves the normal mutation guard intact.
   }
 }
 
@@ -18070,27 +18111,26 @@ const GRAPH_TOOL_EXECUTORS = {
           );
         }
         const apiClone = JSON.parse(JSON.stringify(apiData));
-        // #1478 (defect 1) — CAPTURE THE TARGET BEFORE THE LOAD. This is the path the
-        // reporter was on (`{loaded:true, format:"api", node_count:59}`) and it is the
-        // path where the fence provably goes stale, so the identity has to be reported
-        // here too. It cannot reuse the UI path's capture: that one is taken further
-        // down, after this branch has already returned.
-        //
-        // WHY THIS PATH RE-MINTS, where the in-place UI path does not: `loadApiJson`
-        // reaches the creation-boundary wrapper WITHOUT `__cmcpKeepInstance`, so the KEEP
-        // branch is unreachable and `shouldForkInPlaceReload({cachedUuid, incomingUuid})`
-        // decides. API/prompt JSON carries no `extra`, so `incomingUuid` is undefined and
-        // differs from the fenced `cachedUuid` — the wrapper deletes the object's cached
-        // uuid and mints a fresh one ONTO THE SAME OBJECT. The workflow object is
-        // preserved while its identity moves, which is why the mismatch is deterministic
-        // and why "the object is unchanged" does not mean the fence survived.
+        // The native API loader builds a new graph directly. A filename
+        // opens another tab or selects an existing file of the same name.
+        // Pass our workflow, or null for an untitled canvas if none exists.
         const apiTargetWorkflow = app?.extensionManager?.workflow?.activeWorkflow || null;
         // Snapshot first, exactly like the UI path — an API import replaces the
         // canvas too, and must be as undoable as any other graph edit this turn.
         captureGraphSnapshot(null, "before loading an API-format workflow");
-        await app.loadApiJson(apiClone, "graph_load.json");
+        const beforeImport = apiImportWitness(app, apiTargetWorkflow);
+        const imported = await app.loadApiJson(apiClone, apiTargetWorkflow);
+        if (imported === false) throw new Error("ComfyUI declined the API workflow import.");
+        // 1.43 returns synchronously while afterLoadNewGraph is still
+        // resetting the tracker. Give its microtasks a turn to finish.
+        if (beforeImport && beforeImport.state === apiTargetWorkflow.changeTracker?.activeState) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
         try {
-          reconcileGraphDynamicWidgets(app?.graph);
+          const active = app?.extensionManager?.workflow?.activeWorkflow;
+          if (!apiTargetWorkflow || sameWorkflowObject(active, apiTargetWorkflow)) {
+            reconcileGraphDynamicWidgets(app?.graph);
+          }
         } catch {
           // Post-load dynamic-widget cleanup must never break a graph load.
         }
@@ -18119,6 +18159,7 @@ const GRAPH_TOOL_EXECUTORS = {
         // the comparison passes for A, the event loop lets the user switch to B, and the
         // reply — already blessed — ships A's uuid for what is now B's canvas. The gate is
         // only worth anything if it is still true when the value leaves.
+        if (!shortfall.length) sealImportedApiRoot(app, apiTargetWorkflow, beforeImport, apiClone);
         const apiLoadedWorkflowUuid = loadLandedWorkflowUuid(app, apiTargetWorkflow);
         // comfyui-mcp#2910 — same as the UI path below: the leftover canvas is replaced.
         if (apiTargetWorkflow && apiLoadedWorkflowUuid) switchRepaintUnproven = false;
@@ -18282,12 +18323,8 @@ const GRAPH_TOOL_EXECUTORS = {
     // target, so it is the object this command wrote into; the helper publishes an
     // identity only while that very object is still the live one.
     //
-    // Unlike the API branch above, THIS path passes `__cmcpKeepInstance` whenever there is
-    // an active workflow, so the instance is deliberately preserved (#570 P0b) and the
-    // reported uuid will MATCH the fence — the value here is proof that nothing moved, so
-    // the orchestrator can drop its conditional note rather than re-derive. The
-    // blank-canvas branch below mints a workflow this code holds no reference to, so the
-    // field is omitted there and the existing fallback still applies.
+    // The UI loader keeps the instance with __cmcpKeepInstance (#570).
+    // A blank canvas has no captured target, so the field stays absent.
     const loadedWorkflowUuid = loadLandedWorkflowUuid(app, activeWorkflow);
     // comfyui-mcp#2910 — the leftover canvas #1215 marked is gone: this load replaced
     // it in place on the still-active workflow, so later graph commands must not keep

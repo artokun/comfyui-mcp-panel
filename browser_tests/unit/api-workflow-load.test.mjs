@@ -179,7 +179,7 @@ test("#775 WIRING: graph_load delegates to loadApiJson instead of refusing", () 
   assert.ok(end > i, "the non-API refusal that follows the branch must still be recognisable");
   const branch = src.slice(i, end);
   assert.match(branch, /JSON\.parse\(JSON\.stringify\(apiData\)\)/, "the imported payload is the unwrapped API map");
-  assert.match(branch, /app\.loadApiJson\(apiClone, "graph_load\.json"\)/, "it imports rather than refusing");
+  assert.match(branch, /app\.loadApiJson\(apiClone, apiTargetWorkflow\)/, "pass the captured workflow, never a filename");
   // The label avoids naming the internal bridge command on purpose: the
   // vocabulary gate reads any such name in a string as advice a model could try
   // to call, and it caught the first version of this line.
