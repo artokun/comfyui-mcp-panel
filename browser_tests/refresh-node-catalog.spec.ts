@@ -257,3 +257,80 @@ test('#2303 a widget can verify its own class while the full catalog is stalled'
   }, add.result.added.id)
   expect(height).toBe(432)
 })
+
+test('#289 add sees a newly installed class missing from the full catalog', async ({
+  page, context, panel, mockBridge
+}) => {
+  test.setTimeout(60000)
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const uuid = await claimFreshCanvas(page, mockBridge)
+  const sibling = await mockBridge.command('graph_add_node', {
+    class_type: 'EmptyLatentImage', workflow_uuid: uuid
+  })
+  expect(sibling.ok, sibling.error).toBe(true)
+  await settleCanvas(page)
+  await page.waitForTimeout(1700)
+  const classType = 'PanelNewLatentFixture'
+  const defs = await (await page.request.get('/object_info/EmptyLatentImage')).json()
+  let scopedReads = 0
+  let installed = true
+  // The full catalog is still the real pre-install response. Only the
+  // class-scoped endpoint can see this definition, as in the restart report.
+  await page.route(/\/object_info\/PanelNewLatentFixture(\?.*)?$/, async route => {
+    scopedReads++
+    if (!installed) return route.fulfill({ json: {} })
+    await route.fulfill({
+      json: {
+        [classType]: { ...defs.EmptyLatentImage, name: classType, display_name: 'New latent fixture' }
+      }
+    })
+  })
+  const refresh = await mockBridge.command('refresh_nodes', { workflow_uuid: uuid }, 30000)
+  expect(refresh.ok, refresh.error).toBe(true)
+  expect(refresh.result.refreshed, JSON.stringify(refresh.result)).toBe(true)
+  const add = await mockBridge.command('graph_add_node', { class_type: classType, workflow_uuid: uuid }, 30000)
+  expect(add.ok, add.error).toBe(true)
+  expect(scopedReads).toBeGreaterThan(0)
+  expect(add.result.added.type).toBe(classType)
+  const edit = await mockBridge.command('graph_set_widget', {
+    node_id: add.result.added.id, widget: 'width', value: 640, workflow_uuid: uuid
+  })
+  expect(edit.ok, edit.error).toBe(true)
+  const second = await mockBridge.command('graph_add_node', { class_type: classType, workflow_uuid: uuid }, 30000)
+  expect(second.ok, second.error).toBe(true)
+  const otherEdit = await mockBridge.command('graph_set_widget', {
+    node_id: second.result.added.id, widget: 'width', value: 768, workflow_uuid: uuid
+  })
+  expect(otherEdit.ok, otherEdit.error).toBe(true)
+  // The first reply must not retire its sibling in the same burst.
+  const concurrent = await Promise.all([add, second].map((entry, i) =>
+    mockBridge.command('graph_set_widget', {
+      node_id: entry.result.added.id, widget: 'height', value: 800 + i * 32, workflow_uuid: uuid
+    })))
+  for (const reply of concurrent) expect(reply.ok, reply.error).toBe(true)
+
+  installed = false
+  const beforeRemoval = scopedReads
+  const removed = await mockBridge.command('graph_set_widget', {
+    node_id: add.result.added.id, widget: 'width', value: 800, workflow_uuid: uuid
+  })
+  expect(scopedReads).toBeGreaterThan(beforeRemoval)
+  expect(removed.ok).toBe(false)
+  expect(removed.error).toMatch(/absent|removed/i)
+  const graph = await page.evaluate(name => {
+    const w = window as any
+    const app = w.comfyAPI?.app?.app || w.app
+    const registry = (w.LiteGraph || w.comfyAPI.litegraph.LiteGraph).registered_node_types
+    const nodes = (app.rootGraph || app.graph)._nodes.filter((n: any) => n.type === name)
+    return {
+      sibling: !!registry.EmptyLatentImage,
+      heights: nodes.map((n: any) => n.widgets.find((widget: any) => widget.name === 'height')?.value),
+      widths: nodes.map((n: any) => n.widgets.find((widget: any) => widget.name === 'width')?.value),
+    }
+  }, classType)
+  expect(graph).toEqual({ sibling: true, widths: [640, 768], heights: [800, 832] })
+})

@@ -1734,6 +1734,43 @@ test("#2050: an unregistered class adds from /object_info/<Type> when the whole 
   );
 });
 
+test("#289: a newer live class can fill a non-empty catalog omission without registering siblings", async () => {
+  const defs = backendObjectInfo();
+  const api = perClassApi(defs, { whole: { ExistingNode: defs.ExistingNode } });
+  const built = realGraphAddNode({ overrides: { objectInfoSnapshot: createObjectInfoSnapshot(), api } });
+  const { added } = await built.graph_add_node({ class_type: "NewNode" });
+  assert.equal(added.type, "NewNode");
+  assert.deepEqual(built.runs.map(Object.keys), [["NewNode"]]);
+  assert.equal(built.objectInfoSnapshot.peek().held, false);
+  assert.equal(built.comfy.graph._nodes.length, 1);
+});
+
+test("#289: an empty catalog still denies the add even if a scoped response would be positive", async () => {
+  const api = perClassApi(backendObjectInfo(), { whole: {} });
+  let probes = 0;
+  const original = api.fetchApi;
+  api.fetchApi = (...args) => { probes++; return original(...args); };
+  const built = realGraphAddNode({ overrides: { objectInfoSnapshot: createObjectInfoSnapshot(), api } });
+  await assert.rejects(() => built.graph_add_node({ class_type: "NewNode" }), /unknown node type|does not provide/i);
+  assert.equal(probes, 0);
+  assert.equal(built.comfy.graph._nodes.length, 0);
+});
+
+test("#289: a refresh during the live class probe retires both answers", async () => {
+  const defs = backendObjectInfo();
+  const api = perClassApi(defs, { whole: { ExistingNode: defs.ExistingNode } });
+  const cache = createVerifiedNodeDefCache();
+  const original = api.fetchApi;
+  api.fetchApi = (route) => {
+    cache.clear();
+    return original(route);
+  };
+  const built = realGraphAddNode({ overrides: { objectInfoSnapshot: createObjectInfoSnapshot(), api, verifiedNodeDefCache: cache } });
+  await assert.rejects(() => built.graph_add_node({ class_type: "NewNode" }), /cannot verify|unavailable/i);
+  assert.equal(built.comfy.graph._nodes.length, 0);
+  assert.equal(built.objectInfoSnapshot.peek().held, false);
+});
+
 test("#2050: type-scoped absence is an unknown type, not a stale whole-cache authorization", async () => {
   const comfy = makeComfy();
   const defs = backendObjectInfo();
@@ -1808,7 +1845,7 @@ test("#2050: graph_add_node asks the per-class route after a silent whole dump",
   assert.match(
     body.slice(cacheAt, scopedAt + 200),
     /wholeUsable[\s\S]*!isRegisteredNodeType/,
-    "the fallback is gated on a silent whole dump AND an unregistered class",
+    "the fallback requires a silent or incomplete catalog AND an unregistered class",
   );
   assert.match(
     body,

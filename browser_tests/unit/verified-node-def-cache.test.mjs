@@ -162,3 +162,35 @@ test("#2280 a scoped success shortens one immediate probe, never a later generat
   cache.retainAfterReplacementFailure({ epoch: 3 });
   assert.equal(cache.takeShortProbe(3, 503), false);
 });
+
+test("#289 a catalog omission changes the preferred query for one class on this connection only", () => {
+  const cache = createVerifiedNodeDefCache();
+  const generation = cache.generation();
+  cache.noteCatalogOmission("Installed", 4);
+  assert.equal(cache.prefersScopedRead("Installed", 4), true);
+  assert.equal(cache.prefersScopedRead("Existing", 4), false);
+  assert.equal(cache.prefersScopedRead("Installed", 5), false);
+  assert.equal(cache.get("Installed", { epoch: 4, context: context(), generation }), undefined);
+  cache.noteCatalogOmission("Another", 5);
+  assert.equal(cache.prefersScopedRead("Installed", 4), false);
+  assert.equal(cache.prefersScopedRead("Another", 5), true);
+});
+
+test("#289 only overlapping class lookups share a request and external invalidation always wins", () => {
+  const cache = createVerifiedNodeDefCache();
+  const a = cache.omittedClassGroup(4);
+  const b = cache.omittedClassGroup(4);
+  assert.equal(a, b);
+  a.finishRead();
+  assert.equal(a.accept("Installed"), true);
+  assert.equal(b.current(4), true);
+  assert.equal(b.accept("Installed"), false);
+  const next = cache.omittedClassGroup(4);
+  assert.notEqual(next, a);
+  b.finishRead();
+  assert.equal(next, cache.omittedClassGroup(4));
+  cache.invalidate("Installed");
+  assert.equal(next.current(4), false);
+  assert.notEqual(next, cache.omittedClassGroup(4));
+  assert.equal(next.current(5), false);
+});

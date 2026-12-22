@@ -737,6 +737,7 @@ function buildShippedOracle({
     // read the same number by construction — the reconnect-mid-fetch case could not fail,
     // and the test passed while proving nothing.
     `let backendReconnectEpoch = initialEpoch;
+     const node = { type: "ExistingNode" };
      let oracleFailures = [];
      let snapshotIneligibility = "";
      let scopedReadLicensed = false;
