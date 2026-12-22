@@ -115,6 +115,7 @@ export async function composeRunCompletionFrame(
     looksCached = false,
     finishedAt: finishedAtMs = null,
     reconciled = false,
+    recoveryOutcome,
     withheld = null,
   },
   deps,
@@ -202,6 +203,24 @@ export async function composeRunCompletionFrame(
       : {};
   const completionDiagnostics = () =>
     completionCompositionDiagnostic({ compositionMs: msBetween(composedAt, now()) });
+
+  // A compact history row is still a normal issued completion with its own
+  // prompt ID and receipt. Skip all media probes so a sweep reaches the
+  // bridge in one burst. Older orchestrators can still read the plain note.
+  if (reconciled && ["success", "error", "interrupted"].includes(recoveryOutcome)) {
+    const verb = recoveryOutcome === "error" ? "failed" : recoveryOutcome === "interrupted" ? "was cancelled" : "succeeded";
+    const frame = {
+      type: "agent_event",
+      kind: "executed",
+      prompt_id: promptId,
+      recoveryOutcome,
+      ...recoveryMetadata(),
+      note: `RECOVERED FROM HISTORY. An earlier run ${verb}. Check its history before continuing. Do not automatically requeue it.`,
+      completion_diagnostics: completionDiagnostics(),
+    };
+    sendFrame(frame);
+    return frame;
+  }
 
   const outImages = []; // consolidated images for the single frame
   const noteSections = []; // note segments joined into the single note
@@ -398,6 +417,7 @@ export async function composeRunCompletionFrame(
           "meant to save a file, no output node produced one; if its results are text " +
           "or other non-media outputs, read them from the run's history entry.",
       ].join("\n\n"),
+      ...recoveryMetadata(),
       metadata: [{ outputs: "none", reason: "no_media", ...recoveryMetadata() }],
       completion_diagnostics: completionDiagnostics(),
       ...(promptId != null ? { prompt_id: promptId } : {}),

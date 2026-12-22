@@ -97,7 +97,8 @@ export function parseHistoryEntry(entry, { isVideo, now = () => Date.now() } = {
   // because this is the only place the raw entry is in scope.
   const nowMs = typeof now === "function" ? now() : Date.now();
   const startedAt = historyMessageTimeMs(messages, "execution_start", nowMs);
-  const finishedAt = historyMessageTimeMs(messages, "execution_success", nowMs);
+  const terminalMessage = isError ? "execution_error" : isInterrupted ? "execution_interrupted" : "execution_success";
+  const finishedAt = historyMessageTimeMs(messages, terminalMessage, nowMs);
 
   return {
     terminal,

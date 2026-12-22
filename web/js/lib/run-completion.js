@@ -1070,7 +1070,7 @@ export function createRunCompletionTracker({
   // once. Returns a status row; `retriable:true` means the outcome isn't known
   // yet (transient /history miss or still-running) so the caller should schedule
   // a retry rather than strand it.
-  async function reconcileKey(promptId, fetchHistory, fetchQueued, isVideo) {
+  async function reconcileKey(promptId, fetchHistory, fetchQueued, isVideo, backlog = null) {
     const k = key(promptId);
     if (delivered.has(k) || !pending.has(k)) return null;
     // #1842 — this run's bounded number of completion frames have already been
@@ -1148,6 +1148,33 @@ export function createRunCompletionTracker({
       return { promptId, status: "running", retriable: true };
     }
 
+    // #2272. A slow history lookup or a video storyboard between two
+    // events lets the agent start a new turn for every row. Stage only small
+    // terminal records and send them together after this pass. A recent
+    // individual result keeps its media. Never stage live WS completions.
+    if (backlog) {
+      const success = parsed.status === "success";
+      const hasMedia = parsed.images.length > 0 || parsed.videos.length > 0;
+      const old = parsed.finishedAt == null || now() - parsed.finishedAt >= 60_000;
+      // A keyed error or cancellation also needs the ordinary receipt path
+      // if it is the only outstanding row left after a partial delivery.
+      const defer = success
+        ? backlog.multiple && old && (hasMedia || panelQueued.has(k))
+        : backlog.multiple || hasCompletionRecords(k);
+      if (defer) {
+        clearReconcileRetry(k);
+        backlog.rows.push({
+          k, promptId, info: pending.get(k), status: parsed.status, finishedAt: parsed.finishedAt,
+          signature: success ? mediaSignature(parsed.images, parsed.videos) : null,
+          delivery: awaitingDelivery.get(k),
+        });
+        return null;
+      }
+    }
+    return finishHistory(k, promptId, parsed);
+  }
+
+  function finishHistory(k, promptId, parsed, compact = false) {
     // ── Terminal. Retire ALL live state for this key so a stale partial buffer (from
     // pre-drop `executed` events) can't double-deliver later. The terminal fence is
     // marked before onFlush; keyed panel_run delivery remains pending until its ack.
@@ -1165,7 +1192,7 @@ export function createRunCompletionTracker({
     const wasPanelQueued = panelQueued.has(k);
     const hasCompletionKey = hasCompletionRecords(k);
     const holdsForCompletionAck =
-      wasPanelQueued && parsed.status === "success" && hasCompletionKey;
+      wasPanelQueued && (parsed.status === "success" || compact) && hasCompletionKey;
     if (holdsForCompletionAck) {
       // The terminal fence is needed to suppress late ComfyUI lifecycle events,
       // but the recovery ledger must remain until the orchestrator receipt.
@@ -1174,6 +1201,16 @@ export function createRunCompletionTracker({
     } else {
       markDelivered(k); // also clears any scheduled retry for this key
     }
+    if (compact) {
+      if (parsed.status === "success") deduper.record({ signature: parsed.signature, promptId });
+      markDispatched(k);
+      flushWithCompletionRecords(k, {
+        key: k, promptId, images: [], videos: [], reconciled: true,
+        finishedAt: parsed.finishedAt, recoveryOutcome: parsed.status,
+      });
+      return { promptId, status: parsed.status, ...(parsed.status === "success" ? { delivered: true } : {}) };
+    }
+
     if (parsed.status === "error") {
       // Deliver the terminal error through the SAME hook whether we're in the
       // reconcile loop OR a scheduled retry — otherwise a transient /history miss
@@ -1182,7 +1219,7 @@ export function createRunCompletionTracker({
       // owns frame delivery (+ mute/re-pend); the returned row is for diagnostics.
       if (typeof onReconcileError === "function") {
         try {
-          onReconcileError({ promptId });
+          onReconcileError({ promptId, ...(parsed.finishedAt ? { finishedAt: parsed.finishedAt } : {}) });
         } catch {
           /* presentation error must never wedge reconciliation */
         }
@@ -1195,7 +1232,7 @@ export function createRunCompletionTracker({
       // run_error/panel_get_errors path (#582).
       if (typeof onReconcileInterrupted === "function") {
         try {
-          onReconcileInterrupted({ promptId });
+          onReconcileInterrupted({ promptId, ...(parsed.finishedAt ? { finishedAt: parsed.finishedAt } : {}) });
         } catch {
           /* presentation error must never wedge reconciliation */
         }
@@ -2028,19 +2065,22 @@ export function createRunCompletionTracker({
      *   when /history is non-terminal, to tell a still-running render apart from a
      *   genuinely gone one — a running render is NEVER given up (codex P1).
      * @param {(m:object)=>boolean} [args.isVideo]  Output classifier (see parse).
+     * @param {()=>boolean} [args.recoveryCurrent] Opt into grouped recovery
+     *   while the original route and conversation still own this pass.
      * @returns {Promise<Array<{promptId:string, status:string, delivered?:boolean}>>}
      *   One row per pending prompt inspected — the caller surfaces error/unknown
      *   notices; SUCCESS batches are delivered here via onFlush.
      */
-    async reconcile({ fetchHistory, fetchQueued, isVideo } = {}) {
+    async reconcile({ fetchHistory, fetchQueued, isVideo, recoveryCurrent } = {}) {
       const summary = [];
       pruneFences(); // reconnect is a natural sweep point for old fences
       const canFetchHistory = typeof fetchHistory === "function";
+      const backlog = typeof recoveryCurrent === "function" ? { multiple: pending.size > 1, rows: [] } : null;
       for (const [, info] of [...pending.entries()]) {
         const promptId = info.promptId;
         if (promptId == null) continue;
         if (!canFetchHistory && !liveReplays.has(key(promptId))) continue;
-        const row = await reconcileKey(promptId, fetchHistory, fetchQueued, isVideo);
+        const row = await reconcileKey(promptId, fetchHistory, fetchQueued, isVideo, backlog);
         if (!row) continue; // resolved by a live event meanwhile — nothing to report
         const clean = { promptId: row.promptId, status: row.status };
         if (row.delivered !== undefined) clean.delivered = row.delivered;
@@ -2054,6 +2094,17 @@ export function createRunCompletionTracker({
         // and the memory-leak give-up — fires even when maxReconcileRetries===0).
         if (row.retriable) retryCounts.delete(key(promptId));
         afterReconcileRow(row, promptId, fetchHistory, fetchQueued, isVideo);
+      }
+      // No awaits here. Check ownership and re-check each pending record:
+      // a live completion, acknowledgement, retry or id reuse can win while
+      // another prompt is still being read. Leave moved routes pending.
+      if (backlog?.rows.length && recoveryCurrent()) {
+        for (const row of backlog.rows) {
+          const { k, promptId, info, delivery } = row;
+          if (!info || pending.get(k) !== info || delivered.has(k) || liveReplays.has(k) ||
+              awaitingDelivery.get(k) !== delivery || unackedDeliveriesExhausted(k)) continue;
+          summary.push(finishHistory(k, promptId, row, true));
+        }
       }
       return summary;
     },

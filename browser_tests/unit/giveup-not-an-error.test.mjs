@@ -56,7 +56,7 @@ function giveUpBody() {
 }
 
 function interruptedBody() {
-  const start = PANEL.indexOf("onReconcileInterrupted: ({ promptId }) => {");
+  const start = PANEL.indexOf("onReconcileInterrupted: ({ promptId, finishedAt }) => {");
   assert.notEqual(start, -1, "the interrupted callback must still be recognisable");
   const end = PANEL.indexOf("onReconcileGiveUp:", start);
   assert.ok(end > start);
