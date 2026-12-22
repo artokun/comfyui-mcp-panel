@@ -29,7 +29,7 @@ export const COMFY_CORE_SENTINEL_TYPES = [
 ];
 
 import { importFailureNote, relevantPackImportFailures } from "./pack-import-failures.js";
-import { isFrontendVirtualRegisteredType } from "./virtual-registry.js";
+import { hasBackendProvenance, isFrontendVirtualRegisteredType } from "./virtual-registry.js";
 
 /** True when `type` is registered in the live LiteGraph registry object
  *  (LG.registered_node_types). */
@@ -202,45 +202,14 @@ export function frontendOnlyNotAllowlistedRefusal(class_type) {
   );
 }
 
-/**
- * True for a genuinely FRONTEND-ONLY / native node type — one that is registered in
- * the live LiteGraph registry AND is on the POSITIVE frontend-only allowlist
- * (FRONTEND_ONLY_NODE_TYPES). These legitimately have NO /object_info entry, so a
- * set_widget on one must NOT be refused merely for being absent from the backend
- * registry (#475).
- *
- * #458 SAFETY (why the allowlist, not just "defless"): a REMOVED backend pack can
- * leave a DEFLESS husk registered in the frontend registry, so keying "safe to write"
- * SOLELY on the absence of `nodeData` would authorize a write to a node the backend no
- * longer defines — reopening the fail-closed hole. The exemption therefore requires
- * TWO independent positive signals, and any doubt fails closed:
- *   1. RESERVED-NAMESPACE ALLOWLIST membership — the type is one of a fixed set of
- *      ComfyUI/litegraph core built-ins (Note/Reroute/…) or vendor-namespaced frontend
- *      nodes ("… (rgthree)"). These names are reserved by convention, so a third-party
- *      backend pack does not legitimately register under them.
- *   2. NO BACKEND-REGISTRATION PROVENANCE on the class. ComfyUI's registerNodesFromDefs
- *      stamps BOTH `.nodeData` AND `.comfyClass` on every backend-derived class, so a
- *      class bearing EITHER marker came from a backend def (a live pack, or a removed
- *      pack whose stale class was not purged) and is NOT frontend-only — even if its
- *      name collides with the allowlist. Only a class with NEITHER marker (a genuine
- *      frontend/native registration) is exempted.
- * A removed-backend type is refused by (1) (its arbitrary pack name is not reserved)
- * and, when its stale class is retained, also by (2).
- */
-/** True when a node CLASS carries ComfyUI backend-registration provenance —
- *  registerNodesFromDefs stamps BOTH `.nodeData` and `.comfyClass` on every
- *  backend-derived class, so EITHER marker proves the class came from a backend def
- *  (a live pack, or a removed pack's stale/unpurged class). A genuine frontend/native
- *  registration carries neither. */
-export function hasBackendProvenance(ctor) {
-  return !!(ctor && (ctor.nodeData || ctor.comfyClass));
-}
+// Preserve the shared conservative marker check for subgraph and instance guards.
+export { hasBackendProvenance };
 
 export function isFrontendOnlyRegisteredType(registry, type) {
-  if (!isRegisteredNodeType(registry, type)) return false;
-  if (typeof type !== "string" || !FRONTEND_ONLY_NODE_TYPES.has(type)) return false;
-  // Refuse anything carrying backend-registration provenance on the REGISTERED class.
-  return !hasBackendProvenance(registry[type]);
+  if (!isRegisteredNodeType(registry, type) || !FRONTEND_ONLY_NODE_TYPES.has(type)) return false;
+  const ctor = registry[type];
+  if (!hasBackendProvenance(ctor)) return true;
+  return isFrontendVirtualRegisteredType(registry, type);
 }
 
 /**
@@ -256,15 +225,10 @@ export function isFrontendOnlyRegisteredType(registry, type) {
  * predicate makes "which types are frontend-only" a one-place decision; a guard either
  * consults it or does not exempt at all.
  *
- * The decision is UNCHANGED from the set_widget spelling — it still requires BOTH
- * positive signals and fails closed on any doubt:
- *   1. the type is REGISTERED in the live LiteGraph registry AND on the reserved
- *      FRONTEND_ONLY_NODE_TYPES allowlist, with no backend provenance on the
- *      REGISTERED class (isFrontendOnlyRegisteredType); AND
- *   2. the write-target INSTANCE's own constructor carries no backend provenance
- *      either — a stale backend instance must not slip through under a bare native
- *      class of the same name. (`node` is omitted by add_node, where no instance
- *      exists yet; the class check in (1) still applies.)
+ * A registered, allowlisted class must pass the provenance check. A synthetic
+ * core definition also needs a positive virtual probe and, on writes, a virtual
+ * instance of that exact class. A stale backend instance cannot borrow a native
+ * registration of the same name.
  *
  * This is NEVER the sole gate: every caller runs the non-forgeable
  * OBSERVED-BACKEND-HISTORY check (isRemovedBackendType) FIRST, so a since-removed
@@ -273,6 +237,9 @@ export function isFrontendOnlyRegisteredType(registry, type) {
 export function isAuthorizedFrontendOnlyType(registry, type, node) {
   if (!registry) return false;
   if (!isFrontendOnlyRegisteredType(registry, type)) return false;
+  if (node && registry[type]?.nodeData) {
+    return node.constructor === registry[type] && node.isVirtualNode === true && !node.comfyClass;
+  }
   return !hasBackendProvenance(node?.constructor);
 }
 

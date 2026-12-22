@@ -26,10 +26,10 @@
 //
 // FAIL-CLOSED, in every direction that matters:
 //
-//   - Classes with BACKEND PROVENANCE (a static .nodeData/.comfyClass, stamped by
-//     the frontend's registerNodesFromDefs — shared predicate with the #458 write
-//     guards, so the two cannot drift) are never probed and never reported. Those
-//     are the server's types (or a removed pack's stale husk); absence from
+//   - Classes with backend provenance are never probed. The probe recognizes
+//     synthetic nodeData on core virtual classes in frontend 1.61.
+//     Those still need a live probe. Actual backend classes stay excluded. They
+//     belong to the server or a removed pack. Absence from
 //     /object_info there must stay "unknown". This also keeps the frontend's
 //     SUBGRAPH container classes out — they carry a synthesized def by design,
 //     their constructors need graph arguments a probe cannot supply, and
@@ -45,12 +45,23 @@
 //     class: a truthy-but-not-true value is not proof (same bar as
 //     isFrontendVirtualNode).
 //
-// What this deliberately does NOT do: maintain any list of names. A pack nobody
-// has heard of is covered on the same terms, because a virtual node whose class
-// does not set the flag is serialized into the prompt and rejected by the server
-// — a pack cannot both omit the flag and work.
+// Third-party virtual classes still prove themselves by behavior. Backend
+// classes and stale registrations retain their provenance markers.
+export function hasBackendProvenance(ctor) {
+  return !!(ctor && (ctor.nodeData || ctor.comfyClass));
+}
 
-import { hasBackendProvenance } from "./node-resolve.js";
+// 1.61 gives these four built-ins a synthetic nodeData for the node
+// library, although they never appear in /object_info. A name alone is
+// insufficient: a removed backend can leave its old class in the registry.
+const CORE_VIRTUAL_TYPES = new Set(["PrimitiveNode", "Reroute", "Note", "MarkdownNote"]);
+
+function hasCoreVirtualDefinition(ctor, type) {
+  if (!CORE_VIRTUAL_TYPES.has(type) || typeof ctor !== "function" || ctor.type !== type) return false;
+  const def = ctor.nodeData;
+  return def?.name === type && def.python_module === "nodes" && def.isCoreNode === true &&
+    def.nodeSource?.type === "core" && def.output_node === false && def.api_node === false;
+}
 
 /**
  * True when THIS registered class proves frontend-virtual: no backend provenance,
@@ -70,13 +81,13 @@ export function isFrontendVirtualRegisteredType(registry, type) {
     return false;
   }
   if (typeof ctor !== "function") return false;
-  let backend = true;
+  let synthetic;
   try {
-    backend = hasBackendProvenance(ctor);
+    synthetic = hasBackendProvenance(ctor);
+    if (synthetic && (ctor.comfyClass || !hasCoreVirtualDefinition(ctor, type))) return false;
   } catch {
     return false;
   }
-  if (backend) return false;
   let probe;
   try {
     probe = new ctor(type);
@@ -84,7 +95,8 @@ export function isFrontendVirtualRegisteredType(registry, type) {
     return false;
   }
   try {
-    return !!probe && probe.isVirtualNode === true;
+    return !!probe && probe.isVirtualNode === true &&
+      (!synthetic || (probe.constructor === ctor && !probe.comfyClass));
   } catch {
     return false;
   }
