@@ -42658,6 +42658,19 @@ function buildPanel() {
       if (reply.ok) {
         const followed = focusFollowOnCommand(cmd, msg, reply);
         if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleAutoFit();
+        // A fast graph_run can beat the 600 ms workflow poll after a new
+        // canvas or first save. Check the live canvas once the reply is on
+        // the wire. The normal poll path still owns thread swaps and waits
+        // for any other in-flight commands before changing the socket route.
+        if (
+          [
+            "workflow_new", "workflow_open", "workflow_save", "workflow_save_as",
+            "workflow_rename", "workflow_close",
+          ].includes(cmd) &&
+          client?.routeIsStale?.() === true
+        ) {
+          onWorkflowMaybeChanged();
+        }
       }
       // The agent restarted ComfyUI — arm the auto-resume so we reconnect and
       // nudge it to continue once ComfyUI is back (install→restart→continue).
