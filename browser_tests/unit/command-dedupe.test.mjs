@@ -582,10 +582,29 @@ test("#694 wiring: the panel handler falls back to retry_of and REWRITES the rid
   const unknownAt = block.indexOf("Original outcome unknown");
   assert.ok(receiptAt !== -1 && unknownAt > receiptAt && unknownAt < rewriteAt);
   assert.match(block, /const mutation = requiresMutationReceipt\(msg\.cmd\);/);
-  assert.match(block, /commandRidLedger\.begin\(msg\.rid, fingerprint, commandEpoch, mutation\);/);
+  assert.match(block, /commandRidLedger\.begin\(msg\.rid, fingerprint, commandEpoch, mutation, receiptOwner\);/);
   const rejectAt = block.indexOf('retryLookup.status === "mismatch"');
   const ownReplyAt = block.indexOf("if (priorRidReply !== undefined)");
-  const beginAt = block.indexOf("commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation)");
+  const beginAt = block.indexOf("commandRidLedger.begin(msg.rid, fingerprint, commandEpoch, mutation, receiptOwner)");
   assert.ok(rejectAt !== -1 && ownReplyAt !== -1 && rejectAt < ownReplyAt, "mismatched retries return before their own-rid reply can replay");
   assert.ok(rejectAt !== -1 && beginAt !== -1 && rejectAt < beginAt, "mismatched retries return before begin + execute");
+});
+
+test("a receipt request reads just one settled edit in the original socket and epoch (#517)", () => {
+  const ledger = createCommandDedupeLedger(4);
+  const owner = {};
+  const find = (rid) => ledger.settledMutation(rid, "epoch", owner);
+  const settle = ledger.begin("edit", "add", "epoch", true, owner);
+  assert.equal(find("edit"), undefined);
+  const reply = { rid: "edit", ok: true, result: { added: { id: 5 } } };
+  settle(reply);
+  assert.equal(find("edit"), reply);
+  assert.equal(ledger.settledMutation("edit", "other", owner), undefined);
+  assert.equal(ledger.settledMutation("edit", "epoch", {}), undefined);
+  assert.equal(ledger.settledMutation("edit", "epoch", undefined), undefined);
+  ledger.begin("ask", "request_secret", "epoch", false, owner)({ rid: "ask", ok: true, result: "private" });
+  assert.equal(find("ask"), undefined);
+  assert.equal(find("unknown"), undefined);
+  ledger.begin("edit", "different", "epoch", true, owner)({ rid: "edit", ok: true });
+  assert.equal(find("edit"), undefined, "ambiguous request IDs cannot be read by ID alone");
 });

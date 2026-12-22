@@ -57,3 +57,42 @@ test('#517 retry after read traffic preserves a single node in a native subgraph
   expect(intentional.ok, intentional.error).toBe(true)
   expect(await count()).toBe(1)
 })
+
+test('#517 a missing reply can be fetched without submitting another graph command', async ({
+  page, context, panel, mockBridge
+}) => {
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const uuid = await claimFreshCanvas(page, mockBridge)
+  const replies: unknown[] = []
+  const extra: unknown[] = []
+  const off = mockBridge.onFrame(frame => {
+    if (frame.type === 'mutation_reply') replies.push(frame.reply)
+    if (frame.rid === 'extra') extra.push(frame)
+  })
+  try {
+    mockBridge.send({ type: 'session_epoch', epoch: 'session-1' })
+    const added = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+    expect(added.ok, added.error).toBe(true)
+    const read = await mockBridge.command('graph_outline')
+    const request = { type: 'request_mutation_reply', request_id: added.rid }
+    mockBridge.send({ ...request, request_id: read.rid })
+    mockBridge.send({ ...request, request_id: 'missing' })
+    mockBridge.send({ ...request, rid: 'extra', cmd: 'graph_add_node', workflow_uuid: uuid, class_type: 'EmptyLatentImage' })
+    mockBridge.send(request)
+    await expect.poll(() => replies.length).toBe(1)
+    expect(replies[0]).toEqual(added)
+    mockBridge.send({ type: 'session_epoch', epoch: 'session-2' })
+    mockBridge.send(request)
+    const final = await mockBridge.command('graph_outline')
+    expect(final.ok, final.error).toBe(true)
+    expect(final.result.node_count).toBe(1)
+    expect(replies).toHaveLength(1)
+    expect(extra).toHaveLength(0)
+  } finally {
+    off()
+  }
+})

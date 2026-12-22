@@ -826,6 +826,7 @@ export function buildHelloPayload({
     // no text at all, which is the worse failure. The orchestrator keeps using `say` when
     // this flag is absent.
     accepts_agent_notes: true,
+    supports_mutation_reply_request: true,
   };
   // #709 — a browser-tab-scoped identity, deliberately separate from the
   // workflow routing id. `tab_id` is normally a workflow path and can therefore
