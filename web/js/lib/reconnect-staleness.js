@@ -68,3 +68,32 @@ export function activeStaleHint() {
     "call panel_open_workflow to bind to it before reading or editing its graph."
   );
 }
+
+// An explicit open/new clears the whole staleness window. This narrower
+// proof confirms only the exact canvas that was active before the outage.
+// Closing it must release the graph even if the backend never reconnects.
+export function rememberReconnectCanvas(evidence, epoch, generation) {
+  if (!evidence?.uuid || !evidence.routingKey || !evidence.snapshot ||
+      !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(generation)) return null;
+  const { uuid, routingKey } = evidence;
+  const keys = ["active", "tracker", "rootGraph", "graph"];
+  if (typeof WeakRef !== "function" || keys.some((key) => !evidence[key] || typeof evidence[key] !== "object")) {
+    return null;
+  }
+  const refs = keys.map((key) => new WeakRef(evidence[key]));
+  let snapshot = evidence.snapshot;
+  return {
+    epoch,
+    matches(now, currentEpoch, currentGeneration) {
+      if (epoch !== currentEpoch || generation !== currentGeneration ||
+          now?.uuid !== uuid || now.routingKey !== routingKey || !now.snapshot ||
+          keys.some((key, i) => !now[key] || refs[i].deref() !== now[key])) return false;
+      // A native catalog reload may capture identical content into a new
+      // tracker snapshot. Require that content across the gap. After the
+      // first proof, edits on the same bound canvas can advance the snapshot.
+      if (snapshot != null && snapshot !== now.snapshot) return false;
+      snapshot = null;
+      return true;
+    },
+  };
+}

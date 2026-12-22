@@ -637,7 +637,7 @@ const canonicalizeShapeValue = (value) => {
   return value;
 };
 
-function graphShape(state) {
+export function graphShape(state) {
   const shape = buildGraphShape(state);
   if (shape == null) return null;
   try {

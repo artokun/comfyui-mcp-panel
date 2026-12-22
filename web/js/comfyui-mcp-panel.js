@@ -843,6 +843,8 @@ import {
 } from "./lib/group-geometry.js";
 import {
   activeWorkflowPossiblyStale,
+  ACTIVE_STALE_WINDOW_MS,
+  rememberReconnectCanvas,
   activeStaleHint,
 } from "./lib/reconnect-staleness.js";
 import { pickRevertSnapshot, describeRevertOutcome, revertDidRestore } from "./lib/graph-revert.js";
@@ -949,6 +951,7 @@ import {
   graphRootWorkflowUuidMismatches,
   graphRootWorkflowUuidMatches,
   graphRootMatchesState,
+  graphShape,
   graphRootReproducesStateContent,
   graphRootStructureExtendsActiveWorkflow,
   applySavedNodePresentation,
@@ -3220,6 +3223,7 @@ function setupListeners() {
     // while the backend is away can be applied and then wiped by the incoming
     // restore.
     api.addEventListener("reconnecting", () => {
+      rememberCanvasBeforeOutage();
       retireDeferredWidgetEditQueue(
         "the backend reconnected while the widget edit was deferred; nothing was applied",
       );
@@ -3245,6 +3249,7 @@ function setupListeners() {
         return;
       }
       if (ev?.detail == null && statusKind === "lost") {
+        rememberCanvasBeforeOutage();
         nodeDefsRefreshConfirmed = false;
         comfyBackendSocketDown = true;
         // #654 — and it is a down signal in its own right: some frontends
@@ -3268,6 +3273,12 @@ function setupListeners() {
       // new window (codex P1); only an open/new AFTER this reconnect will.
       backendReconnectEpoch += 1;
       backendReconnectedAt = monotonicNow();
+      if (canvasBeforeOutage) {
+        const epoch = backendReconnectEpoch;
+        setTimeout(() => {
+          if (canvasBeforeOutage?.epoch === epoch) canvasBeforeOutage = null;
+        }, ACTIVE_STALE_WINDOW_MS);
+      }
       verifiedNodeDefCache.clear(); // #1709 — require a post-reconnect verification.
       // #605: this reconnect can be a backend RESTART that swapped the Manager
       // generation (3.x ↔ pip v4) under the live tab — the cached dialect then
@@ -5957,6 +5968,66 @@ function liveWorkflowListActive() {
   };
 }
 
+// #2303 / #2030. A backend restart can leave the unsaved canvas completely
+// intact. Remember what was proven on the FIRST down signal, before a restore
+// can choose another tab. Recheck on every reply, never clear the #433 window
+// for a different workflow. Weak references must not pin a closed graph.
+let canvasBeforeOutage = null;
+
+function currentCanvasEvidence() {
+  if (activeWorkflowReloadGuard() || liveBridgeClient?.isRouteReady?.() !== true) return null;
+  const { active, activeIdentity } = liveWorkflowListActive();
+  if (!active || !activeIdentity?.uuid || !activeIdentity.routingKey) return null;
+  const tracker = active.changeTracker;
+  if (!tracker?.activeState || captureWasSuppressed(tracker)) return null;
+  // resolveScope is read-only. Even repairing a stale view here would
+  // invalidate the observation made on the other side of the restart.
+  const { graph, rootGraph, stale, diverged } = resolveScope(app);
+  if (!rootGraph || !graph || stale || diverged || app.canvas?.graph !== graph ||
+      (active.graph && active.graph !== rootGraph)) return null;
+  const state = tracker.activeState;
+  const snapshot = graphShape(state);
+  if (!snapshot || !graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: activeIdentity.uuid }) ||
+      snapshot !== graphShape(rootGraph.serialize()) ||
+      rawWorkflowObject(active) !== rawWorkflowObject(activeWorkflowRef()) ||
+      active.changeTracker !== tracker || tracker.activeState !== state) return null;
+  return { active: rawWorkflowObject(active), tracker, rootGraph, graph, snapshot, ...activeIdentity };
+}
+
+function rememberCanvasBeforeOutage() {
+  if (comfyBackendSocketDown) return;
+  const previous = canvasBeforeOutage;
+  canvasBeforeOutage = null;
+  try {
+    if (postReconnectBindingProofEpoch < backendReconnectEpoch ||
+        tabChannelReadyEpoch !== backendReconnectEpoch) return;
+    const evidence = currentCanvasEvidence();
+    // A second drop during the first reconnect window must not promote
+    // an unconfirmed restore to the new baseline.
+    if (postReconnectSettleWindow() &&
+        !previous?.matches(evidence, backendReconnectEpoch, workflowBindingGeneration)) return;
+    canvasBeforeOutage = rememberReconnectCanvas(
+      evidence, backendReconnectEpoch + 1, workflowBindingGeneration,
+    );
+  } catch {
+    // Without a pre-disconnect witness the normal reconnect safeguards apply.
+  }
+}
+
+function sameCanvasAfterReconnect() {
+  const before = canvasBeforeOutage;
+  if (!before || before.epoch !== backendReconnectEpoch ||
+      comfyBackendIsDown() ||
+      tabChannelReadyEpoch !== backendReconnectEpoch ||
+      postReconnectBindingProofEpoch < backendReconnectEpoch ||
+      (nodeDefRefreshInFlight && !nodeDefRefreshInFlight.isFetchingAt?.(backendReconnectEpoch))) return false;
+  try {
+    return before.matches(currentCanvasEvidence(), backendReconnectEpoch, workflowBindingGeneration);
+  } catch {
+    return false;
+  }
+}
+
 // mcp#2548 — a slow /object_info fetch does not change the canvas. An
 // already proven workflow can answer the identity probe in this same turn.
 // Registering definitions, rebuilding combos, or restoring a canvas still
@@ -5969,18 +6040,7 @@ function canListDuringCatalogFetch(refresh) {
       tabChannelReadyEpoch !== backendReconnectEpoch ||
       liveBridgeClient?.isRouteReady?.() !== true
     ) return false;
-    const { active, activeIdentity } = liveWorkflowListActive();
-    if (!active || !activeIdentity?.uuid || !activeIdentity.routingKey) return false;
-    const tracker = active.changeTracker;
-    if (captureWasSuppressed(tracker)) return false;
-    const { rootGraph } = getGraphCtx();
-    if (!rootGraph || (active.graph && active.graph !== rootGraph)) return false;
-    // Require the tag and tracker to agree already. A graph command's usual
-    // binding check can repair a tag, which would change this read-only probe.
-    return graphRootWorkflowUuidMatches({ rootGraph, activeWorkflowUuid: activeIdentity.uuid }) &&
-      graphRootMatchesState({ rootGraph, state: tracker.activeState }) &&
-      refresh === nodeDefRefreshInFlight && sameWorkflowObject(active, activeWorkflowRef()) &&
-      active.changeTracker === tracker;
+    return !!currentCanvasEvidence() && refresh === nodeDefRefreshInFlight;
   } catch {
     return false;
   }
@@ -15732,7 +15792,7 @@ const GRAPH_TOOL_EXECUTORS = {
       resyncEpoch: activeWorkflowResyncEpoch,
       reconnectedAt: backendReconnectedAt,
       now: monotonicNow(),
-    });
+    }) && !sameCanvasAfterReconnect();
     const staleBanner = activeMaybeStale ? `⚠ ${activeStaleHint()}\n\n` : "";
 
     const maxChars = clampOutlineMaxChars(max_chars);
@@ -22755,7 +22815,11 @@ const GRAPH_TOOL_EXECUTORS = {
       postReconnectSettleWindow() ||
       (nodeDefRefreshInFlight != null && !canListDuringCatalogFetch(nodeDefRefreshInFlight));
     const liveWorkflowListReady = () => {
-      if (comfyBackendIsDown() || nodeDefRefreshInFlight != null) return false;
+      if (comfyBackendIsDown()) return false;
+      // The reconnect window can require this waiter even after the new
+      // binding is proven. Apply the same download-only exception on each
+      // poll. The helper checks this epoch, route, graph and tracker anew.
+      if (nodeDefRefreshInFlight != null) return canListDuringCatalogFetch(nodeDefRefreshInFlight);
       const { active, activeIdentity } = liveWorkflowListActive();
       if (!active || !activeIdentity?.routingKey || !activeIdentity?.uuid) return false;
       // A post-reconnect active pointer is not enough. If this call entered
@@ -22830,7 +22894,7 @@ const GRAPH_TOOL_EXECUTORS = {
       resyncEpoch: activeWorkflowResyncEpoch,
       reconnectedAt: backendReconnectedAt,
       now: monotonicNow(),
-    });
+    }) && !sameCanvasAfterReconnect();
     const lastOpenReceipt = summarizeOpenReceipt(latestOpenReceipt(openReceipts), { now: Date.now() });
     // #402 — ship the READING RULE with the data. The consumer of this field lives in
     // another process (the orchestrator's dropped-open recovery), so a receipt that merely

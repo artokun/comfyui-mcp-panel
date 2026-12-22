@@ -108,3 +108,59 @@ test('a pending catalog download leaves a proven unsaved workflow identifiable, 
   expect(outline.ok, outline.error).toBe(true)
   expect(outline.result.node_count).toBe(1)
 })
+
+for (const changed of [false, true]) {
+  test(`#2303 a reconnect with a pending catalog fetch ${changed ? 'keeps changed content unconfirmed' : 'confirms a surviving canvas'}`, async ({
+    page, context, panel, mockBridge
+  }) => {
+    await routeWorktreeSource(context)
+    await panel.goto()
+    await panel.setBridgeUrl(mockBridge.url)
+    await panel.openSidebar()
+    await panel.connect()
+    const uuid = await claimFreshCanvas(page, mockBridge)
+    const add = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+    expect(add.ok, add.error).toBe(true)
+    await settleCanvas(page)
+    await page.waitForTimeout(1700)
+
+    const backend = (event: string) => page.evaluate(name => {
+      const w = window as any
+      const api = w.comfyAPI?.api?.api || w.api
+      api.dispatchEvent(new CustomEvent(name))
+    }, event)
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    let fetching = false
+    await page.route(/\/object_info(\?.*)?$/, async route => {
+      fetching = true
+      await hold
+      await route.continue()
+    })
+    try {
+      await backend('reconnecting')
+      if (changed) {
+        await page.evaluate(() => {
+          const w = window as any
+          const app = w.comfyAPI?.app?.app || w.app
+          const node = (w.LiteGraph || w.comfyAPI?.litegraph?.LiteGraph).createNode('EmptyLatentImage')
+          const root = app.rootGraph || app.graph
+          root.add(node)
+          app.extensionManager.workflow.activeWorkflow.changeTracker.captureCanvasState?.()
+        })
+        await settleCanvas(page)
+      }
+      await backend('reconnected')
+      await expect.poll(() => fetching).toBe(true)
+      const listed = await mockBridge.command('workflow_list', {}, 7500)
+      expect(listed.ok, listed.error).toBe(true)
+      expect(listed.result.active.workflow_uuid).toBe(uuid)
+      expect(listed.result.active_confirmed).toBe(!changed)
+      const outline = await mockBridge.command('graph_outline', { workflow_uuid: uuid })
+      expect(outline.ok, outline.error).toBe(true)
+      expect(outline.result.node_count).toBe(changed ? 2 : 1)
+    } finally {
+      release()
+    }
+  })
+}
