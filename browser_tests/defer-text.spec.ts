@@ -112,6 +112,81 @@ function sharedPrompts() {
   }
 }
 
+test('opening a newer workflow preserves both visible prompts and leaves the disk file untouched', async ({
+  page, panel, mockBridge, context
+}) => {
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await claimFreshCanvas(page, mockBridge)
+
+  // A 1.61 export has the text input before clip and names the overrides.
+  const graph: any = sharedPrompts()
+  for (const host of graph.nodes) {
+    host.properties = { previewExposures: [] }
+    host.widgets_values_named = { text: host.widgets_values[0] }
+  }
+  const def = graph.definitions.subgraphs[0]
+  const inner = def.nodes[0]
+  inner.inputs.reverse()
+  def.links[0].target_slot = 0
+  inner.properties = { 'Node name for S&R': 'CLIPTextEncode' }
+  inner.widgets_values_named = { text: 'shared' }
+  for (const slot of [...inner.inputs, ...inner.outputs]) slot.localized_name = slot.name
+  const name = 'cmcp-e2e-prompt-file-' + Date.now()
+  const path = 'workflows/' + name + '.json'
+  const url = '/userdata/' + encodeURIComponent(path)
+  const raw = JSON.stringify(graph)
+  const readFile = () => page.evaluate(async url => {
+    const res = await (window as any).comfyAPI.api.api.fetchApi(url)
+    return res.text()
+  }, url)
+  const created = await page.evaluate(async ({ url, raw }) => {
+    const res = await (window as any).comfyAPI.api.api.fetchApi(url + '?overwrite=false', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw
+    })
+    return res.ok
+  }, { url, raw })
+  expect(created).toBe(true)
+  try {
+    const opened = await mockBridge.command('workflow_open', { path })
+    expect(opened.ok, opened.error).toBe(true)
+    expect(await readFile()).toBe(raw)
+    const workflow_uuid = opened.result.workflow_uuid
+    expect(workflow_uuid).toBeTruthy()
+    const prompts = () => page.evaluate(async () => {
+      const { output } = await (window as any).app.graphToPrompt()
+      return ['1:3', '2:3'].map(id => {
+        const text = output[id].inputs.text
+        return Array.isArray(text) ? output[text[0]].inputs.value : text
+      })
+    })
+    expect(await prompts()).toEqual(['selected', 'sibling'])
+    const route = opened.result.legacy_prompt_inputs?.[0]
+    if (route) {
+      expect(route.host_node_id).toBe(1)
+      expect(await page.evaluate(() => (window as any).app.extensionManager.workflow.activeWorkflow.isModified)).toBe(true)
+    }
+    const edit = await mockBridge.command('graph_set_widget', {
+      workflow_uuid, node_id: route?.node_id ?? 1, widget: route?.widget ?? 'text', value: 'after open'
+    })
+    expect(edit.ok, edit.error).toBe(true)
+    expect(await prompts()).toEqual(['after open', 'sibling'])
+    expect(await readFile()).toBe(raw)
+    const saved = await mockBridge.command('workflow_save', { workflow_uuid })
+    expect(saved.ok, saved.error).toBe(true)
+    const file = JSON.parse(await readFile())
+    const ids = route ? opened.result.legacy_prompt_inputs.map((r: any) => r.node_id) : [1, 2]
+    expect(ids.map((id: number) => file.nodes.find((n: any) => n.id === id).widgets_values[0]))
+      .toEqual(['after open', 'sibling'])
+    expect(file.definitions.subgraphs[0].nodes[0].widgets_values).toEqual(['shared'])
+  } finally {
+    await deleteSavedWorkflow(page, name)
+  }
+})
+
 for (const changed of [false, true]) {
   test('#1716 deferred subgraph prompt ' + (changed ? 'refuses a new hook' : 'edits just one copy'), async ({
     page, panel, mockBridge, context
@@ -127,37 +202,69 @@ for (const changed of [false, true]) {
       expect(reply.ok, reply.error).toBe(true)
       return reply.result
     }
-    await ok('graph_load', { graph: sharedPrompts() })
-    const query = await ok('graph_query', { ids: [1], fields: 'detail', limit: 1 })
-    const host = query.nodes[0]
-    expect(host.widgets.text).toBe('selected')
+    const legacy = await page.evaluate(() => {
+      const el = document.getElementById('vue-app') as any
+      return el.__vue_app__.config.globalProperties.$pinia._s.has('promotion')
+    })
+    const loaded = await ok('graph_load', { graph: sharedPrompts() })
+    if (legacy) {
+      expect(loaded.legacy_prompt_inputs).toEqual([
+        { host_node_id: 1, input: 'text', node_id: 4, widget: 'value' },
+        { host_node_id: 2, input: 'text', node_id: 5, widget: 'value' }
+      ])
+    } else expect(loaded.legacy_prompt_inputs).toBeUndefined()
+    expect(loaded.node_count).toBe(legacy ? 4 : 2)
+    const { node_id, widget } = loaded.legacy_prompt_inputs?.[0] ?? { node_id: 1, widget: 'text' }
+    const query = await ok('graph_query', { ids: [node_id], fields: 'detail', limit: 1 })
+    const target = query.nodes[0]
+    expect(target.widgets[widget]).toBe('selected')
     let busy = true
     await page.route(/\/queue(?:\?.*)?$/, async route => {
       await route.fulfill({ json: { queue_running: busy ? [[1, 'probe', {}, {}, []]] : [], queue_pending: [] } })
     })
     const receipt = await ok('graph_set_widget', {
-      node_id: 1, widget: 'text', value: 'new', expected_value: 'selected', defer_until_idle: true,
-      expected_node_type: host.type, expected_node_identity: host.node_identity,
-      expected_scope: { ...query.viewing, owner_node_id: '1' }
+      node_id, widget, value: 'new', expected_value: 'selected', defer_until_idle: true,
+      expected_node_type: target.type, expected_node_identity: target.node_identity,
+      // Only promoted widgets have a subgraph owner. A linked root
+      // input is pinned by the identity of its own text node.
+      ...(!legacy ? { expected_scope: { ...query.viewing, owner_node_id: '1' } } : {})
     })
     expect(receipt.deferred).toBe(true)
-    const texts = () => page.evaluate(() => {
-      const g = (window as any).app.rootGraph
-      const first = g.getNodeById(1)
-      return [first, g.getNodeById(2), first.subgraph.getNodeById(3)].map(n => n.widgets[0].value)
-    })
+    const texts = () => page.evaluate(async legacy => {
+      const app = (window as any).app
+      const g = app.rootGraph
+      const { output } = await app.graphToPrompt()
+      const prompt = (owner: number) => {
+        const text = output[owner + ':3'].inputs.text
+        return Array.isArray(text) ? output[text[0]].inputs.value : text
+      }
+      const values = (legacy ? [4, 5] : [1, 2]).map(id => g.getNodeById(id).widgets[0].value)
+      if (values[0] !== prompt(1) || values[1] !== prompt(2)) throw Error('execution prompt differs')
+      return [...values, g.getNodeById(1).subgraph.getNodeById(3).widgets[0].value]
+    }, legacy)
     expect(await texts()).toEqual(['selected', 'sibling', 'shared'])
     if (changed) {
-      await page.evaluate(() => {
+      await page.evaluate(legacy => {
         const g = (window as any).app.rootGraph
-        g.getNodeById(1).subgraph.getNodeById(3).widgets[0].afterQueued = () => {}
-      })
+        const target = legacy ? g.getNodeById(4) : g.getNodeById(1).subgraph.getNodeById(3)
+        target.widgets[0].afterQueued = () => {}
+      }, legacy)
     }
     busy = false
     await expect.poll(async () => {
       const rows = (await ok('workflow_list')).deferred_widget_receipts
       return rows.find((row: any) => row.receipt === receipt.receipt)?.status
     }).toBe(changed ? 'refused' : 'applied')
-    expect(await texts()).toEqual([changed ? 'selected' : 'new', 'sibling', 'shared'])
+    const expected = [changed ? 'selected' : 'new', 'sibling', 'shared']
+    expect(await texts()).toEqual(expected)
+    const name = 'cmcp-e2e-prompt-' + Date.now()
+    try {
+      await ok('workflow_save', { name })
+      await ok('workflow_open', { path: 'workflows/' + name + '.json' })
+      expect((await ok('workflow_list')).active.workflow_uuid).toBe(workflow_uuid)
+      expect(await texts()).toEqual(expected)
+    } finally {
+      await deleteSavedWorkflow(page, name)
+    }
   })
 }

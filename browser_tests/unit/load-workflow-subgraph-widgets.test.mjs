@@ -19,6 +19,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { applySavedSubgraphHostWidgets } from "../../web/js/lib/subgraph-instance-widgets.js";
+import { preserveLegacyPromptInputs, legacyPromptInputReply, legacyPromptInputsMatch } from "../../web/js/lib/legacy-prompt-inputs.js";
 import { captureImportBaseline } from "../../web/js/lib/import-baseline.js";
 import { sanitizeNodesAuxId } from "../../web/js/lib/aux-id-sanitize.js";
 import { resolveLoadGraphArgs } from "../../web/js/lib/session-rebind.js";
@@ -153,6 +154,10 @@ function extractGraphLoad(getGraphCtx) {
     "coerceMessageText",
     "looksLikeApiWorkflow",
     "apiWorkflowPayload",
+    "preserveLegacyPromptInputs",
+    "legacyPromptInputReply",
+    "legacyPromptInputsMatch",
+    "getPiniaStore",
     "sanitizeNodesAuxId",
     "captureGraphSnapshot",
     "resolveLoadGraphArgs",
@@ -168,6 +173,10 @@ function extractGraphLoad(getGraphCtx) {
     {},
     (v) => String(v ?? ""),
     () => false,
+    () => null,
+    preserveLegacyPromptInputs,
+    legacyPromptInputReply,
+    legacyPromptInputsMatch,
     () => null,
     sanitizeNodesAuxId,
     () => {},
@@ -234,6 +243,10 @@ test("#874 removing the post-load apply leaves the host at definition defaults",
     "coerceMessageText",
     "looksLikeApiWorkflow",
     "apiWorkflowPayload",
+    "preserveLegacyPromptInputs",
+    "legacyPromptInputReply",
+    "legacyPromptInputsMatch",
+    "getPiniaStore",
     "sanitizeNodesAuxId",
     "captureGraphSnapshot",
     "resolveLoadGraphArgs",
@@ -249,6 +262,10 @@ test("#874 removing the post-load apply leaves the host at definition defaults",
     {},
     (v) => String(v ?? ""),
     () => false,
+    () => null,
+    preserveLegacyPromptInputs,
+    legacyPromptInputReply,
+    legacyPromptInputsMatch,
     () => null,
     sanitizeNodesAuxId,
     () => {},
