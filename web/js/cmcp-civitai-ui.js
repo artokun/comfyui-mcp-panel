@@ -948,6 +948,20 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   const _liked = new Map();
   const pendingLikes = new Set();
 
+  async function readGenerationData(id) {
+    const epoch = authEpoch;
+    try {
+      return await client.getGenerationData(id);
+    } catch (error) {
+      // The proxy may have retired an expired session while reading this
+      // post. A denial for one image alone says nothing about other posts.
+      if (error?.status === 401 && isOpen && state.signedIn && epoch === authEpoch) {
+        await refreshAuth();
+      }
+      throw error;
+    }
+  }
+
   /** The card and lightbox share a single in-flight toggle per image. */
   async function toggleLike(it, paint) {
     if (pendingLikes.has(it.id)) return;
@@ -1041,7 +1055,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       if (_genCache.has(it.id)) return _genCache.get(it.id);
       // Share in-flight reads. A late completion must never repopulate
       // the cache after logout, nor evict a later account's request.
-      const pending = client.getGenerationData(it.id).catch((e) => {
+      const pending = readGenerationData(it.id).catch((e) => {
         if (_genCache.get(it.id) === pending) _genCache.delete(it.id);
         throw e;
       });
@@ -1220,7 +1234,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     const sheet = openSubModal(tr("civitai_ui.generation_info", "Generation info"));
     sheet.body.appendChild(el("div", "cmcp-cv-loading", tr("civitai_ui.loading", "Loading…")));
     let gen;
-    try { gen = await client.getGenerationData(it.id); }
+    try { gen = await readGenerationData(it.id); }
     catch (e) {
       sheet.body.innerHTML = "";
       sheet.body.appendChild(el("div", null, tr("civitai_ui.no_data", "No data: {error}", { error: e.message })));
@@ -2160,7 +2174,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       _liked.clear();
       pendingLikes.clear();
       if (source !== "remote") setLikesCollection(null);
-      if (source === "local") accountChannel?.postMessage(null);
+      // Propagate confirmed expiry as well as explicit account changes.
+      // Never echo a notification received from another tab.
+      if (source === "local" || (source === "status" && !signedIn)) accountChannel?.postMessage(null);
       _activeLightboxClose?.();
       closeSubModals();
     }
