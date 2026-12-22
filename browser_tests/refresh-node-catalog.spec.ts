@@ -207,3 +207,53 @@ test('#2303 the first refresh request can finish on the new connection while the
     release()
   }
 })
+
+test('#2303 a widget can verify its own class while the full catalog is stalled', async ({
+  page, context, panel, mockBridge
+}) => {
+  await routeWorktreeSource(context)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const uuid = await claimFreshCanvas(page, mockBridge)
+  const add = await mockBridge.command('graph_add_node', { class_type: 'EmptyLatentImage' })
+  expect(add.ok, add.error).toBe(true)
+  await settleCanvas(page)
+  await page.waitForTimeout(1700)
+
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let broad = 0
+  let scoped = 0
+  await page.route(/\/object_info(\/EmptyLatentImage)?(\?.*)?$/, async route => {
+    if (new URL(route.request().url()).pathname.endsWith('/object_info')) {
+      broad++
+      await hold
+    } else {
+      scoped++
+    }
+    await route.continue()
+  })
+  const refresh = mockBridge.command('refresh_nodes', { workflow_uuid: uuid }, 18000)
+  try {
+    await expect.poll(() => broad).toBeGreaterThan(0)
+    const edit = await mockBridge.command('graph_set_widget', {
+      node_id: add.result.added.id, widget: 'height', value: 432, workflow_uuid: uuid
+    }, 7000)
+    expect(edit.ok, edit.error).toBe(true)
+    expect(scoped).toBe(1)
+  } finally {
+    release()
+  }
+  const reply = await refresh
+  expect(reply.ok, reply.error).toBe(true)
+  expect(reply.result.refreshed, reply.result.reason).toBe(true)
+  const height = await page.evaluate(id => {
+    const w = window as any
+    const app = w.comfyAPI?.app?.app || w.app
+    const node = (app.rootGraph || app.graph).getNodeById(id)
+    return node.widgets.find((widget: any) => widget.name === 'height').value
+  }, add.result.added.id)
+  expect(height).toBe(432)
+})

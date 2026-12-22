@@ -2170,3 +2170,43 @@ for (const route of ["client", "fallback"]) {
     assert.equal(built.getConfirmed(), true, "late stale answer cannot withdraw trust");
   });
 }
+
+for (const alwaysRetire of [false, true]) {
+  test(`#2303 a newer class observation retires a slow catalog before registration (repeat=${alwaysRetire})`, async () => {
+    const verifiedNodeDefCache = createVerifiedNodeDefCache();
+    const registered = [];
+    let reads = 0;
+    const built = buildRegisterComfyNodeDefs({
+      verifiedNodeDefCache,
+      appValue: { ...FULL_APP, registerNodesFromDefs: async (defs) => { registered.push(Object.keys(defs)); } },
+      apiValue: {
+        getNodeDefs: async () => {
+          reads++;
+          if (alwaysRetire || reads === 1) {
+            verifiedNodeDefCache.scopedGroup({}, 7).accept("Loader");
+            return { Old: {} };
+          }
+          return { Current: {} };
+        },
+      },
+    });
+    const budgets = [];
+    let current;
+    const refresh = makeRefreshCoalescer({
+      getInFlight: () => current,
+      setInFlight: (run) => { current = run; },
+      runRegister: (defs, opts, control) => {
+        budgets.push(opts.runBudgetMs);
+        return built.registerComfyNodeDefs(defs, opts, control);
+      },
+      withTimeout,
+    });
+    const result = await refresh(undefined, { force: true, joinInFlight: true, runBudgetMs: 5000, joinMs: 1500 });
+    assert.equal(reads, 2, "one retry, even when the second read is superseded");
+    assert.ok(budgets[1] > 0 && budgets[1] <= budgets[0]);
+    assert.deepEqual(registered, alwaysRetire ? [] : [["Current"]]);
+    assert.equal(result.refreshed, !alwaysRetire);
+    assert.equal(built.getConfirmed(), !alwaysRetire);
+    assert.equal(current, null);
+  });
+}

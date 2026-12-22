@@ -2526,6 +2526,9 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       }
       // Rethrown here rather than at the catch, so the phase attribution, the verdict's
       // reason and its detail are untouched for the case where both routes failed.
+      // A manual join near the automatic run's deadline may still have
+      // time for a fresh read after both original routes timed out.
+      if (clientRouteThrew && fetchAbandonedAtBound) runControl?.requestCatalogRetry?.(0);
       if (clientRouteThrew) throw clientRouteError;
     }
     // #1562 — hand a bounded `refresh_nodes` caller its retryable verdict before any local
@@ -2536,6 +2539,18 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
     // handoff and, for that caller only, awaits one macrotask after the announcement. The
     // run remains in the single-flight slot throughout, so a retry joins or queues behind
     // it and can never overlap another registration pass.
+    // A widget may have obtained newer, type-specific evidence while the
+    // catalog was downloading. Do not install an older schema over it. If
+    // time remains, the coalescer can read again before any local mutation.
+    if (defs && preloadedDefs == null && runStartedAtEpoch === backendReconnectEpoch &&
+        !comfyBackendSocketDown && runStartedAtGeneration !== verifiedNodeDefCache.generation()) {
+      runControl?.requestCatalogRetry?.(runDeadline - monotonicNow());
+      return {
+        ...supersededVerdict(),
+        detail: "Newer node definitions were observed while the catalog was downloading.",
+        remedy: "Retry the catalog refresh when the current edits have settled.",
+      };
+    }
     if (defs && typeof runControl?.beforeLocalWork === "function") {
       const localWorkGate = runControl.beforeLocalWork();
       if (localWorkGate) await localWorkGate;
@@ -19510,7 +19525,11 @@ const GRAPH_TOOL_EXECUTORS = {
               fetchApi: typeof api?.fetchApi === "function" ? (route, init) => api.fetchApi(route, init) : null,
               deadlineMs: budget.bounded(
                 reuseSnapshot &&
+                  // A refresh is already reading the whole catalog. Give
+                  // this write the short live probe, then require the same
+                  // fresh class evidence as any other silent broad read.
                   (verifiedNodeDefCache.takeShortProbe(backendReconnectEpoch) ||
+                    nodeDefRefreshInFlight?.isFetchingAt?.(backendReconnectEpoch) === true ||
                     (typeof objectInfoSnapshot.isReusable === "function" &&
                       objectInfoSnapshot.isReusable({
                         epoch: backendReconnectEpoch,
@@ -22792,6 +22811,8 @@ const GRAPH_TOOL_EXECUTORS = {
   // Uses ComfyUI's workflow service. "New workflow" opens a NEW TAB and never
   // touches the current graph (graph_clear is ONLY for clearing the open one).
   async workflow_list() {
+    const probeEpoch = backendReconnectEpoch;
+    const probeStarted = monotonicNow();
     // #2030 — panel_set_workflow_target({mode:"current"}) uses this read to
     // recover canvas identity after a ComfyUI restart. If the backend is up but
     // this tab's command channel is still the pre-restart mapping, force a safe
@@ -22846,10 +22867,24 @@ const GRAPH_TOOL_EXECUTORS = {
       return true;
     };
     if (reconnectReadinessRequired) {
-      const readiness = await waitForReconnectHandshakeBeforeOpen({
+      let readiness = await waitForReconnectHandshakeBeforeOpen({
         needsWait: () => !liveWorkflowListReady(),
         isReady: liveWorkflowListReady,
       });
+      // The backend can reconnect during this very read. The tab hello
+      // then waits behind the existing command gate (4 s), longer than
+      // the normal 2.9 s readiness poll. Allow that gate to drain once,
+      // leaving room for a background timer tick inside MCP's 6 s call.
+      if (readiness === "timeout" && probeEpoch !== backendReconnectEpoch && !comfyBackendIsDown()) {
+        const remaining = 4600 - (monotonicNow() - probeStarted);
+        if (remaining > 0) {
+          readiness = await waitForReconnectHandshakeBeforeOpen({
+            needsWait: () => !liveWorkflowListReady(),
+            isReady: liveWorkflowListReady,
+            stepsMs: [remaining],
+          });
+        }
+      }
       if (readiness === "timeout") {
         const reason = comfyBackendIsDown()
           ? "the backend socket is still reconnecting"
