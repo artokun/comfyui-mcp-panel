@@ -189,6 +189,11 @@ which receives `panel_*` by a different route.
 | `panel_edit_node` | Atomically move, resize, retitle, recolor, reshape, collapse, or pin one or more nodes |
 | `panel_clear` | Remove every node — the whole wipe is one Ctrl+Z |
 
+For a custom component, pass `verify_serialization: true` on the original
+`panel_set_widget` call to compare the edited scalar with the workflow and
+prompt serializers. See the [component state contract](docs/design/component-state.md)
+for the limits of the check and the rule for new controls.
+
 **Subgraphs**
 
 | Tool | Effect |

@@ -19650,6 +19650,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // past the end of a very long argument.
     const setWidgetOpts = {
       registry: LG?.registered_node_types ?? {},
+      verifySerialization: arguments[0]?.verify_serialization === true,
       ...(clear !== undefined ? { clear } : {}),
       // Fresh-backend type authorization (#458 set_widget gap): the go/no-go for the
       // resolved target node's TYPE is decided against the CURRENT /object_info — NOT
