@@ -3356,6 +3356,7 @@ test("#1523 add_node: the same UUID without a live definition is refused as a su
     err.message,
     subgraphUuidAddRefusal(SAM3_UUID, { loaded: false, registered: false }),
   );
+  assert.match(err.message, /panel_save_subgraph.*node_id.*source workflow.*saved\.type.*panel_add_subgraph/);
   assert.doesNotMatch(err.message, /comfyui-reactor-node/);
   assert.doesNotMatch(err.message, /FAILED TO IMPORT/);
   assert.doesNotMatch(err.message, /Unknown node type/);
