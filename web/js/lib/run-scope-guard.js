@@ -12,7 +12,7 @@ import { rgthreeQueueTimeSeedInput } from "./scoped-batch-seed.js";
 // run-to-node of a branch that does not touch it. The measured upstream facts, the
 // backward-closure walk, and the structured test that licenses a second post live in
 // partial-run-prune.js; this file imports the verdict.
-import { prunedRetryForRejection } from "./partial-run-prune.js";
+import { prunedRetryForRejection, upstreamClosure } from "./partial-run-prune.js";
 // #1273 — the THIRD volatility signal: cg-use-everywhere materialises its
 // broadcast links into the prompt inside its own queuePrompt patch, so the
 // inputs it will inject are queue-time volatile too. The measured facts about
@@ -2038,6 +2038,44 @@ export function createScopedRunGuard({
 } = {}) {
   const expected = (execIds ?? []).map(String);
   const maxBatch = Math.max(1, Math.floor(Number(batch)) || 1);
+  // #1331. The same marked API call may pass through both instance and
+  // prototype wrappers. Only the first can witness the unfiltered prompt.
+  let beforeFilter;
+  const observePrompt = data => {
+    if (beforeFilter !== undefined || maxBatch !== 1) return;
+    beforeFilter = null;
+    try {
+      beforeFilter = JSON.stringify(data?.output) ?? null;
+    } catch {
+      // Unavailable evidence cannot authorize a filtered POST.
+    }
+  };
+  const matchesFilteredBranch = (bodyText, scope) => {
+    if (!beforeFilter || !contentCanon || !expected.length) return false;
+    if (!scope.targets || !sameSet(scope.targets, expected)) return false;
+    if (!scope.raw.every(id => typeof id === "string" || Number.isSafeInteger(id))) return false;
+    try {
+      const full = JSON.parse(beforeFilter);
+      const posted = JSON.parse(bodyText)?.prompt;
+      if (!full || !posted || typeof full !== "object" || typeof posted !== "object" ||
+          Array.isArray(full) || Array.isArray(posted)) return false;
+      // Never let filtering mask a change to another branch between the
+      // original stamp and queuePrompt. Then require the exact upstream
+      // closure, including every dependency, input and link on the wire.
+      if (JSON.stringify(canonicalizePrompt(full, volatileInputs)) !== JSON.stringify(contentCanon)) return false;
+      const keep = upstreamClosure(full, expected);
+      if (!keep || keep.size >= Object.keys(full).length || keep.size !== Object.keys(posted).length) return false;
+      for (const id of keep) {
+        const node = full[id];
+        if (typeof node?.class_type !== "string" || !node.class_type) return false;
+        if (!node.inputs || typeof node.inputs !== "object" || Array.isArray(node.inputs)) return false;
+        if (!Object.hasOwn(posted, id) || JSON.stringify(posted[id]) !== JSON.stringify(node)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const state = { observed: 0, repaired: 0, rejected: 0, refused: 0, overrun: 0, overrunError: null, inFlight: 0, indeterminate: 0, closed: false, retired: false, dropped: null, droppedReason: null, droppedBody: null, failed: null, repairedFromKeys: null, prunedRetry: null };
   const watch = createPendingPromptWatch(origFetchApi);
   let finishQueueWait;
@@ -2112,7 +2150,9 @@ export function createScopedRunGuard({
     const scopeRead = readScopeFromBody(options?.body);
     let targets = scopeRead.targets;
     const contentOk =
-      contentHash && promptContentHashFromBody(options?.body, volatileInputs) === contentHash &&
+      contentHash &&
+      (promptContentHashFromBody(options?.body, volatileInputs) === contentHash ||
+        matchesFilteredBranch(options?.body, scopeRead)) &&
       (!matchesWiring || matchesWiring());
     // SCOPE REPAIR — only for a body already attributed to THIS run (mark +
     // content hash), only when no usable scope is present (absent / empty /
@@ -2372,6 +2412,7 @@ export function createScopedRunGuard({
     return SCOPE_DROPPED_RESPONSE();
   };
   guard.state = state;
+  guard.observePrompt = observePrompt;
   guard.queueWaitDone = queueWaitDone;
   // Called by the orchestration when it RETURNS: from here on this run has an
   // answer, and no further post of it may execute.
@@ -2899,11 +2940,13 @@ export async function dispatchScopedRun({
   // queuePrompt wrappers for this run's mark only. Request-body repair stays
   // the last attempt when a wrapper never calls through.
   const adapterMarks = { mark };
+  let observePrompt = null;
   const restoreQueuePromptAdapter = installQueuePromptScopeAdapter({
     app,
     api: apiTarget,
     targets: execIds,
     queueMarkRef: adapterMarks,
+    observePrompt: data => observePrompt?.(data),
   });
   try {
   for (;;) {
@@ -2941,6 +2984,7 @@ export async function dispatchScopedRun({
       onAcceptedNodeErrors,
     });
     layer.guards.set(mark, guard);
+    observePrompt = guard.observePrompt;
     // #1565 — this attempt's slice of the command budget, taken ONCE so the queue
     // call and the observation wait are quoted the same number in the refusal.
     const attemptMs = shareFor(attempts.length - attemptIndex);
@@ -3065,6 +3109,7 @@ export async function dispatchScopedRun({
       // the fence stays up (P0-2).
       retireGuard = continuing;
     } finally {
+      observePrompt = null;
       if (retireGuard) {
         guard.retire();
         layer.guards.delete(mark);
