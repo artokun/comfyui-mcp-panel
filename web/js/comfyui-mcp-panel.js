@@ -2092,6 +2092,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
   // sweep had already rebuilt the lists. Narrower than `comboRebuild.completed`, and
   // deliberately so: see the note where it is set.
   let comboAbandonedAfterRebuild = false;
+  let comboRefreshSkipped = false;
   // #1736 — when the panel's own sweep covered every live combo, the frontend's
   // refreshComboInNodes() would only repeat the same work with another /object_info
   // request. Keep that duplicate operation out of the single-flight lifecycle: a
@@ -2231,6 +2232,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       typeof a.fetchReloadedNodeDefs === "function" &&
       typeof a.reloadNodeDefs === "function" && a.reloadNodeDefs.length === 1;
     let nativeReloadDefs = null;
+    const fetchStartedAt = monotonicNow();
     if (!defs && typeof api?.getNodeDefs === "function") {
       // An in-flight getNodeDefs can outlive the socket that started it.
       // Stop awaiting it on reconnect. Neither its answer nor a late error
@@ -2596,6 +2598,11 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
     // truthfully. It is wrong for one spent computing, and telling those apart is the whole
     // reason the deadline moves here rather than the floor being softened.
     const localWorkStartedAt = monotonicNow();
+    // #610, #1649. Older frontends fetch the full catalog again for the
+    // dropdowns. If the first read took longer than the entire second wait,
+    // that second read can still own the refresh when the next scan starts.
+    const slowLegacyFetch = !preloadedDefs && !supportsNativeReload &&
+      localWorkStartedAt - fetchStartedAt > NODE_DEFS_RUN_BUDGET_MS;
     recordObjectInfoTypes(defs);
     // #1223 — the payload a later widget write falls back to when the backend goes silent
     // mid-render. Recorded BEFORE registerNodesFromDefs runs below, and `record` copies out
@@ -2703,7 +2710,9 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
       // that just could not land. Skip it; the add's own def already carries this class's
       // combo lists, and sibling combos stay whatever the last whole run left them.
       phase = "done";
-    } else if (comboApiPresent && comboRebuiltLocally && runOpts?.skipDuplicateComboRefresh === true) {
+    } else if (comboApiPresent && comboRebuiltLocally &&
+               (runOpts?.skipDuplicateComboRefresh === true || slowLegacyFetch)) {
+      comboRefreshSkipped = true;
       // #1736 — reapplyDefsToLiveNodes() has already rebuilt every live combo from
       // this run's authoritative payload. Calling refreshComboInNodes() here would
       // re-fetch the same schema and can remain pending behind concurrent downloads,
@@ -3015,8 +3024,7 @@ async function registerComfyNodeDefs(preloadedDefs, runOpts, runControl) {
         // #1193 — the panel's own sweep, reported separately from the frontend's call so the
         // verdict can say which one made the dropdowns current.
         comboRebuiltLocally: comboRebuiltLocally || comboAbandonedAfterRebuild,
-        comboRefreshSkipped:
-          comboApiPresent && comboRebuiltLocally && runOpts?.skipDuplicateComboRefresh === true,
+        comboRefreshSkipped,
         comboWaitMs,
         phase,
         didThrow,
@@ -13342,6 +13350,7 @@ async function validationBanner() {
       nodeDefsRefreshConfirmed = false;
       comboTrustedForQuery = await refreshMissingAssetTrust({
         refreshBudgetMs,
+        runBudgetMs: Math.ceil(refreshBudgetMs / NODE_DEFS_FETCH_SHARE),
         refreshComfyNodeDefs,
         withRefreshTimeout,
         getRefreshInFlight: () => nodeDefRefreshInFlight,
@@ -22286,6 +22295,7 @@ const GRAPH_TOOL_EXECUTORS = {
       // handoff into collectMissingAssets.
       comboTrustedForQuery = await refreshMissingAssetTrust({
         refreshBudgetMs,
+        runBudgetMs: Math.ceil(refreshBudgetMs / NODE_DEFS_FETCH_SHARE),
         refreshComfyNodeDefs,
         withRefreshTimeout,
         getRefreshInFlight: () => nodeDefRefreshInFlight,

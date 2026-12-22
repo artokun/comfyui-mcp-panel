@@ -375,7 +375,7 @@ test("#635: the shipping registerComfyNodeDefs returns its verdict through the p
   );
   assert.match(
     body,
-    /comboRefreshSkipped:\s*comboApiPresent && comboRebuiltLocally && runOpts\?\.skipDuplicateComboRefresh === true,/,
+    /comboRefreshSkipped,\s*comboWaitMs,/,
     "the verdict discloses a skipped duplicate call",
   );
   // #1193 — the disclosure is gated on the sweep having COVERED the graph, never on it
@@ -1190,6 +1190,28 @@ const APP_WITH_GRAPH = {
   registerNodesFromDefs: async () => {},
   refreshComboInNodes: () => new Promise(() => {}),
 };
+
+test("#610: slow legacy downloads skip the second fetch only when every combo was rebuilt", async () => {
+  for (const [ms, sweep, expected] of [
+    [14500, sweepThatCompletes(), 0],
+    [14500, sweepThatFinishesButSkips(), 1],
+    [200, sweepThatCompletes(), 1],
+  ]) {
+    let clock = 0;
+    let calls = 0;
+    const built = buildRegisterComfyNodeDefs({
+      appValue: { ...APP_WITH_GRAPH, refreshComboInNodes: async () => { calls++; } },
+      apiValue: { getNodeDefs: async () => { clock += ms; return { SomeNode: {} }; } },
+      now: () => clock,
+      reapplyDefsToLiveNodes: sweep,
+    });
+    const result = await built.registerComfyNodeDefs(undefined, { runBudgetMs: REFRESH_NODES_RUN_BUDGET_MS });
+    assert.equal(result.refreshed, true);
+    assert.equal(calls, expected);
+    assert.equal(built.getConfirmed(), true);
+    if (!expected) assert.match(result.combo_refresh_note, /skipped/);
+  }
+});
 
 test("#1193: an ABANDONED combo refresh over a completed local rebuild is disclosed, not failed", async () => {
   const timers = virtualTimers();

@@ -6,7 +6,8 @@
 // Extracted the same way _graph-get-errors-harness.mjs extracts its executor: the real
 // function body, run with injected dependencies, so a test observes what SHIPS rather
 // than a re-implementation of it.
-import { PANEL_SRC } from "./_panel-constants.mjs";
+import { GET_ERRORS_REFRESH_CAP_MS, GET_ERRORS_STEP_CAP_MS } from "../../web/js/lib/get-errors-budget.js";
+import { NODE_DEFS_FETCH_SHARE, PANEL_SRC } from "./_panel-constants.mjs";
 import {
   pruneContradictedNodeErrorMaps,
   recordedMissingTypesOnLiveGraph,
@@ -54,6 +55,7 @@ const VALIDATION_BANNER_DEPS = [
   "activeWorkflowRef",
   "hasRawMissingAssetCandidates",
   "GET_ERRORS_REFRESH_CAP_MS",
+  "NODE_DEFS_FETCH_SHARE",
   "GET_ERRORS_STEP_CAP_MS",
   "nodeDefsRefreshConfirmed",
   "refreshMissingAssetTrust",
@@ -98,8 +100,9 @@ export async function runProductionValidationBanner({
     getGraphCtx: () => ({ rootGraph }),
     activeWorkflowRef: () => "wf",
     hasRawMissingAssetCandidates: () => false,
-    GET_ERRORS_REFRESH_CAP_MS: 18000,
-    GET_ERRORS_STEP_CAP_MS: 4000,
+    GET_ERRORS_REFRESH_CAP_MS,
+    NODE_DEFS_FETCH_SHARE,
+    GET_ERRORS_STEP_CAP_MS,
     nodeDefsRefreshConfirmed: false,
     refreshMissingAssetTrust: async () => false,
     refreshComfyNodeDefs: () => {},

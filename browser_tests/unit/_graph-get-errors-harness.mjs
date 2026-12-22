@@ -1,7 +1,8 @@
 // Production-path harness for graph_get_errors. Kept outside a *.test.mjs module so other
 // production-path regressions can drive the shipped executor without importing and running
 // this file's unrelated test cases.
-import { PANEL_SRC } from "./_panel-constants.mjs";
+import { GET_ERRORS_REFRESH_CAP_MS, GET_ERRORS_STEP_CAP_MS } from "../../web/js/lib/get-errors-budget.js";
+import { NODE_DEFS_FETCH_SHARE, PANEL_SRC } from "./_panel-constants.mjs";
 import {
   combineNodeErrorMaps,
   findNodeByScopedId,
@@ -50,6 +51,7 @@ const GRAPH_GET_ERRORS_DEPS = [
   "getErrorsStepBudgetMs",
   "hasRawMissingAssetCandidates",
   "GET_ERRORS_REFRESH_CAP_MS",
+  "NODE_DEFS_FETCH_SHARE",
   "refreshMissingAssetTrust",
   "refreshComfyNodeDefs",
   "withRefreshTimeout",
@@ -141,7 +143,8 @@ export async function runProductionGraphGetErrors({
     monotonicNow,
     getErrorsStepBudgetMs: stepBudget,
     hasRawMissingAssetCandidates,
-    GET_ERRORS_REFRESH_CAP_MS: 18000,
+    GET_ERRORS_REFRESH_CAP_MS,
+    NODE_DEFS_FETCH_SHARE,
     refreshMissingAssetTrust,
     refreshComfyNodeDefs,
     withRefreshTimeout,
@@ -155,7 +158,7 @@ export async function runProductionGraphGetErrors({
     graphCommandBindingBar: () => ({}),
     collectMissingAssets,
     activeWorkflowRef,
-    GET_ERRORS_STEP_CAP_MS: 4000,
+    GET_ERRORS_STEP_CAP_MS,
     filterServerConfirmedInputSubfolderMedia,
     inputAssetServerUsesWindowsPaths,
     scanComboAvailability: scan,

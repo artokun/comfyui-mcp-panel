@@ -16,6 +16,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import { NODE_DEFS_FETCH_SHARE } from "./_panel-constants.mjs";
+import { runProductionGraphGetErrors } from "./_graph-get-errors-harness.mjs";
+import { refreshMissingAssetTrust } from "../../web/js/lib/missing-asset-refresh.js";
 import {
   GET_ERRORS_TOTAL_BUDGET_MS,
   GET_ERRORS_REFRESH_CAP_MS,
@@ -128,4 +131,38 @@ test("graph_get_errors spends the shared budget and the old 4 s constant is gone
     /filterServerConfirmedInputSubfolderMedia\(\s*assets\.media,\s*\(\)\s*=>/,
     "the nested-media probe must RECEIVE the remaining-budget thunk (the default thunk ignores the shared budget)",
   );
+});
+
+test("#610: the inner catalog request gets the scan's remaining allowance, even for a slow server", async () => {
+  for (const remaining of [GET_ERRORS_REFRESH_CAP_MS, 3200]) {
+    const graph = { _nodes: [] };
+    let options;
+    let trusted;
+    let waited;
+    await runProductionGraphGetErrors({
+      graph,
+      rootGraph: graph,
+      lastExecFailure: null,
+      hasRawMissingAssetCandidates: () => true,
+      stepBudget: (_elapsed, cap) => Math.min(cap, remaining),
+      refreshMissingAssetTrust,
+      refreshComfyNodeDefs: async (_defs, opts) => {
+        options = opts;
+        return opts.runBudgetMs * NODE_DEFS_FETCH_SHARE >= 14500;
+      },
+      withRefreshTimeout: async (pending, ms) => {
+        waited = ms;
+        return pending;
+      },
+      collectMissingAssets: (value) => {
+        trusted = value;
+        return { models: [], media: [], nodeTypes: [], nodeCount: 0 };
+      },
+    });
+    assert.equal(waited, remaining);
+    assert.equal(options.force, true);
+    assert.equal(options.skipDuplicateComboRefresh, true);
+    assert.equal(Math.floor(options.runBudgetMs * NODE_DEFS_FETCH_SHARE), remaining);
+    assert.equal(trusted, remaining >= 14500);
+  }
 });

@@ -11,6 +11,7 @@
  */
 export async function refreshMissingAssetTrust({
   refreshBudgetMs,
+  runBudgetMs,
   refreshComfyNodeDefs,
   withRefreshTimeout,
   getRefreshInFlight,
@@ -19,7 +20,14 @@ export async function refreshMissingAssetTrust({
   try {
     if (refreshBudgetMs > 0) {
       comboTrustedForQuery = await withRefreshTimeout(
-        refreshComfyNodeDefs(undefined, { force: true }),
+        refreshComfyNodeDefs(undefined, {
+          force: true,
+          runBudgetMs,
+          // Registration has already rebuilt the choices on every live node
+          // when coverage is complete. Older frontends otherwise fetch the
+          // same catalog a second time, outside this query's remaining wait.
+          skipDuplicateComboRefresh: true,
+        }),
         refreshBudgetMs,
       );
       comboTrustedForQuery = comboTrustedForQuery && getRefreshInFlight() === null;
