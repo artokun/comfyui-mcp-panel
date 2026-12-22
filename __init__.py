@@ -1,6 +1,6 @@
 """ComfyUI Agent Panel — sidebar driven by an autonomous background agent.
 
-This pack ships **no Python nodes**. It does two things:
+This pack ships **no Python nodes**.
 
 1. Serve the sidebar panel JS (``web/js/comfyui-mcp-panel.js``) to the ComfyUI
    frontend via ``WEB_DIRECTORY``.
@@ -9,6 +9,9 @@ This pack ships **no Python nodes**. It does two things:
    panel **orchestrator** is already running, which provider/backend is ready,
    and the ComfyUI URL to target — so the sidebar can show the right onboarding
    state and the exact one-command start line.
+
+3. On SageAttention hosts, route long agent-submitted MiniMax H3 reference
+   video renders through PyTorch attention for the model and video decoder.
 
 The orchestrator itself — ``npx -y comfyui-mcp --panel-orchestrator`` — owns the
 loopback bridge the panel connects to and drives it with a background Agent SDK
@@ -1287,6 +1290,13 @@ def _register_routes():
         return
 
     routes = PromptServer.instance.routes
+
+    try:
+        from .py import h3_attention
+
+        h3_attention.register(PromptServer.instance)
+    except Exception as _e:  # pragma: no cover - support older hosts
+        _log("MiniMax H3 attention guard unavailable: {}".format(_e))
 
     # Same-origin CivitAI proxy for the browser CivitAI modal (bot-gate headers +
     # OAuth live server-side; the browser never sees CivitAI tokens).
