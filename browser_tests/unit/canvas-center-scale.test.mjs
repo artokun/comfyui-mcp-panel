@@ -46,6 +46,7 @@ function run({ canvas, ds }, args) {
     getGraphCtx: () => ({ graph, canvas }),
     resolveNode: () => node,
     normalizeCanvasDsInPlace,
+    cancelPendingCanvasFit: () => {},
   };
   const names = Object.keys(deps);
   const fn = new Function(...names, `const e = {${body[0]}}; return e.graph_canvas;`);
