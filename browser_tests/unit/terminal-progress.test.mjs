@@ -159,3 +159,89 @@ test("#2272 unsupported stores and failed reads leave native progress alone", as
   await check();
   assert.equal(api.dispatchCustomEvent("progress_state", late), false);
 });
+
+function legacyProbe() {
+  const probe = idleProbe();
+  const { store } = probe;
+  delete store.clearActiveJobIfStale;
+  const other = { "2": { prompt_id: "q" } };
+  const state = {
+    activeJobId: "p",
+    nodeProgressStates: late.nodes,
+    nodeProgressStatesByJob: { p: late.nodes, q: other },
+    queuedJobs: { p: { nodes: {} }, q: { nodes: { "2": true } } },
+    _executingNodeProgress: { prompt_id: "p", value: 36 },
+    promptError: "preserve",
+  };
+  Object.defineProperty(store, "activeJobId", { get: () => state.activeJobId });
+  Object.assign(store, {
+    $id: "execution", $state: state,
+    $patch(update) { store.clears++; update(state); },
+  });
+  return { ...probe, state, other };
+}
+
+test("legacy idle recovery retires only the stale job and never signals an outcome", async () => {
+  const { api, store, state, frames, requests, check, other } = legacyProbe();
+  const result = check();
+  assert.equal(requests.length, 1);
+  requests[0].resolve(reply());
+  await result;
+  assert.equal(store.clears, 1);
+  assert.equal(store.activeJobId, null);
+  assert.equal(state._executingNodeProgress, null);
+  assert.deepEqual(state.nodeProgressStates, {});
+  assert.deepEqual(state.nodeProgressStatesByJob, { q: other });
+  assert.deepEqual(state.queuedJobs, { q: { nodes: { "2": true } } });
+  assert.equal(state.promptError, "preserve");
+  assert.deepEqual(frames, []);
+  assert.equal(api.dispatchCustomEvent("progress_state", late), true);
+  api.dispatchCustomEvent("execution_start", job);
+  assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+});
+
+test("legacy idle recovery needs matching progress, a known store and empty queues", async () => {
+  for (const modify of [
+    (s, store) => { store.$id = "other"; },
+    (s, store) => { store.$patch = null; },
+    s => { s._executingNodeProgress = { prompt_id: "q" }; },
+    s => { s.nodeProgressStates = { "2": { prompt_id: "q" } }; },
+    s => { s.nodeProgressStatesByJob.p = { ...s.nodeProgressStates }; },
+    s => { s.nodeProgressStatesByJob = null; },
+    s => { delete s.queuedJobs.p; },
+    s => { s.queuedJobs.p = null; },
+    s => { s.nodeProgressStates = s.nodeProgressStatesByJob.p = { "1": job, "2": { prompt_id: "q" } }; },
+    s => { delete s._executingNodeProgress; },
+  ]) {
+    const { api, state, store, requests, check } = legacyProbe();
+    modify(state, store);
+    const result = check();
+    requests[0]?.resolve(reply());
+    await result;
+    assert.equal(store.clears, 0);
+    assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+  }
+  for (const race of ["start", "progress", "progress_state", "other job", "running", "pending"]) {
+    const { api, state, store, requests, check } = legacyProbe();
+    const result = check();
+    if (race === "start") api.dispatchCustomEvent("execution_start", job);
+    if (race === "progress" || race === "progress_state") api.dispatchCustomEvent(race, late);
+    if (race === "other job") state._executingNodeProgress = { prompt_id: "q" };
+    const queue = { ...empty };
+    if (race === "running") queue.queue_running = [[0, "p"]];
+    if (race === "pending") queue.queue_pending = [[0, "p"]];
+    requests[0].resolve(reply(queue));
+    await result;
+    assert.equal(store.clears, 0, race);
+    assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+  }
+});
+
+test("a native clear that left the job running cannot suppress further progress", async () => {
+  const { api, store, requests, check } = idleProbe();
+  store.clearActiveJobIfStale = () => {};
+  const result = check();
+  requests[0].resolve(reply());
+  await result;
+  assert.equal(api.dispatchCustomEvent("progress_state", late), false);
+});

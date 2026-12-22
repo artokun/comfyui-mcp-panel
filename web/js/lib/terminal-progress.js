@@ -1,7 +1,7 @@
 // ComfyUI's EventTarget runs its execution-store listeners before extensions,
 // even for capture listeners. A late progress frame can reactivate a finished
 // job, or replace the next job's progress. Filter only those frames at the
-// API's websocket dispatch boundary. Leave the native store and title alone.
+// API's websocket dispatch boundary. The frontend owns rendering and titles.
 const installed = new WeakMap();
 const MAX_TERMINALS = 256;
 
@@ -34,6 +34,7 @@ export function guardTerminalProgress(api) {
     if (type === "progress" || type === "progress_state") {
       const id = promptId(detail);
       if (id && terminal.has(id) && belongsToJob(type, detail, id)) return true;
+      state.epoch++;
     } else if (type === "execution_start") {
       state.epoch++;
       terminal.delete(promptId(detail));
@@ -47,6 +48,36 @@ export function guardTerminalProgress(api) {
   installed.set(api, state);
 }
 
+// Frontend 1.43 has a private resetExecutionState but no public clear
+// action. Only touch its Pinia progress fields when all three views of
+// the active job agree. The node map is shared by reference on this API.
+function ownsLegacyProgress(store, id) {
+  if (store.$id !== "execution" || typeof store.$patch !== "function" ||
+      store.clearActiveJobIfStale !== undefined) return false;
+  const s = store.$state;
+  if (s?.activeJobId !== id) return false;
+  for (const jobs of [s.queuedJobs, s.nodeProgressStatesByJob]) {
+    if (!jobs || typeof jobs !== "object" || Array.isArray(jobs) || !Object.hasOwn(jobs, id)) return false;
+  }
+  if (!s.queuedJobs[id]?.nodes || typeof s.queuedJobs[id].nodes !== "object") return false;
+  const nodes = s.nodeProgressStates;
+  if (s.nodeProgressStatesByJob[id] !== nodes || !belongsToJob("progress_state", { nodes }, id)) return false;
+  return s._executingNodeProgress === null || promptId(s._executingNodeProgress) === id;
+}
+
+function clearLegacyProgress(store, id) {
+  store.$patch(s => {
+    if (s !== store.$state || !ownsLegacyProgress(store, id)) return;
+    const byJob = { ...s.nodeProgressStatesByJob };
+    delete byJob[id];
+    s.nodeProgressStates = {};
+    s.nodeProgressStatesByJob = byJob;
+    s._executingNodeProgress = null;
+    delete s.queuedJobs[id];
+    s.activeJobId = null;
+  });
+}
+
 // A panel bridge reconnect does not fire ComfyUI's own socket reconnect
 // handler. If the browser missed the terminal frame, ask the same execution
 // store to retire the stale badge. This proves idleness only, never an
@@ -57,18 +88,22 @@ export async function reconcileIdleProgress(api, getStore) {
     if (!state || typeof api.fetchApi !== "function") return;
     const store = getStore();
     const id = store?.activeJobId;
-    if (typeof id !== "string" || !id.trim() || typeof store.clearActiveJobIfStale !== "function") return;
+    if (typeof id !== "string" || !id.trim()) return;
+    const nativeClear = store.clearActiveJobIfStale;
+    if (typeof nativeClear !== "function" && !ownsLegacyProgress(store, id)) return;
     const epoch = ++state.epoch;
     const response = await api.fetchApi("/queue", { cache: "no-store", signal: AbortSignal.timeout(6000) });
     if (!response?.ok) return;
     const queue = await response.json();
     if (!Array.isArray(queue?.queue_running) || queue.queue_running.length ||
         !Array.isArray(queue?.queue_pending) || queue.queue_pending.length) return;
-    // A later probe, start (even with a reused id), socket replacement or
+    // A later probe, start (even with a reused id), progress frame, socket replacement or
     // foreground change invalidates the snapshot.
     if (epoch !== state.epoch || getStore() !== store || store.activeJobId !== id) return;
-    store.clearActiveJobIfStale(new Set());
-    rememberTerminal(state.terminal, id);
+    if (store.clearActiveJobIfStale !== nativeClear) return;
+    if (typeof nativeClear === "function") store.clearActiveJobIfStale(new Set());
+    else if (ownsLegacyProgress(store, id)) clearLegacyProgress(store, id);
+    if (epoch === state.epoch && store.activeJobId === null) rememberTerminal(state.terminal, id);
   } catch {
     // No queue proof or no compatible store. Keep native progress intact.
   }
