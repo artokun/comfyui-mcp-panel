@@ -42,14 +42,21 @@ test('#1716 deferred text waits through pending jobs and respects a newer edit',
         queue_pending: state === 'pending' ? [job] : []
       } })
     })
+    const receipts: string[] = []
+    const statuses = async () => {
+      const rows = (await ok('workflow_list')).deferred_widget_receipts
+      return receipts.map(id => rows.find((r: any) => r.receipt === id)?.status)
+    }
     for (const [node_id, widget, value] of [
       [directory, 'value', 'folder-beta'], [edited, 'value', 'unused'], [prompt, 'text', 'updated prompt']
     ]) {
       const receipt = await ok('graph_set_widget', {
         node_id, widget, value, expected_value: '', defer_until_idle: true
       })
+      receipts.push(receipt.receipt)
       expect(receipt).toMatchObject({ deferred: true, status: 'waiting_for_queue_idle' })
     }
+    expect(await statuses()).toEqual(Array(3).fill('waiting_for_queue_idle'))
     expect(await values()).toEqual(['', '', ''])
     await page.evaluate(id => {
       (window as any).app.rootGraph.getNodeById(id).widgets[0].value = 'manual'
@@ -59,7 +66,8 @@ test('#1716 deferred text waits through pending jobs and respects a newer edit',
     expect(await values()).toEqual(['', 'manual', ''])
     state = 'idle'
     const expected = ['folder-beta', 'manual', 'updated prompt']
-    await expect.poll(values).toEqual(expected)
+    await expect.poll(statuses).toEqual(['applied', 'refused', 'applied'])
+    expect(await values()).toEqual(expected)
 
     await ok('workflow_save')
     const file = await page.evaluate(async name => {
@@ -72,3 +80,84 @@ test('#1716 deferred text waits through pending jobs and respects a newer edit',
     await deleteSavedWorkflow(page, name)
   }
 })
+
+// Two visible prompts backed by one shared node. The host values must stay
+// independent of each other and of the value inside the definition.
+function sharedPrompts() {
+  const type = 'fc546aa2-1b99-4d96-bc9c-0d4522d08aff'
+  const slot = { name: 'text', type: 'STRING', widget: { name: 'text' } }
+  const host = (id: number, text: string) => ({
+    id, type, pos: [id * 400, 0], size: [350, 300], flags: {}, order: id, mode: 0,
+    inputs: [{ ...slot, link: null }], outputs: [], widgets_values: [text],
+    properties: { proxyWidgets: [['3', 'text']] }
+  })
+  return {
+    version: 0.4, last_node_id: 3, last_link_id: 1, links: [], groups: [], config: {}, extra: {},
+    nodes: [host(1, 'selected'), host(2, 'sibling')],
+    definitions: { subgraphs: [{
+      id: type, name: 'Prompt', version: 1, revision: 0, config: {}, extra: {},
+      state: { lastGroupId: 0, lastNodeId: 3, lastLinkId: 1, lastRerouteId: 0 },
+      inputNode: { id: -10, bounding: [-300, 0, 150, 100] },
+      outputNode: { id: -20, bounding: [450, 0, 150, 100] },
+      inputs: [{ id: '05a46dc7-e050-4eae-a3c0-473c686408ad', name: 'text', type: 'STRING', linkIds: [1], pos: [0, 0] }],
+      links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 3, target_slot: 1, type: 'STRING' }],
+      outputs: [], groups: [], widgets: [],
+      nodes: [{
+        id: 3, type: 'CLIPTextEncode', pos: [0, 0], size: [300, 200], flags: {}, order: 0, mode: 0,
+        inputs: [{ name: 'clip', type: 'CLIP', link: null }, { ...slot, link: 1 }],
+        outputs: [{ name: 'CONDITIONING', type: 'CONDITIONING', links: null }],
+        properties: {}, widgets_values: ['shared']
+      }]
+    }] }
+  }
+}
+
+for (const changed of [false, true]) {
+  test('#1716 deferred subgraph prompt ' + (changed ? 'refuses a new hook' : 'edits just one copy'), async ({
+    page, panel, mockBridge, context
+  }) => {
+    await routeWorktreeSource(context)
+    await panel.goto()
+    await panel.setBridgeUrl(mockBridge.url)
+    await panel.openSidebar()
+    await panel.connect()
+    const workflow_uuid = await claimFreshCanvas(page, mockBridge)
+    const ok = async (cmd: string, args = {}) => {
+      const reply = await mockBridge.command(cmd, { workflow_uuid, ...args })
+      expect(reply.ok, reply.error).toBe(true)
+      return reply.result
+    }
+    await ok('graph_load', { graph: sharedPrompts() })
+    const query = await ok('graph_query', { ids: [1], fields: 'detail', limit: 1 })
+    const host = query.nodes[0]
+    expect(host.widgets.text).toBe('selected')
+    let busy = true
+    await page.route(/\/queue(?:\?.*)?$/, async route => {
+      await route.fulfill({ json: { queue_running: busy ? [[1, 'probe', {}, {}, []]] : [], queue_pending: [] } })
+    })
+    const receipt = await ok('graph_set_widget', {
+      node_id: 1, widget: 'text', value: 'new', expected_value: 'selected', defer_until_idle: true,
+      expected_node_type: host.type, expected_node_identity: host.node_identity,
+      expected_scope: { ...query.viewing, owner_node_id: '1' }
+    })
+    expect(receipt.deferred).toBe(true)
+    const texts = () => page.evaluate(() => {
+      const g = (window as any).app.rootGraph
+      const first = g.getNodeById(1)
+      return [first, g.getNodeById(2), first.subgraph.getNodeById(3)].map(n => n.widgets[0].value)
+    })
+    expect(await texts()).toEqual(['selected', 'sibling', 'shared'])
+    if (changed) {
+      await page.evaluate(() => {
+        const g = (window as any).app.rootGraph
+        g.getNodeById(1).subgraph.getNodeById(3).widgets[0].afterQueued = () => {}
+      })
+    }
+    busy = false
+    await expect.poll(async () => {
+      const rows = (await ok('workflow_list')).deferred_widget_receipts
+      return rows.find((row: any) => row.receipt === receipt.receipt)?.status
+    }).toBe(changed ? 'refused' : 'applied')
+    expect(await texts()).toEqual([changed ? 'selected' : 'new', 'sibling', 'shared'])
+  })
+}

@@ -650,3 +650,61 @@ test("#1716 closing or expiring a receipt during target lookup prevents a late w
     edits.close();
   }
 });
+
+test("#1716 recent outcomes are bounded, separate across queues, and contain no edit data", async () => {
+  const timers = [];
+  const makeQueue = () => createDeferredWidgetEditQueue({
+    now: () => 5,
+    readQueue: async () => ({ queue_running: [], queue_pending: [] }),
+    setTimer: (fn) => timers.push(fn),
+    clearTimer() {},
+  });
+  const edit = {
+    node_id: 42, widget: "private", expected_value: "old", value: "secret",
+    readCurrent: () => ({ ok: true, value: "old" }),
+    apply: () => ({ value: "secret" }),
+  };
+  const queue = makeQueue();
+  const first = queue.enqueue(edit);
+  const other = makeQueue();
+  assert.notEqual(other.enqueue(edit).receipt, first.receipt);
+  other.close();
+  const ids = Array.from({ length: 31 }, () => queue.enqueue(edit).receipt);
+  const last = queue.enqueue({ ...edit, apply() { throw new Error("secret"); } });
+  timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(queue.pending(), 0);
+  assert.deepEqual(queue.receipts(), [
+    ...ids.map(receipt => ({ receipt, status: "applied" })),
+    { receipt: last.receipt, status: "unknown" },
+  ]);
+  queue.close();
+});
+
+test("#1716 a queue closing or timing out during schema lookup cannot authorize a late write", async () => {
+  for (const expiry of [true, false]) {
+    const timers = [];
+    let now = 0;
+    let writes = 0;
+    const queue = createDeferredWidgetEditQueue({
+      readQueue: async () => ({ queue_running: [], queue_pending: [] }),
+      setTimer: (fn) => timers.push(fn),
+      clearTimer() {},
+      now: () => now, maxWaitMs: 10,
+    });
+    const { receipt } = queue.enqueue({
+      node_id: 1, widget: "text", expected_value: "old", value: "new",
+      readCurrent: () => ({ ok: true, value: "old" }),
+      async apply(stillPending) {
+        await Promise.resolve();
+        if (expiry) now = 10;
+        else queue.close();
+        if (stillPending()) writes++;
+      },
+    });
+    timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 0);
+    assert.deepEqual(queue.receipts(), [{ receipt, status: expiry ? "expired" : "unknown" }]);
+  }
+});

@@ -54,6 +54,17 @@ export function createDeferredWidgetEditQueue({
   if (typeof readQueue !== "function") throw new TypeError("readQueue is required");
 
   const entries = new Map();
+  // Only status and opaque id leave this queue. Keep no prompt, failure
+  // text, node reference, or completion payload after settlement.
+  const recent = new Map();
+  function record(receipt, status) {
+    recent.delete(receipt);
+    recent.set(receipt, status);
+    if (recent.size > 32) recent.delete(recent.keys().next().value);
+  }
+  // Different panels can accept their first edit in the same millisecond.
+  const queueId = globalThis.crypto?.randomUUID?.() ??
+    Array.from(globalThis.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, "0")).join("");
   let sequence = 0;
   let timer = null;
   let closed = false;
@@ -61,11 +72,12 @@ export function createDeferredWidgetEditQueue({
 
   function receiptId() {
     sequence += 1;
-    return `widget-edit-${now()}-${sequence}`;
+    return `widget-edit-${queueId}-${sequence}`;
   }
 
   function settle(entry, outcome) {
     if (!entry || !entries.delete(entry.receipt)) return;
+    record(entry.receipt, outcome.status === "failed" ? "unknown" : outcome.status);
     entry.status = outcome.status;
     entry.outcome = outcome;
     try {
@@ -137,7 +149,11 @@ export function createDeferredWidgetEditQueue({
         continue;
       }
       try {
-        const result = await entry.apply();
+        entry.status = "applying";
+        record(entry.receipt, "applying");
+        // The writer may wait for widget schemas. Give it a synchronous
+        // cancellation check at the mutation boundary, after those awaits.
+        const result = await entry.apply(() => pending(entry));
         settle(entry, { status: "applied", result });
       } catch (error) {
         settle(entry, {
@@ -187,6 +203,7 @@ export function createDeferredWidgetEditQueue({
       throw new TypeError("deferred widget edits require readCurrent and apply callbacks");
     }
     const receipt = receiptId();
+    record(receipt, "waiting_for_queue_idle");
     entries.set(receipt, {
       receipt,
       node_id,
@@ -209,7 +226,7 @@ export function createDeferredWidgetEditQueue({
       timer = null;
     }
     for (const entry of [...entries.values()]) {
-      settle(entry, { status: "refused", error: reason });
+      settle(entry, { status: entry.status === "applying" ? "unknown" : "refused", error: reason });
     }
   }
 
@@ -217,5 +234,6 @@ export function createDeferredWidgetEditQueue({
     enqueue,
     close,
     pending: () => entries.size,
+    receipts: () => Array.from(recent, ([receipt, status]) => ({ receipt, status })),
   };
 }
