@@ -5612,3 +5612,58 @@ test("#2071 a scoped POST can still report rejection after the argument-shape sl
   assert.deepEqual(errors, ["validation failed"]);
   assert.equal(promptCallCount(server), 1);
 });
+
+test("a delayed full response recovers only its own receipt and never changes server queue order", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent = [];
+  const ids = [];
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const api = {
+    queuePrompt(number) {
+      return this.fetchApi(...promptPost(frontendBody({ number })));
+    },
+    fetchApi: async (route, options) => {
+      if (isPromptPostCall(route, options)) {
+        const body = JSON.parse(options.body);
+        sent.push(body);
+        return body.extra_data ? held : jsonResponse(200, { prompt_id: "manual" });
+      }
+      if (route === "/queue") return jsonResponse(200, {
+        queue_pending: [[3, "manual", OUR_OUTPUT, {}]],
+        queue_running: [[2, "agent", OUR_OUTPUT, sent[0].extra_data]],
+      });
+      return jsonResponse(200, {});
+    },
+  };
+  const wrap = createRunFetchInterceptor({ apiTarget: api, origFetchApi: api.fetchApi, onPromptId: id => ids.push(id) });
+  const original = api.queuePrompt(wrap.queueMark);
+  const result = wrap.waitForQueue(original.then(value => ({ value })), {});
+  await api.queuePrompt(0);
+  assert.deepEqual(ids, []);
+  assert.deepEqual(sent[1], frontendBody({ number: 0 }));
+  assert.equal(sent[0].number, undefined);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await result, { value: true });
+  assert.deepEqual(ids, ["agent"]);
+  wrap.release({});
+  const actual = jsonResponse(200, { prompt_id: "agent" });
+  release(actual);
+  assert.equal(await original, actual);
+  assert.deepEqual(ids, ["agent"]);
+  assert.equal(sent.length, 2);
+});
+
+test("a released full queue drops its local mark even when the post arrives after the handoff", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const server = makeServer();
+  const api = { queuePrompt() {}, fetchApi: server };
+  const ids = [];
+  const wrap = createRunFetchInterceptor({ apiTarget: api, origFetchApi: server, onPromptId: id => ids.push(id) });
+  const app = { queueItems: [{ number: wrap.queueMark }] };
+  wrap.release(app);
+  t.mock.timers.tick(60000);
+  await api.fetchApi(...promptPost(frontendBody({ number: wrap.queueMark })));
+  assert.deepEqual(JSON.parse(server.calls[0].options.body), frontendBody({ number: 0 }));
+  assert.deepEqual(ids, []);
+});

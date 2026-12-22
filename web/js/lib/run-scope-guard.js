@@ -34,7 +34,7 @@ import { controlAfterGenerateEntries } from "./control-after-generate.js";
 // own header), so there is not one.
 import { withTimeout } from "./bounded-step.js";
 import { scrubSecretShapedText } from "./http-failure.js";
-import { installQueuePromptScopeAdapter } from "./queue-prompt-scope-adapter.js";
+import { installQueuePromptScopeAdapter, queueItemsOf } from "./queue-prompt-scope-adapter.js";
 // #2203 — a thrown /prompt fetch can still have been accepted. Stamp a client
 // dispatch id onto extra_data and reconcile it against /queue + /history.
 import {
@@ -1803,12 +1803,10 @@ async function classifyRunResponse(res, { onRejection, onPromptId, onAcceptedNod
 }
 
 /**
- * The api.fetchApi replacement graph_run installs around an UNSCOPED run — the
- * historical #358/#370 capture wrap, byte-identical in behavior: app.queuePrompt
- * SWALLOWS a synchronous top-level rejection (dialog, then discarded — it never
- * lands on lastNodeErrors), so the raw non-200 /prompt body is the only place
- * that error exists; and EVERY accepted prompt_id is captured for the recovery
- * ledger. Installed only for the duration of the queuePrompt call.
+ * Capture full-run receipts and rejections swallowed by app.queuePrompt
+ * (#358/#370). Native frontends can also submit a manual prompt during this
+ * call, so route only the panel's queue number to this interceptor. Strip
+ * it before sending, preserving the server's normal queue priority.
  *
  * #1565 — IT ALSO COUNTS WHAT LEFT. `interceptor.state` is live:
  *   - `posted`   /prompt requests this run handed to the network, ever;
@@ -1822,6 +1820,8 @@ async function classifyRunResponse(res, { onRejection, onPromptId, onAcceptedNod
  * it is the only place that can answer it from observation rather than assumption.
  */
 export function createRunFetchInterceptor({
+  apiTarget = null,
+  batch = 1,
   origFetchApi,
   onRejection = null,
   onPromptId = null,
@@ -1833,6 +1833,18 @@ export function createRunFetchInterceptor({
   recoverDelayMs = undefined,
 } = {}) {
   const state = { posted: 0, inFlight: 0, missingPromptIds: 0 };
+  // Native queues copy the first argument into the wire body. Keep
+  // this run separate even from a manual submission of the same workflow.
+  const layer = typeof apiTarget?.queuePrompt === "function"
+    ? runFetchLayer(apiTarget, origFetchApi)
+    : null;
+  const queueMark = layer ? newScopedQueueMark() : 0;
+  const watch = layer ? createPendingPromptWatch(layer.forward) : null;
+  const ids = new Set();
+  let confirm;
+  const confirmedWhilePending = new Promise(resolve => { confirm = resolve; });
+  let finish;
+  const received = new Promise(resolve => { finish = resolve; });
   const interceptor = async function runFetchInterceptor(route, options) {
     // Classified BEFORE the request leaves, because that is the only moment at which
     // "this one is ours to count" can still be decided. Guarded: reading `options`
@@ -1857,7 +1869,21 @@ export function createRunFetchInterceptor({
         forwardOptions = options;
       }
     }
+    let accepted = false;
+    const capture = id => {
+      if (accepted) return;
+      accepted = true;
+      stopWatching?.();
+      ids.add(id);
+      onPromptId?.(id);
+    };
+    const stopWatching = dispatchId && watch ? watch(dispatchId, id => {
+      capture(id);
+      if (ids.size === batch && state.posted === batch) confirm({ value: true });
+    }) : null;
     const recoverLostReceipt = async () => {
+      stopWatching?.();
+      if (accepted) return true;
       if (!dispatchId) return false;
       const recovered = await recoverPromptIdAfterDispatch({
         fetchApi: origFetchApi,
@@ -1866,7 +1892,7 @@ export function createRunFetchInterceptor({
       });
       if (recovered.status !== "recovered") return false;
       try {
-        onPromptId?.(recovered.promptId);
+        capture(recovered.promptId);
       } catch {
         /* capture must not hide the original fetch outcome */
       }
@@ -1874,20 +1900,16 @@ export function createRunFetchInterceptor({
     };
     try {
       const res = await origFetchApi(route, forwardOptions);
-      if (isPost) {
+      if (isPost && !accepted) {
         if (res) {
-          let captured = false;
           let rejected = false;
           let missingReceipt = false;
           await captureRunResponse(res, {
             onRejection: (r) => {
               rejected = true;
-              onRejection?.(r);
+              if (!accepted) onRejection?.(r);
             },
-            onPromptId: (p) => {
-              captured = true;
-              onPromptId?.(p);
-            },
+            onPromptId: capture,
             onAcceptedNodeErrors,
             // Do NOT bank the increment here: recovery has not run yet. A receipt
             // that is missing from the RESPONSE but recovered from the queue is an
@@ -1898,11 +1920,11 @@ export function createRunFetchInterceptor({
               missingReceipt = true;
             },
           });
-          if (!captured && !rejected) {
+          if (!accepted && !rejected) {
             const recovered = await recoverLostReceipt();
             if (recovered) missingReceipt = false;
           }
-          if (missingReceipt) state.missingPromptIds++;
+          if (missingReceipt && !accepted) state.missingPromptIds++;
         } else {
           const recovered = await recoverLostReceipt();
           if (!recovered) state.missingPromptIds++;
@@ -1913,10 +1935,51 @@ export function createRunFetchInterceptor({
       if (isPost) await recoverLostReceipt();
       throw err;
     } finally {
-      if (isPost) state.inFlight--;
+      stopWatching?.();
+      if (isPost) {
+        state.inFlight--;
+        if (!accepted || (state.posted >= batch && !state.inFlight)) finish();
+      }
     }
   };
   interceptor.state = state;
+  interceptor.queueMark = queueMark;
+  if (layer) {
+    // Remove our internal number BEFORE dispatch. ComfyUI must choose
+    // normal FIFO priorities, including for a late post from a busy queue.
+    layer.guards.set(queueMark, (route, options) => interceptor(route, unmarkFullRun(options)));
+    const stillQueued = app => {
+      try {
+        return queueItemsOf(app)?.some(item => item?.number === queueMark) ?? false;
+      } catch {
+        return false;
+      }
+    };
+    // A busy frontend returns false immediately, leaving our item in the
+    // local queue. Observe that item inside the existing command budget.
+    interceptor.waitForQueue = (submission, app) => Promise.race([
+      submission.then(result => {
+        if ("error" in result || (!state.inFlight && !stillQueued(app))) return result;
+        return received.then(() => result);
+      }),
+      confirmedWhilePending,
+    ]);
+    interceptor.release = app => {
+      const detach = () => layer.guards.set(queueMark, layer.lateFullRun);
+      if (state.posted >= batch || (!state.inFlight && !stillQueued(app))) {
+        detach();
+        return;
+      }
+      // After a command timeout the queued item may still be submitted.
+      // Keep only its mark armed during the late receipt handoff.
+      const timer = setTimeout(detach, 60_000);
+      timer?.unref?.();
+      received.then(() => {
+        clearTimeout(timer);
+        detach();
+      });
+    };
+  }
   return interceptor;
 }
 
@@ -2360,7 +2423,7 @@ export function createScopedRunGuard({
  * @returns {{accessible: boolean, removed: number}}
  */
 export function cancelPendingScopedQueueItem(app, { runTag, queueMark } = {}) {
-  const items = app?.queueItems;
+  const items = queueItemsOf(app);
   if (!Array.isArray(items)) return { accessible: false, removed: 0 };
   let removed = 0;
   for (let i = items.length - 1; i >= 0; i--) {
@@ -2398,13 +2461,8 @@ export function cancelPendingScopedQueueItem(app, { runTag, queueMark } = {}) {
 export function withScopedQueueItemTargets(app, { queueMark, execIds } = {}, invoke) {
   const expected = (execIds ?? []).map(String);
   const run = typeof invoke === "function" ? invoke : () => {};
-  let items;
-  try {
-    items = app?.queueItems;
-  } catch {
-    return run();
-  }
-  if (!Array.isArray(items) || typeof items.push !== "function" || !expected.length) {
+  const items = queueItemsOf(app);
+  if (!items || typeof items.push !== "function" || !expected.length) {
     return run();
   }
 
@@ -2572,17 +2630,24 @@ export function sameGraphStampRevision(a, b) {
 // for every previous run. Eventually even unrelated reads overflowed the stack.
 // Look up our own hook by identity. If an extension wraps it, install above
 // the extension so its handler and any guards it captured stay in the path.
-const scopedFetchLayers = new WeakMap();
+const runFetchLayers = new WeakMap();
 
-function scopedFetchLayer(api, fallback) {
+function unmarkFullRun(options) {
+  const body = JSON.parse(options.body);
+  delete body.number;
+  return { ...options, body: JSON.stringify(body) };
+}
+
+function runFetchLayer(api, fallback) {
   const current = api.fetchApi;
-  const existing = scopedFetchLayers.get(current);
+  const existing = runFetchLayers.get(current);
   if (existing?.api === api) return existing;
 
   const forward = typeof current === "function"
     ? (...args) => rawApply(current, api, args)
     : fallback;
-  // Missing = foreign, function = in flight, null = closed for this page.
+  // Missing means foreign. Closed scoped marks refuse late posts (null).
+  // Closed full marks share one handler that restores the normal priority.
   const guards = new Map();
   const fetchApi = async (route, options) => {
     if (isPromptPost(route, options)) {
@@ -2592,8 +2657,11 @@ function scopedFetchLayer(api, fallback) {
     }
     return passThroughFetch(forward, route, options);
   };
-  const layer = { api, forward, guards };
-  scopedFetchLayers.set(fetchApi, layer);
+  // One passthrough per layer. Never retain a completed command's
+  // interceptor or its graph to handle a delayed full-queue submission.
+  const lateFullRun = (route, options) => passThroughFetch(forward, route, unmarkFullRun(options));
+  const layer = { api, forward, guards, lateFullRun };
+  runFetchLayers.set(fetchApi, layer);
   api.fetchApi = fetchApi;
   return layer;
 }
@@ -2810,7 +2878,7 @@ export async function dispatchScopedRun({
     const isLastAttempt = attemptIndex === attempts.length - 1;
     dropped = null;
     let retireGuard = false;
-    const layer = scopedFetchLayer(apiTarget, origFetchApi);
+    const layer = runFetchLayer(apiTarget, origFetchApi);
     if (layer.guards.has(mark)) {
       return {
         outcome: "unverifiable",
