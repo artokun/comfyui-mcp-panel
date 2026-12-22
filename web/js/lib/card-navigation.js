@@ -78,7 +78,9 @@ export function createCardNavigator(readView, commands) {
           return;
         }
         case "select_nodes": return commands.graph_select_nodes({ node_ids: ids });
-        case "fit": return commands.graph_canvas({ action: "fit" });
+        // Older frontends cannot cancel an in-flight fit. Its final frames
+        // would overwrite a following zoom or move an unrelated subgraph.
+        case "fit": return commands.graph_canvas({ action: "fit", animate: false });
         case "zoom": return commands.graph_canvas({ action: "zoom", scale: action.scale });
         case "enter_subgraph": return commands.graph_enter_subgraph({ node_id: action.node_id });
       }

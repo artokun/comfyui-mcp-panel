@@ -62,6 +62,8 @@ test("only the original live card can navigate, even when a node id is reused", 
   const select = bind(rec, false, { kind: "select_nodes", node_ids: [13, 14] });
   const enter = bind(rec, false, { kind: "enter_subgraph", node_id: 13 });
   const fit = bind(rec, false, { kind: "fit" });
+  fit();
+  assert.deepEqual(calls.pop(), { action: "fit", animate: false });
   view.workflow = "b";
   assert.throws(jump);
   assert.throws(fit);

@@ -22,7 +22,7 @@ import { normalizeCanvasDsInPlace } from "../../web/js/lib/canvas-ds.js";
 
 const src = readFileSync(
   fileURLToPath(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url)), "utf8");
-const body = src.match(/\n {2}graph_canvas\(\{ action, node_id, dx, dy, scale \}\) \{[\s\S]*?\n {2}\},/);
+const body = src.match(/\n {2}graph_canvas\(\{[^}]+\}\) \{[\s\S]*?\n {2}\},/);
 assert.ok(body, "could not locate graph_canvas");
 
 function makeCanvas({ scale = 1, centerOnNode = true } = {}) {
