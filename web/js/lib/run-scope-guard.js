@@ -2050,8 +2050,10 @@ export function createScopedRunGuard({
       // Unavailable evidence cannot authorize a filtered POST.
     }
   };
-  const matchesFilteredBranch = bodyText => {
+  const matchesFilteredBranch = (bodyText, scope) => {
     if (!beforeFilter || !contentCanon || !expected.length) return false;
+    if (!scope.targets || !sameSet(scope.targets, expected)) return false;
+    if (!scope.raw.every(id => typeof id === "string" || Number.isSafeInteger(id))) return false;
     try {
       const full = JSON.parse(beforeFilter);
       const posted = JSON.parse(bodyText)?.prompt;
@@ -2065,7 +2067,8 @@ export function createScopedRunGuard({
       if (!keep || keep.size >= Object.keys(full).length || keep.size !== Object.keys(posted).length) return false;
       for (const id of keep) {
         const node = full[id];
-        if (!node?.class_type || !node.inputs || typeof node.inputs !== "object" || Array.isArray(node.inputs)) return false;
+        if (typeof node?.class_type !== "string" || !node.class_type) return false;
+        if (!node.inputs || typeof node.inputs !== "object" || Array.isArray(node.inputs)) return false;
         if (!Object.hasOwn(posted, id) || JSON.stringify(posted[id]) !== JSON.stringify(node)) return false;
       }
       return true;
@@ -2149,7 +2152,7 @@ export function createScopedRunGuard({
     const contentOk =
       contentHash &&
       (promptContentHashFromBody(options?.body, volatileInputs) === contentHash ||
-        (targets && sameSet(targets, expected) && matchesFilteredBranch(options?.body))) &&
+        matchesFilteredBranch(options?.body, scopeRead)) &&
       (!matchesWiring || matchesWiring());
     // SCOPE REPAIR — only for a body already attributed to THIS run (mark +
     // content hash), only when no usable scope is present (absent / empty /

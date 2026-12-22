@@ -5725,6 +5725,10 @@ for (const [name, options] of Object.entries({
   "a foreign node is present": { after: o => { o["20"] = { class_type: "SaveImage", inputs: {} }; } },
   "a partial unrelated branch remains": { after: o => { o["3"] = { class_type: "EmptyImage", inputs: { width: 128 } }; } },
   "scope points elsewhere": { targets: ["9"] },
+  "scope is empty": { targets: [] },
+  "scope is nested": { targets: [["14"]] },
+  "scope is duplicated": { targets: ["14", "14"] },
+  "one observation cannot verify a batch": { batch: 2 },
   "the API boundary was bypassed": { noApi: true },
 })) {
   test("#1331 filtering cannot hide drift when " + name, async () => {
