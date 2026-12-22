@@ -693,6 +693,7 @@ import {
   connectCollateralBullets,
   connectCollateralWarning,
 } from "./lib/connect-verify.js";
+import { withStableSwitchInput } from "./lib/impact-switch-input.js";
 import {
   isDynamicPrefixSlotName,
   captureNamedSlotLinks,
@@ -18555,7 +18556,7 @@ const GRAPH_TOOL_EXECUTORS = {
     let link;
     let connectErr = null;
     try {
-      link = origin["connect"](outIdx, target, inIdx);
+      link = withStableSwitchInput(target, inIdx, () => origin["connect"](outIdx, target, inIdx));
     } catch (err) {
       // #1272 — do NOT let this escape. LiteGraph's connectSlots writes
       // graph._links, output.links and input.link and only THEN runs the nodes'
@@ -18965,7 +18966,7 @@ const GRAPH_TOOL_EXECUTORS = {
     let mutationErr = null;
     graph.beforeChange();
     try {
-      node.disconnectInput(inIdx);
+      withStableSwitchInput(node, inIdx, () => node.disconnectInput(inIdx));
     } catch (err) {
       mutationErr = err;
     }

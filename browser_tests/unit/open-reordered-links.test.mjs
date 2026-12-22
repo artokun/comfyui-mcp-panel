@@ -52,6 +52,27 @@ test("#2501 an observed open can reorder intact link tuples and rebuild default 
   }
 });
 
+test("only the empty PreviewImage widget pair may disappear alongside reordered links", () => {
+  const state = workflow();
+  state.nodes.push({ id: 3, type: "PreviewImage", widgets_values: [], widgets_values_named: {} });
+  const actual = structuredClone(state);
+  actual.links.reverse();
+  delete actual.nodes[2].widgets_values;
+  delete actual.nodes[2].widgets_values_named;
+  assert.equal(proof(state, actual, true).linksReordered, true);
+  assert.equal(proof(actual, state, true).linksReordered, true);
+  assert.equal(proof(state, actual, false).normalizedOnly, false);
+  assert.equal(graphRootMatchesState({ state, rootGraph: { serialize: () => actual } }), false);
+  for (const patch of [{ widgets_values: [0] }, { widgets_values_named: { preview: false } },
+    { widgets_values_named: [] }, { widgets_values: null }, { mode: 4 }]) {
+    const changed = structuredClone(state);
+    Object.assign(changed.nodes[2], patch);
+    assert.equal(proof(changed, actual, true).normalizedOnly, false);
+  }
+  state.nodes[2].type = actual.nodes[2].type = "OtherPreview";
+  assert.equal(proof(state, actual, true).normalizedOnly, false);
+});
+
 for (const [name, edit] of Object.entries({
   endpoint: g => { g.links[0][3] = 1; },
   slot: g => { g.links[0][4] = 0; },

@@ -27,6 +27,7 @@
  * stayed green against the unfixed call site, which is the defect this file exists
  * to avoid.
  */
+import { withStableSwitchInput } from "../../web/js/lib/impact-switch-input.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -171,6 +172,7 @@ function buildExecutors(graph, canvas = {}) {
     "snapshotGraphState",
     "snapshotInputSlotLinks",
     "snapshotInputSlotNames",
+    "withStableSwitchInput",
     "verifyConnect",
     "connectCollateralBullets",
     "connectCollateralWarning",
@@ -222,6 +224,7 @@ return GRAPH_TOOL_EXECUTORS;`,
     snapshotGraphState,
     snapshotInputSlotLinks,
     snapshotInputSlotNames,
+    withStableSwitchInput,
     verifyConnect,
     connectCollateralBullets,
     connectCollateralWarning,
@@ -415,6 +418,75 @@ function nodeToNodeFixture(afterWrite) {
   const dst = mkNode(graph, 143, [{ name: "input1", type: "IMAGE", link: null }], []);
   attachConnect(src, afterWrite);
   return { graph, src, dst, executors: buildExecutors(graph) };
+}
+
+test("only the edited ImpactSwitch socket is held, even when an unrelated hook throws", () => {
+  const calls = [];
+  const proto = { onConnectionsChange(dir, slot) {
+    calls.push([dir, slot]);
+    if (dir === 2) throw new Error("real output error");
+  } };
+  const node = Object.assign(Object.create(proto), {
+    type: "ImpactSwitch", id: "14",
+    inputs: [{ name: "input1", link: null }, { name: "input2", link: null }],
+  });
+  const send = (dir, slot, id = 14) =>
+    node.onConnectionsChange(dir, slot, true, { target_id: id, target_slot: slot });
+  assert.throws(() => withStableSwitchInput(node, 0, () => {
+    send(1, 0);
+    send(1, 1);
+    send(1, 0, 15);
+    send(2, 0);
+  }), /real output error/);
+  assert.equal(Object.hasOwn(node, "onConnectionsChange"), false);
+  assert.deepEqual(calls, [[1, 1], [1, 0], [2, 0]]);
+  withStableSwitchInput(node, 1, () => send(1, 1));
+  assert.equal(calls.length, 4, "the last empty input still grows a new branch");
+});
+
+for (const slot of [0, 3]) {
+  test(`ImpactSwitch replacement preserves the branch after input${slot === 0 ? 1 : 2}`, () => {
+    const graph = mkGraph();
+    const src = mkNode(graph, 10, [], [{ name: "IMAGE", type: "IMAGE", links: [] }]);
+    const dst = mkNode(graph, 14, [
+      { name: "input1", type: slot === 0 ? "*" : "IMAGE", link: null },
+      { name: "select", type: "INT", link: null },
+      { name: "sel_mode", type: "BOOLEAN", link: null },
+      { name: "input2", type: "IMAGE", link: null },
+      { name: "input3", type: "IMAGE", link: null },
+      { name: "input4", type: "IMAGE", link: null },
+    ], []);
+    dst.type = "ImpactSwitch";
+    const previous = mkNode(graph, 11, [], [{ name: "IMAGE", type: "IMAGE", links: [] }]);
+    attachConnect(previous);
+    const old = previous.connect(0, dst, slot);
+    const third = previous.connect(0, dst, 4);
+    const hook = (direction, index, connected) => {
+      if (connected) return;
+      if (slot === 0) throw new TypeError("t.findInputSlot is not a function");
+      dst.inputs.splice(index, 1);
+    };
+    dst.onConnectionsChange = hook;
+    attachConnect(src, ({ link }) => dst.onConnectionsChange(1, slot, true, link));
+    const connect = src.connect;
+    src.connect = (out, node, index) => {
+      graph._links.delete(old.id);
+      previous.outputs[0].links = [third.id];
+      node.inputs[index].link = null;
+      node.onConnectionsChange(1, index, false, old);
+      return connect(out, node, index);
+    };
+    const input = dst.inputs[slot].name;
+    const result = buildExecutors(graph).graph_connect({
+      from_node_id: 10, from_output: 0, to_node_id: 14, to_input: input,
+    });
+    assert.equal(result.connected.to.input, input);
+    assert.equal(graph._links.get(dst.inputs[slot].link).origin_id, 10);
+    assert.equal(dst.inputs[1].link, null);
+    assert.equal(dst.inputs[4].link, third.id);
+    assert.equal(graph._links.get(third.id).target_slot, 4);
+    assert.equal(dst.onConnectionsChange, hook);
+  });
 }
 
 test("#1272 node→node: a hook that throws AFTER the link is written reports CONNECTED", () => {

@@ -359,6 +359,48 @@ test("#1668 records the narrow link-disconnect crash and verifies a linked-widge
   assert.deepEqual(verifyNodeRestore(node, info).linkDrivenWidgetDifferences, ["select"]);
 });
 
+test("reopening an ImpactSwitch does not grow a spare input per saved wire", () => {
+  const LG = makeLiteGraph();
+  const wire = { id: 91, target_id: 14, target_slot: 2, origin_id: 10 };
+  const info = {
+    id: 14, type: "ImpactSwitch",
+    inputs: [
+      { name: "select", link: null }, { name: "sel_mode", link: null },
+      { name: "input1", link: 91 }, { name: "input2", link: null },
+    ],
+  };
+  LG.LGraphNode.prototype.configure = function (saved) {
+    this.inputs = structuredClone(saved.inputs);
+    this.onConnectionsChange(1, 2, true, wire);
+  };
+  const node = new LG.LGraphNode(14);
+  const grow = () => node.inputs.push({ name: "input3", link: null });
+  node.onConnectionsChange = grow;
+  const isolation = installNodeConfigureIsolation(LG);
+  try {
+    for (let i = 0; i < 3; i++) {
+      node.configure(info);
+      assert.deepEqual(node.inputs, info.inputs);
+      assert.equal(node.onConnectionsChange, grow);
+    }
+    // Different wire or node, different kind of node, or no saved spare:
+    // there is no proof of duplicate slot growth. Keep the native callback.
+    for (const changed of [
+      { ...info, inputs: info.inputs.slice(0, 3) },
+      { ...info, id: 42 }, { ...info, type: "SomeOtherSwitch" },
+      { ...info, inputs: info.inputs.map(s => s.link ? { ...s, link: 99 } : s) },
+    ]) {
+      node.configure(changed);
+      assert.equal(node.inputs.length, changed.inputs.length + 1);
+    }
+    assert.deepEqual(isolation.failures, []);
+  } finally {
+    isolation.restore();
+  }
+  node.configure(info);
+  assert.equal(node.inputs.length, info.inputs.length + 1);
+});
+
 test("#1668 skips an ImpactSwitch callback before a missing endpoint API and verifies the completed node", async () => {
   class LGraphNode {
     constructor(id) {

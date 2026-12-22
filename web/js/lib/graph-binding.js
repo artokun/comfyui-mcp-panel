@@ -1346,6 +1346,16 @@ function reorderedOpenShape(state) {
   }
   const nodes = state.nodes.map(node => {
     const copy = { ...node };
+    // PreviewImage gains an empty pair while its temporary image widget is
+    // mounted. Reopening after a render omits both. Preserve any actual value,
+    // any other node type, and the exact comparison outside this watched open.
+    if (node.type === "PreviewImage" && Array.isArray(node.widgets_values) &&
+        node.widgets_values.length === 0 && node.widgets_values_named != null &&
+        typeof node.widgets_values_named === "object" && !Array.isArray(node.widgets_values_named) &&
+        Object.keys(node.widgets_values_named).length === 0) {
+      delete copy.widgets_values;
+      delete copy.widgets_values_named;
+    }
     for (const [key, direction] of [["inputs", 3], ["outputs", 4]]) {
       if (!Array.isArray(node[key])) continue;
       copy[key] = node[key].map(slot => {

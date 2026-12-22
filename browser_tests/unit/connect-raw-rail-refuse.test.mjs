@@ -21,6 +21,7 @@
  * fail on, not a TypeError `assert.throws` would swallow. Connecting to an
  * EXISTING named rail slot is still a connect (not this bug).
  */
+import { withStableSwitchInput } from "../../web/js/lib/impact-switch-input.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -272,6 +273,7 @@ function buildConnect(graph, exposeCalls) {
     snapshotGraphState,
     snapshotInputSlotLinks,
     snapshotInputSlotNames,
+    withStableSwitchInput,
     verifyConnect,
     connectCollateralBullets,
     connectCollateralWarning,

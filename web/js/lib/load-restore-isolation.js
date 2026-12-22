@@ -1,6 +1,7 @@
 // #1260 — one node's restore must not abort the rest of the load.
 //
 import { isLinkDisconnectCrash, nodeHasResidualLinks } from "./safe-remove-node.js";
+import { isRestoredSwitchBranch } from "./impact-switch-input.js";
 
 // LiteGraph restores a serialized graph in passes: every node is CREATED
 // first, then each node is configured in `nodes` order through the PROTOTYPE's
@@ -376,6 +377,7 @@ export function installNodeConfigureIsolation(LG, graph = null) {
           containedCallbackEvidence = true;
           return undefined;
         }
+        if (isRestoredSwitchBranch(this, serializedSnapshot, args)) return undefined;
         try {
           return callback.apply(this, args);
         } catch (err) {
