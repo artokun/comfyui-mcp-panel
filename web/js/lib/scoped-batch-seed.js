@@ -39,6 +39,7 @@
  */
 
 import { isControlAfterGenerateWidget } from "./control-after-generate.js";
+import { readStoredLink } from "./connect-verify.js";
 import { upstreamClosure } from "./partial-run-prune.js";
 import { buildNodeExecutionId } from "./subgraph-scope.js";
 
@@ -101,7 +102,7 @@ export function findRepeatingControlWidgets(nodes, { skip = null } = {}) {
       for (let i = 0; i < widgets.length; i++) {
         const w = widgets[i];
         const name = typeof w?.name === "string" ? w.name : null;
-        if (name !== "control_after_generate") continue;
+        if (name !== "control_after_generate" || w.disabled === true) continue;
         // #1998 — a control the DRIVE armed is already accounted for by the drive's own
         // observation note, and warning "this batch WILL reuse it" beside that would be
         // the contradiction this option exists to prevent. Identity, not id: two nodes in
@@ -598,7 +599,7 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null, a
     // Process in-scope controls first. A shared widget must never receive
     // both an advancement wrapper and a suppressing wrapper.
     for (const node of new Set([...nodes, ...allNodes])) {
-      const advance = advancing.has(node);
+      const inScope = advancing.has(node);
       try {
         const widgets = Array.isArray(node?.widgets) ? node.widgets : [];
         for (let i = 0; i < widgets.length; i++) {
@@ -611,6 +612,9 @@ export function driveControlHooksAcrossScopedBatch(nodes, { batchCount = null, a
           if (!isControlAfterGenerateWidget(w)) continue;
           if (typeof w.beforeQueued !== "function") continue;
           if (typeof w.afterQueued !== "function" || wrapped.has(w)) continue;
+          // A linked seed disables the sampler's local control. Only the
+          // upstream widget can advance it or report a meaningful change.
+          const advance = inScope && w.disabled !== true;
           const paired = governedValueWidget(widgets, w, i);
           const target = paired.widget ?? null;
           const entry = {
@@ -826,6 +830,46 @@ export function scopedBatchDriveNote(observations, batchCount) {
   return parts.join(" ");
 }
 
+// A PrimitiveNode disappears during graphToPrompt. Its value becomes a literal
+// on the sampler, so the prompt closure alone cannot name the control. Use
+// direct, reciprocal live links as evidence for that literal. Every consumer
+// must already be in the closure. Sharing a seed with an unqueued branch,
+// a stale link or an unknown intermediary must never advance that branch.
+const SEED_INPUTS = new Map([
+  ["KSampler", "seed"],
+  ["KSamplerAdvanced", "noise_seed"],
+  ["RandomNoise", "noise_seed"],
+]);
+
+function suppliesScopedSeeds(rootGraph, graph, node, map, closure) {
+  try {
+    if (node.mode !== 0) return false;
+    if (graph.getNodeById(node.id) !== node || node.outputs?.length !== 1) return false;
+    const output = node.outputs[0];
+    const links = output.links;
+    if (output.type !== "INT" || !Array.isArray(links) || !links.length) return false;
+    const value = node.widgets?.[0];
+    if (value?.name !== "value" || !Number.isInteger(value.value)) return false;
+    for (const id of links) {
+      const edge = readStoredLink(graph, id);
+      if (!edge || edge.id !== id || edge.origin_slot !== 0 || edge.type !== "INT" ||
+          String(edge.origin_id) !== String(node.id) || !Number.isInteger(edge.target_slot)) return false;
+      const target = graph.getNodeById(edge.target_id);
+      if (!target || target.mode !== 0 || String(target.id) !== String(edge.target_id)) return false;
+      const name = SEED_INPUTS.get(target.type);
+      const input = target.inputs?.[edge.target_slot];
+      if (!name || input?.name !== name || input.link !== id) return false;
+      const key = buildNodeExecutionId(rootGraph, graph, target.id);
+      if (!closure.has(key) || map[key]?.class_type !== target.type || map[key].inputs?.[name] !== value.value) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * #1998 (gate P1-1) — the nodes a PARTIAL execution actually runs, or null when that
  * cannot be established.
@@ -862,12 +906,8 @@ export function scopedBatchDriveNote(observations, batchCount) {
  * degrades to ComfyUI's shipped behaviour (the batch repeats) AND leaves #988's warning
  * standing, so the caller is told the truth. Arming everything is the defect above.
  *
- * KNOWN LIMIT, stated rather than papered over: a node that carries a control but has no
- * entry in the prompt map — a frontend-only `PrimitiveNode` feeding a seed, a Reroute —
- * is not in the closure and is therefore NOT armed. Its control keeps #988's repetition
- * warning instead, which is the honest outcome; extending the closure to virtual nodes
- * would mean a second link-walk over litegraph, which is exactly the duplicate verdict
- * this function refuses to create.
+ * Direct PrimitiveNode seed controls can be matched to literal prompt inputs
+ * without expanding the execution closure. Unproven virtual paths stay unarmed.
  */
 export function nodesInPartialExecutionScope(rootGraph, promptResult, targetIds) {
   try {
@@ -878,10 +918,17 @@ export function nodesInPartialExecutionScope(rootGraph, promptResult, targetIds)
     if (!closure) return null;
     const out = [];
     const seen = new Set();
+    const shared = new Set();
     const stack = [rootGraph];
     while (stack.length) {
       const graph = stack.pop();
-      if (!graph || seen.has(graph)) continue;
+      if (!graph) continue;
+      if (seen.has(graph)) {
+        // Reused definitions share the same live widgets across instances.
+        // A single execution path cannot authorize changes to those widgets.
+        shared.add(graph);
+        continue;
+      }
       seen.add(graph);
       for (const node of graph._nodes ?? []) {
         if (!node) continue;
@@ -892,10 +939,25 @@ export function nodesInPartialExecutionScope(rootGraph, promptResult, targetIds)
         // placed makes the whole answer unprovable — see FAIL-CLOSED above.
         const execId = buildNodeExecutionId(rootGraph, graph, node.id);
         if (execId == null) return null;
-        if (closure.has(execId)) out.push(node);
+        if (node.type === "PrimitiveNode" && node.isVirtualNode === true) {
+          if (!Object.hasOwn(map, execId) && suppliesScopedSeeds(rootGraph, graph, node, map, closure)) {
+            out.push(node);
+          }
+        } else if (closure.has(execId)) {
+          out.push(node);
+        }
       }
     }
-    return out;
+    if (!shared.size) return out;
+    const ambiguous = new Set();
+    // Set iteration also visits descendants added during the walk.
+    for (const graph of shared) {
+      for (const node of graph._nodes ?? []) {
+        ambiguous.add(node);
+        if (node?.subgraph) shared.add(node.subgraph);
+      }
+    }
+    return out.filter(node => !ambiguous.has(node));
   } catch {
     return null;
   }

@@ -870,6 +870,107 @@ const twoBranchGraph = () => ({
   ],
 });
 
+function linkedSeeds(type = "KSampler", input = "seed") {
+  const graph = twoBranchGraph();
+  const map = structuredClone(twoBranchPrompt);
+  const source = Object.assign(controlledSeedNode(20, "increment"), {
+    type: "PrimitiveNode", isVirtualNode: true, mode: 0, outputs: [{ type: "INT", links: [] }],
+  });
+  source.widgets[0].name = "value";
+  graph._nodes.push(source);
+  graph.links = new Map();
+  graph.getNodeById = id => graph._nodes.find(n => String(n.id) === String(id));
+  function connect(id) {
+    const target = graph.getNodeById(id);
+    const link = { id: id + 20, type: "INT", origin_id: 20, origin_slot: 0, target_id: id, target_slot: 1 };
+    graph.links.set(link.id, link);
+    source.outputs[0].links.push(link.id);
+    Object.assign(target, { type, mode: 0, inputs: [null, { name: input, link: link.id }] });
+    target.widgets[1].disabled = true;
+    map[id].class_type = type;
+    map[id].inputs[input] = source.widgets[0].value;
+    return { link, target };
+  }
+  return { graph, map, source, connect, ...connect(3) };
+}
+
+test("#1998 all consumers of a primitive must be live seed inputs in this exact scope", () => {
+  for (const [type, input] of [["KSampler", "seed"], ["KSamplerAdvanced", "noise_seed"], ["RandomNoise", "noise_seed"]]) {
+    const { graph, map, source, connect } = linkedSeeds(type, input);
+    const includes = (...targets) => nodesInPartialExecutionScope(graph, map, targets).includes(source);
+    assert.equal(includes("9"), true);
+    assert.equal(includes("19"), false);
+    connect(13);
+    assert.equal(includes("9"), false);
+    assert.equal(includes("19"), false);
+    assert.equal(includes("9", "19"), true);
+    graph.links = Object.fromEntries(graph.links);
+    assert.equal(includes("9", "19"), true, "legacy link table");
+  }
+});
+
+test("#1998 unproven links leave the primitive alone without disarming unrelated controls", () => {
+  for (const breakProof of [
+    ({ source }) => { source.isVirtualNode = false; },
+    ({ source }) => { source.mode = 2; },
+    ({ source }) => { source.widgets[0].value++; },
+    ({ source }) => { source.outputs[0].links.push(127); },
+    ({ source }) => { source.outputs[0].type = "FLOAT"; },
+    ({ link }) => { link.origin_id = 21; },
+    ({ link }) => { link.origin_slot = 1; },
+    ({ link }) => { link.target_slot = 2; },
+    ({ target }) => { target.inputs[1].link = null; },
+    ({ target }) => { target.inputs[1].name = "steps"; },
+    ({ target }) => { target.mode = 4; },
+    ({ map }) => { map[3].class_type = "Other"; },
+    ({ map }) => { map[3].inputs.seed = ["4", 0]; },
+    ({ map }) => { map[20] = { class_type: "Custom", inputs: {} }; },
+    ({ graph }) => { graph.getNodeById = () => { throw new Error("unreadable"); }; },
+  ]) {
+    const fixture = linkedSeeds();
+    breakProof(fixture);
+    const scope = nodesInPartialExecutionScope(fixture.graph, fixture.map, ["9", "19"]);
+    assert.ok(!scope.includes(fixture.source), String(breakProof));
+    assert.ok(scope.some(node => node.id === 13));
+  }
+});
+
+test("#1998 a primitive in a subgraph cannot borrow a same-numbered root sampler", () => {
+  const { graph, map, source } = linkedSeeds();
+  const root = { _nodes: [...twoBranchGraph()._nodes, { id: 35, subgraph: graph }] };
+  map["35:3"] = structuredClone(map[3]);
+  assert.ok(!nodesInPartialExecutionScope(root, map, ["9"]).includes(source));
+  assert.ok(nodesInPartialExecutionScope(root, map, ["35:3"]).includes(source));
+});
+
+test("#1998 an instanced definition cannot share live seed hooks with an unqueued instance", () => {
+  const { graph, map, source, target } = linkedSeeds();
+  const inner = { _nodes: [{ id: 6, subgraph: graph }] };
+  const root = { _nodes: [...twoBranchGraph()._nodes, { id: 35, subgraph: inner }, { id: 36, subgraph: inner }] };
+  map["35:6:3"] = structuredClone(map[3]);
+  map["36:6:3"] = structuredClone(map[3]);
+  const scope = nodesInPartialExecutionScope(root, map, ["35:6:3", "19"]);
+  assert.ok(!scope.includes(source));
+  assert.ok(!scope.includes(target));
+  assert.ok(scope.includes(root._nodes.find(n => n.id === 13)), "independent branch still works");
+});
+
+test("#1998 a disabled destination control cannot advance or claim a link-fed seed", () => {
+  const { graph, map, target, source } = linkedSeeds();
+  const nodes = nodesInPartialExecutionScope(graph, map, ["9"]);
+  const drive = driveControlHooksAcrossScopedBatch(nodes, { batchCount: 4, allNodes: graph._nodes });
+  const before = target.widgets[0].value;
+  try {
+    queueBatch(nodes, { batchCount: 4, isPartialExecution: true });
+    assert.equal(target.widgets[0].value, before);
+    assert.equal(source.widgets[0].value, 12349);
+    assert.deepEqual(drive.observe().map(o => [o.node_id, o.advanced]), [["20", true]]);
+    assert.deepEqual(findRepeatingControlWidgets(nodes, { skip: drive.attributedWidgets() }), []);
+  } finally {
+    drive.restore();
+  }
+});
+
 test("#1998 P1-1 the scope is the upstream closure of the target, nothing else", () => {
   const g = twoBranchGraph();
   const ids = nodesInPartialExecutionScope(g, twoBranchPrompt, ["9"])

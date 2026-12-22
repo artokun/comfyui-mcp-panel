@@ -43,7 +43,8 @@ type Posted = { seed: unknown; scoped: boolean }
 
 async function loadFixtureGraph(
   page: import('@playwright/test').Page,
-  mode: string
+  mode: string,
+  workflow = WORKFLOW
 ): Promise<void> {
   await page.evaluate(
     async ({ wf, mode, ksId, startSeed }) => {
@@ -55,7 +56,7 @@ async function loadFixtureGraph(
       ks.widgets.find((w: any) => w.name === 'control_after_generate').value = mode
       ks.widgets.find((w: any) => w.name === 'seed').value = startSeed
     },
-    { wf: WORKFLOW, mode, ksId: KSAMPLER_ID, startSeed: START_SEED }
+    { wf: workflow, mode, ksId: KSAMPLER_ID, startSeed: START_SEED }
   )
 }
 
@@ -255,6 +256,59 @@ test('mcp#1998 the drive stops at the scope — an OFF-SCOPE control is not touc
     'and the drive must not claim it'
   ).not.toContain('"node_id":"13"')
 })
+
+for (const scenario of ['increment', 'randomize', 'fixed', 'shared']) {
+  test(`mcp#1998 scoped seed from a PrimitiveNode (${scenario})`, async ({ page, panel, mockBridge }) => {
+    await panel.goto()
+    await panel.setBridgeUrl(mockBridge.url)
+    await panel.openSidebar()
+    await panel.connect()
+    const shared = scenario === 'shared'
+    await loadFixtureGraph(page, 'increment', shared ? TWO_BRANCH : WORKFLOW)
+
+    const add = await mockBridge.command('graph_add_node', { class_type: 'PrimitiveNode' })
+    expect(add.ok, add.error).toBe(true)
+    const id = add.result.added.id
+    for (const to_node_id of shared ? [3, 13] : [3]) {
+      const connect = await mockBridge.command('graph_connect', {
+        from_node_id: id, from_output: 0, to_node_id, to_input: 'seed'
+      })
+      expect(connect.ok, connect.error).toBe(true)
+    }
+    await page.evaluate(({ id, mode, initial }) => {
+      const app = (window as any).app
+      const node = app.rootGraph.getNodeById(id)
+      node.widgets[0].value = initial
+      node.widgets.find((w: any) => w.name === 'control_after_generate').value = mode
+      app.extensionManager.workflow.activeWorkflow.changeTracker.checkState()
+    }, { id, mode: shared ? 'increment' : scenario, initial: START_SEED })
+    await interceptPrompts(page)
+    const reply = await mockBridge.command('graph_run', {
+      batch_count: 4, to_node_id: SAVE_IMAGE_ID
+    }, 45_000)
+    const posted = await readPosted(page)
+    expect(reply.ok, reply.error).toBe(true)
+    expect(posted).toHaveLength(4)
+    expect(posted.every(p => p.scoped)).toBe(true)
+    const seeds = posted.map(p => p.seed)
+    const controls = reply.result.batch_controls ?? []
+    if (shared || scenario === 'fixed') {
+      expect(seeds).toEqual(Array(4).fill(START_SEED))
+      expect(await page.evaluate(id => (window as any).app.rootGraph.getNodeById(id).widgets[0].value, id))
+        .toBe(START_SEED)
+      if (shared) {
+        expect(reply.result.repeating_controls).toEqual(expect.arrayContaining([
+          expect.objectContaining({ node_id: String(id) })
+        ]))
+      }
+    } else {
+      expect(new Set(seeds).size).toBe(4)
+      if (scenario === 'increment') expect(seeds).toEqual([707000, 707001, 707002, 707003])
+      expect(controls).toEqual([expect.objectContaining({ node_id: String(id), advanced: true })])
+      expect(reply.result.repeating_controls ?? []).toEqual([])
+    }
+  })
+}
 
 test('#2169 a legacy two-argument API wrapper cannot expand a scoped run', async ({
   page, panel, mockBridge,
