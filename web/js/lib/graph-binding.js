@@ -2983,6 +2983,41 @@ export function staleReadMayFollowLiveCanvas({ cmd, commandUuid, activeUuid } = 
  */
 
 /**
+ * A native API import replaces the target's tracker snapshot and constructs
+ * new nodes. The tracker can become dirty before the next command. Require
+ * both replacements and exact content at this boundary. A different dirty
+ * tab can stay open only if its snapshot was already present and unchanged.
+ * Ordinary reads and edits have no such evidence and keep their own rules.
+ */
+export function apiImportProvesTarget({ rootGraph, state, before, apiData, others }) {
+  try {
+    if (!state || state === before.state || !Array.isArray(others)) return false;
+    if (others.length !== before.otherStates.size) return false;
+    const stamp = state.extra?.comfyui_mcp?.workflow_uuid;
+    if (stamp != null && stamp !== before.uuid) return false;
+    const nodes = rootGraph._nodes;
+    const remaining = new Set(Object.keys(apiData));
+    if (!Array.isArray(nodes) || !nodes.length || nodes.length !== remaining.size) return false;
+    for (const node of nodes) {
+      if (before.nodes.has(node) || !remaining.delete(String(node.id))) return false;
+      if (!node.type || apiData[node.id]?.class_type !== node.type) return false;
+    }
+    const snapshot = rootGraph.serialize();
+    if (snapshot?.id != null && state.id != null && snapshot.id !== state.id) return false;
+    const frozen = { serialize: () => snapshot };
+    if (!graphRootMatchesState({ rootGraph: frozen, state })) return false;
+    for (const other of others) {
+      const current = activeWorkflowCurrentState(other);
+      if (!current || current !== before.otherStates.get(other)) return false;
+      if (graphRootAgreesWithActiveState(frozen, current)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * #1477 — does this root agree with the workflow's current state enough to
  * prove it is THAT workflow's canvas?
  *
