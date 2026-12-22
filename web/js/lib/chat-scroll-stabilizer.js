@@ -29,6 +29,7 @@ export function createChatScrollStabilizer({
   let framePending = false;
   let resizeObserver = null;
   let mutationObserver = null;
+  let fallbackChildren = null;
 
   const canStick = () => {
     try {
@@ -47,13 +48,36 @@ export function createChatScrollStabilizer({
     }
   };
 
+  const forgetChild = (child) => {
+    try {
+      resizeObserver?.unobserve(child);
+    } catch {
+      // Child lists can include non-elements.
+    }
+  };
+
   const observeAll = () => {
-    for (const child of log.children || []) observeChild(child);
+    if (!resizeObserver) return;
+    if (mutationObserver) {
+      for (const child of log.children || []) observeChild(child);
+      return;
+    }
+    const current = new Set(log.children || []);
+    for (const child of fallbackChildren || []) {
+      if (!current.has(child)) forgetChild(child);
+    }
+    for (const child of current) {
+      if (!fallbackChildren?.has(child)) observeChild(child);
+    }
+    fallbackChildren = current;
   };
 
   const scrollNow = () => {
     framePending = false;
     if (!canStick()) return;
+    // A replay schedules once per message. Only scan after coalescing, and
+    // only on hosts that cannot report child-list changes incrementally.
+    if (!mutationObserver) observeAll();
     try {
       beforeScroll();
     } catch {
@@ -68,9 +92,6 @@ export function createChatScrollStabilizer({
 
   const schedule = () => {
     if (!canStick()) return;
-    // This also covers a direct child appended before a MutationObserver
-    // delivery, and is cheap because ResizeObserver de-duplicates targets.
-    observeAll();
     if (framePending) return;
     framePending = true;
     try {
@@ -95,6 +116,7 @@ export function createChatScrollStabilizer({
       mutationObserver = new MutationObserverCtor((records) => {
         let added = false;
         for (const record of records || []) {
+          for (const child of record.removedNodes || []) forgetChild(child);
           for (const child of record.addedNodes || []) {
             observeChild(child);
             added = true;
@@ -119,6 +141,7 @@ export function createChatScrollStabilizer({
       try { mutationObserver?.disconnect(); } catch { /* already detached */ }
       resizeObserver = null;
       mutationObserver = null;
+      fallbackChildren = null;
     },
   };
 }

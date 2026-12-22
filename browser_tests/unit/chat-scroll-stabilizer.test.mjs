@@ -30,12 +30,18 @@ class FakeResizeObserver {
   constructor(callback) {
     this.callback = callback;
     this.targets = new Set();
+    this.observeCalls = 0;
     this.disconnected = false;
     FakeResizeObserver.instances.push(this);
   }
 
   observe(target) {
+    this.observeCalls += 1;
     this.targets.add(target);
+  }
+
+  unobserve(target) {
+    this.targets.delete(target);
   }
 
   disconnect() {
@@ -156,5 +162,85 @@ test("#1801 newly appended live/inert roots are observed before their first corr
   assert.ok(resize.targets.has(live));
   assert.ok(resize.targets.has(inert));
   assert.equal(log.scrollTop, 3000);
+  stabilizer.dispose();
+});
+
+test("#2023 replay work scales with new roots, not every scroll or preview resize", () => {
+  const first = messageRoot("cmcp-bubble");
+  const log = new FakeLog([first]);
+  const frames = frameHarness();
+  const stabilizer = createChatScrollStabilizer({
+    log,
+    requestFrame: frames.requestFrame,
+    ResizeObserverCtor: FakeResizeObserver,
+    MutationObserverCtor: FakeMutationObserver,
+  });
+  const resize = FakeResizeObserver.instances.at(-1);
+  const mutations = FakeMutationObserver.instances.at(-1);
+  const rows = Array.from({ length: 1000 }, () => messageRoot("cmcp-bubble"));
+  for (const row of rows) {
+    log.children.push(row);
+    stabilizer.schedule();
+  }
+  mutations.deliver(...rows);
+  assert.equal(frames.pending, 1);
+  frames.flush();
+  for (let i = 0; i < 50; i++) {
+    rows[i].height += 80;
+    resize.deliver(rows[i]);
+    frames.flush();
+  }
+  assert.equal(resize.observeCalls, rows.length + 1);
+  assert.equal(log.scrollTop, log.scrollHeight);
+  stabilizer.dispose();
+});
+
+test("#2023 clear releases removed roots while reading and reattaches moved roots", () => {
+  const a = messageRoot("cmcp-bubble");
+  const b = messageRoot("cmcp-imgcard");
+  const empty = messageRoot("cmcp-empty");
+  const log = new FakeLog([a, b]);
+  const frames = frameHarness();
+  const stabilizer = createChatScrollStabilizer({
+    log,
+    requestFrame: frames.requestFrame,
+    shouldStick: () => false,
+    ResizeObserverCtor: FakeResizeObserver,
+    MutationObserverCtor: FakeMutationObserver,
+  });
+  const resize = FakeResizeObserver.instances.at(-1);
+  const mutations = FakeMutationObserver.instances.at(-1);
+  log.children = [empty, b];
+  mutations.callback([{ removedNodes: [a, b], addedNodes: [empty] }, { addedNodes: [b] }]);
+  assert.deepEqual([...resize.targets], [b]);
+  assert.equal(frames.pending, 0);
+  stabilizer.dispose();
+  mutations.deliver(a);
+  assert.equal(resize.targets.size, 0);
+});
+
+test("#2023 without mutation notifications, reconcile roots once per correction frame", () => {
+  const first = messageRoot("cmcp-bubble");
+  const last = messageRoot("cmcp-imgcard");
+  const log = new FakeLog([first]);
+  const frames = frameHarness();
+  const stabilizer = createChatScrollStabilizer({
+    log,
+    requestFrame: frames.requestFrame,
+    ResizeObserverCtor: FakeResizeObserver,
+    MutationObserverCtor: null,
+  });
+  const resize = FakeResizeObserver.instances.at(-1);
+  log.children.push(last);
+  for (let i = 0; i < 100; i++) stabilizer.schedule();
+  frames.flush();
+  assert.deepEqual([...resize.targets], [first, last]);
+  assert.equal(resize.observeCalls, 2);
+  log.children.shift();
+  last.height += 900;
+  resize.deliver(last);
+  frames.flush();
+  assert.deepEqual([...resize.targets], [last]);
+  assert.equal(log.scrollTop, last.height);
   stabilizer.dispose();
 });
