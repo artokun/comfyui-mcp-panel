@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "Uygulamalar'ı göster",
-    "tooltip": "Araç çubuğunda Uygulamalar düğmesini gösterir — mikro uygulama katmanı (bir iş akışını tek tıkla çalışan uygulamaya dönüştürme, yerelde ya da podda çalıştırma, yayımlama/keşfetme). Varsayılan olarak kapalı; bu seçenek bağlı bir mobil uygulamaya da iletilir."
+    "tooltip": "Araç çubuğunda Uygulamalar düğmesini gösterir — mikro uygulama katmanı (bir iş akışını tek tıkla çalışan uygulamaya dönüştürme, yerelde ya da podda çalıştırma, yayımlama/keşfetme). Varsayılan olarak açık; bu seçenek bağlı bir mobil uygulamaya da iletilir."
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "Eğitim'i göster",
-    "tooltip": "Araç çubuğunda Eğitim düğmesini gösterir — LoRA eğitim sihirbazı (veri kümesi toplama/etiketleme/başlatma/izleme). Varsayılan olarak kapalı; bu seçenek bağlı bir mobil uygulamaya da iletilir."
+    "tooltip": "Araç çubuğunda Eğitim düğmesini gösterir — LoRA eğitim sihirbazı (veri kümesi toplama/etiketleme/başlatma/izleme). Varsayılan olarak açık; bu seçenek bağlı bir mobil uygulamaya da iletilir."
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "RunPod / Yerel'i göster",
-    "tooltip": "Araç çubuğunda RunPod / Yerel sunucu düğmesini gösterir — bulut GPU podu oluştur/başlat/durdur/bağlan ya da yerele geri dön. Varsayılan olarak kapalı; bu seçenek bağlı bir mobil uygulamaya da iletilir."
+    "tooltip": "Araç çubuğunda RunPod / Yerel sunucu düğmesini gösterir — bulut GPU podu oluştur/başlat/durdur/bağlan ya da yerele geri dön. Varsayılan olarak açık; bu seçenek bağlı bir mobil uygulamaya da iletilir."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Sohbette oluşturulan medya",

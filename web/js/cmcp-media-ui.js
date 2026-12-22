@@ -70,7 +70,7 @@ function injectCss() {
   if (_cssInjected) return;
   _cssInjected = true;
   const css = `
-  .cmcp-modal.cmcp-sidepanel.cmcp-media-modal { width: 96vw; height: 92vh; max-height: 92vh; }
+  .cmcp-cv-overlay:not(.cmcp-docked) .cmcp-modal.cmcp-sidepanel.cmcp-media-modal { width: 96vw; height: 92vh; max-height: 92vh; }
   .cmcp-md-root { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: .45rem; }
   .cmcp-md-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .cmcp-md-bar .cmcp-md-grow { flex: 1 1 auto; }
@@ -79,7 +79,8 @@ function injectCss() {
   .cmcp-md-detail { font-size: calc(var(--cmcp-fs, 0.8125rem) * .92); color: var(--p-text-muted-color, #a1a1aa);
     min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cmcp-md-sel { background: transparent; color: var(--p-text-color, #fafafa); border: 1px solid var(--p-content-border-color, #3f3f46);
-    border-radius: 8px; padding: .3rem .4rem; font: inherit; }
+    border-radius: 8px; padding: .3rem .4rem; font: inherit; font-size: var(--cmcp-fs, 0.8125rem); min-width: 0; }
+  .cmcp-docked .cmcp-md-sel { flex: 1 1 5rem; }
   .cmcp-md-date { background: var(--p-surface-950, #111); color: var(--p-text-color, #fafafa);
     border: 1px solid var(--p-content-border-color, #3f3f46); border-radius: 8px; padding: .25rem .35rem; font: inherit; }
   .cmcp-md-btn { padding: .32rem .6rem; border-radius: 8px; cursor: pointer; font: inherit;

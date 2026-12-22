@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "顯示「應用」",
-    "tooltip": "在工具列顯示「應用」按鈕 —— 也就是微應用層（把工作流程轉成一鍵應用、在本機或 Pod 上執行、發布／探索）。預設關閉；這個開關也會傳給已連線的手機 App。"
+    "tooltip": "在工具列顯示「應用」按鈕 —— 也就是微應用層（把工作流程轉成一鍵應用、在本機或 Pod 上執行、發布／探索）。預設開啟；這個開關也會傳給已連線的手機 App。"
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "顯示「訓練」",
-    "tooltip": "在工具列顯示「訓練」按鈕 —— 也就是 LoRA 訓練精靈（蒐集資料集／標註／啟動／監看）。預設關閉；這個開關也會傳給已連線的手機 App。"
+    "tooltip": "在工具列顯示「訓練」按鈕 —— 也就是 LoRA 訓練精靈（蒐集資料集／標註／啟動／監看）。預設開啟；這個開關也會傳給已連線的手機 App。"
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "顯示「RunPod／本機」",
-    "tooltip": "在工具列顯示「RunPod／本機」主機按鈕 —— 部署／啟動／停止／連線雲端 GPU Pod，或切回本機。預設關閉；這個開關也會傳給已連線的手機 App。"
+    "tooltip": "在工具列顯示「RunPod／本機」主機按鈕 —— 部署／啟動／停止／連線雲端 GPU Pod，或切回本機。預設開啟；這個開關也會傳給已連線的手機 App。"
   },
   "comfyui-mcp_chatMedia": {
     "name": "在聊天中顯示產生的媒體",

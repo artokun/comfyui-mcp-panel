@@ -866,6 +866,7 @@ import {
 } from "./lib/reconnect-staleness.js";
 import { pickRevertSnapshot, describeRevertOutcome, revertDidRestore } from "./lib/graph-revert.js";
 import { clearTurnMarks, commandEditsGraph, describeChange, diffTurn, showTurnMarks } from "./lib/turn-changes.js";
+import { isReadyGreeting, startKind } from "./lib/start-screen.js";
 import { commandFingerprint, createCommandDedupeLedger } from "./lib/command-dedupe.js";
 import { createMutationReceiptStore, resolveLateMutationReply } from "./lib/mutation-receipt.js";
 import {
@@ -7790,9 +7791,9 @@ function panelSettingsList() {
       sortOrder: 147,
       tooltip:
         "Show the Apps button in the toolbar — the micro-app layer (convert a workflow into a one-click app, " +
-        "run it locally or on a pod, publish/explore). Off by default; the flag is also sent to a connected mobile app.",
+        "run it locally or on a pod, publish/explore). On by default; the flag is also sent to a connected mobile app.",
       type: "boolean",
-      defaultValue: false,
+      defaultValue: true,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyFlagApps?.(!!v);
@@ -7805,9 +7806,9 @@ function panelSettingsList() {
       sortOrder: 148,
       tooltip:
         "Show the Training button in the toolbar — the LoRA training wizard (dataset gather/label/launch/monitor). " +
-        "Off by default; the flag is also sent to a connected mobile app.",
+        "On by default; the flag is also sent to a connected mobile app.",
       type: "boolean",
-      defaultValue: false,
+      defaultValue: true,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyFlagTraining?.(!!v);
@@ -7820,9 +7821,9 @@ function panelSettingsList() {
       sortOrder: 149,
       tooltip:
         "Show the RunPod / Local host button in the toolbar — deploy/start/stop/connect a cloud GPU pod, or switch " +
-        "back to local. Off by default; the flag is also sent to a connected mobile app.",
+        "back to local. On by default; the flag is also sent to a connected mobile app.",
       type: "boolean",
-      defaultValue: false,
+      defaultValue: true,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyFlagRunpod?.(!!v);
@@ -12763,7 +12764,7 @@ function makeShellCommandBlock(baseCmd) {
     code.textContent = forms[selected];
     for (const b of pills.children) {
       const on = b.dataset.shell === selected;
-      b.style.background = on ? "var(--p-primary-color,#2563eb)" : "";
+      b.style.background = on ? "var(--cmcp-blue-solid,#0b78c9)" : "";
       b.style.color = on ? "var(--p-primary-contrast-color,#fff)" : "";
       b.style.borderColor = on ? "transparent" : "";
       b.style.opacity = on ? "1" : "0.7";
@@ -29869,7 +29870,7 @@ function panelDockGeometry() {
       left = Math.max(0, canvasRect.left);
       right = Math.max(0, vw - Math.min(pr.left, canvasRect.right));
     }
-    const top = Math.max(0, Math.min(pr.top, canvasRect.top));
+    const top = Math.max(0, pr.top); // below the workflow tabs, which stay usable
     const bottom = Math.max(0, vh - Math.max(pr.bottom, canvasRect.bottom));
     if (vw - left - right < 320 || vh - top - bottom < 200) return { status: "centered" };
     return { status: "docked", left, right, top, bottom };
@@ -33045,7 +33046,7 @@ const PANEL_CSS = `
 .cmcp-bubble.user {
   position: relative; align-self: flex-end; max-width: 90%;
   padding: 0.5625rem 0.75rem; border-radius: var(--cmcp-radius-lg);
-  background: var(--cmcp-tint); color: var(--cmcp-ink);
+  background: var(--cmcp-hover); color: var(--cmcp-ink); border-end-end-radius: 3px;
 }
 .cmcp-bubble.user:has(.cmcp-workflow-version[open]) { width: 100%; }
 .cmcp-bubble.user:has(.cmcp-edit-btn) { padding-inline-end: 2rem; }
@@ -33101,7 +33102,7 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-modal-scope { display: flex; gap: 0.4rem; align-items: flex-start; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8862); cursor: pointer; }
 .cmcp-modal-scope input { margin-top: 0.15rem; }
 .cmcp-modal-btns { display: flex; justify-content: flex-end; gap: 0.4rem; }
-.cmcp-btn-primary { background: var(--p-primary-color, #3a7bd5); color: #fff; border: none; }
+.cmcp-btn-primary { background: var(--cmcp-blue-solid, #0b78c9); color: #fff; border: none; }
 /* In-panel media lightbox (#163): clicking a chat image (or a video card's
    expand button) opens this full-window overlay instead of a raw new tab. It is
    body-mounted (covers the whole ComfyUI window for a true "full size" view) and
@@ -33190,7 +33191,7 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 }
 .cmcp-imgcard:hover .cmcp-media-expand, .cmcp-media-expand:focus-visible,
 .cmcp-imgcard:hover .cmcp-media-collapse, .cmcp-media-collapse:focus-visible { opacity: 1; }
-.cmcp-media-expand:hover, .cmcp-media-collapse:hover { background: #2563d9; }
+.cmcp-media-expand:hover, .cmcp-media-collapse:hover { background: var(--cmcp-blue-solid); }
 @media (hover: none) {
   .cmcp-media-expand, .cmcp-media-collapse { opacity: 1; }
 }
@@ -33248,12 +33249,6 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
      margins below handle the rhythm. */
   white-space: normal;
 }
-/* Speaker labels are presentation only. Keep the original transcript text
-   intact for selection, command replay and legacy chat exports. */
-.cmcp-agent-copy:not(.cmcp-agent-copy + .cmcp-agent-copy)::before {
-  content: attr(data-speaker); display: block; margin-bottom: 0.25rem; color: var(--cmcp-accent);
-  font-size: var(--cmcp-label); font-weight: 600;
-}
 .cmcp-agent-copy + .cmcp-agent-copy { margin-top: -0.35rem; }
 .cmcp-reply > :first-child { margin-top: 0; }
 .cmcp-reply > :last-child { margin-bottom: 0; }
@@ -33298,6 +33293,9 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-bubble > :last-child { margin-bottom: 0; }
 .cmcp-bubble p { margin: 0 0 0.5rem; }
 .cmcp-bubble ul, .cmcp-bubble ol { margin: 0 0 0.5rem; padding-inline-start: 1.25rem; }
+/* ComfyUI's reset removes list markers. */
+.cmcp-bubble ul { list-style: disc; }
+.cmcp-bubble ol { list-style: decimal; }
 .cmcp-bubble li { margin: 0.125rem 0; }
 .cmcp-bubble li > p { margin: 0; }
 .cmcp-bubble h1, .cmcp-bubble h2, .cmcp-bubble h3,
@@ -33386,7 +33384,7 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
   position: absolute; left: 50%; transform: translateX(-50%); bottom: 0.6rem; z-index: 6;
   display: inline-flex; align-items: center; gap: 0.35rem;
   padding: 0.3rem 0.75rem; border-radius: 999px; border: none; cursor: pointer;
-  background: var(--p-primary-color, #2563eb); color: var(--p-primary-contrast-color, #fff);
+  background: var(--cmcp-blue-solid, #0b78c9); color: var(--p-primary-contrast-color, #fff);
   font: inherit; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 .cmcp-newmsg .pi { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); }
@@ -33475,8 +33473,11 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-turn-foot > span { flex-basis: 100%; color: var(--cmcp-ink); }
 .cmcp-turn-foot .cmcp-btn { flex: 1; align-self: auto; }
 .cmcp-turn-foot .cmcp-btn:not(.cmcp-btn-primary) { background: var(--cmcp-hover); color: var(--cmcp-ink); }
-.cmcp-activity { padding: 0; border: none; }
-.cmcp-activity .cmcp-card-head { padding: 0.4375rem 0.625rem; font-weight: 500; list-style: none; }
+.cmcp-prelude { display: none; }
+.cmcp-activity { padding: 0; border: none; background: none; color: var(--cmcp-muted); }
+.cmcp-activity .cmcp-card-head { padding: 0.25rem 0; font-weight: 400; list-style: none; }
+.cmcp-activity .cmcp-card-head > .pi:first-child { color: inherit; }
+.cmcp-activity.error .cmcp-card-head { padding-inline: 0.625rem; }
 .cmcp-activity summary { cursor: pointer; }
 .cmcp-activity summary:hover { background: var(--cmcp-hover); }
 .cmcp-activity summary::-webkit-details-marker, .cmcp-workflow-label::-webkit-details-marker { display: none; }
@@ -33486,7 +33487,7 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-activity:not(details):has(.cmcp-activity-state) .cmcp-card-head::after {
   content: ""; width: var(--cmcp-label); flex: none;
 }
-.cmcp-activity .cmcp-activity-state { color: var(--cmcp-ok); }
+.cmcp-activity .cmcp-activity-state { color: inherit; }
 .cmcp-activity.error { background: color-mix(in srgb, var(--cmcp-error) 9%, var(--cmcp-base)); }
 .cmcp-activity.error .cmcp-card-head > .pi:first-child { color: var(--cmcp-error); }
 .cmcp-activity.warning .cmcp-card-head > .pi:first-child { color: var(--cmcp-warn); }
@@ -33499,7 +33500,7 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
    elements. Scroll containment and ordered replay stay per message. */
 .cmcp-activity:has(+ .cmcp-activity) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .cmcp-activity + .cmcp-activity {
-  margin-top: -0.75rem; border-top: 1px solid var(--cmcp-line);
+  margin-top: -0.75rem;
   border-top-left-radius: 0; border-top-right-radius: 0;
 }
 
@@ -34769,35 +34770,9 @@ function buildPanel() {
   // ---- Header: logo + title + status dot ----
   const header = document.createElement("div");
   header.className = "cmcp-header";
-  // comfyui-mcp brand mark. Served from this pack's WEB_DIRECTORY (web/img/…), so
-  // it must be referenced by a SERVED url — resolve it relative to this module so
-  // it works regardless of where the extension is mounted.
-  const logo = document.createElement("img");
-  logo.className = "cmcp-logo";
-  // Keep the mark and let the wordmark text inherit the live palette.
-  logo.alt = "";
-  const brand = document.createElement("div");
+  const brand = document.createElement("h1");
   brand.className = "cmcp-brand";
-  brand.setAttribute("role", "img");
-  brand.setAttribute("aria-label", "comfyui-mcp");
-  const wordmark = document.createElement("span");
-  wordmark.innerHTML = "comfyui<b>-mcp</b>";
-  brand.append(logo, wordmark);
-  const LOGO_SERVED_PATH = "/extensions/comfyui-mcp-panel/img/comfyui-mcp-wordmark.svg";
-  // A 404 on the module-resolved URL must also recover — not just a URL()
-  // construction failure. Fall back to the served path once (a flag prevents an
-  // error loop if the served path itself 404s) (P2 c).
-  logo.addEventListener("error", () => {
-    if (logo.dataset.fellBack === "1") return;
-    logo.dataset.fellBack = "1";
-    logo.src = LOGO_SERVED_PATH;
-  });
-  try {
-    logo.src = new URL("../img/comfyui-mcp-wordmark.svg", import.meta.url).href;
-  } catch {
-    logo.dataset.fellBack = "1";
-    logo.src = LOGO_SERVED_PATH;
-  }
+  brand.textContent = tr("panel.agent", "Agent");
   // #1942 — unobtrusive "Update" chip. Hidden until a local host session is
   // behind a published cut (or the running bundle does not match disk).
   const updateBadge = document.createElement("button");
@@ -34907,6 +34882,7 @@ function buildPanel() {
   const showHistory = linkPopover(historyBtn, histPop, "history", historyBtn.title);
   header.append(brand, updateBadge, actions, status, histPop);
   root.appendChild(header);
+  root.dataset.connection = "disconnected";
 
   // ── Utility strip (row 2): agent-feed gates now live here instead of
   // crowding the composer; future integrations (Civitai explorer, …) join it.
@@ -35125,7 +35101,7 @@ function buildPanel() {
       }
       if (id === selectedBackend) {
         chip.style.cssText =
-          "background:var(--p-primary-color,#2563eb);color:var(--p-primary-contrast-color,#fff);border-color:transparent;";
+          "background:var(--cmcp-blue-solid,#0b78c9);color:var(--p-primary-contrast-color,#fff);border-color:transparent;";
       }
       if (b.experimental) {
         // Applied AFTER the selected-background cssText above (which would
@@ -35510,57 +35486,71 @@ function buildPanel() {
   log.className = "cmcp-log";
   const empty = document.createElement("div");
   empty.className = "cmcp-empty";
-  const emptyIcon = document.createElement("i");
-  emptyIcon.className = "pi pi-sparkles";
-  const emptyTitle = document.createElement("div");
+  const emptyTitle = document.createElement("h2");
   emptyTitle.className = "cmcp-empty-title";
-  emptyTitle.textContent = tr("panel.your_agent_is_at_your_canvas", "Your agent is at your canvas");
-  const emptyBody = document.createElement("div");
-  emptyBody.textContent = tr(
-    "panel.build_and_edit_the_live_graph_generate",
-    "Build and edit the live graph, generate images & audio, run the workflow and read its errors, or find models on Civitai — every graph edit undoes with Ctrl+Z.",
-  );
-  empty.append(emptyIcon, emptyTitle, emptyBody);
-
-  // Example prompts surface the agent's newer capabilities and prefill the
-  // composer on click. `input` is assigned later in this closure; the click
-  // handlers run long after, so referencing it is safe.
-  // TRANSLATED on purpose: the chip is read by the HUMAN ("here's what you can ask"),
-  // and clicking it only prefills the composer — the text becomes the user's OWN
-  // message, which they can still edit before sending. Every backend we support is
-  // multilingual, so a Korean user sending a Korean prompt is the correct outcome; a
-  // Korean user staring at four English suggestions is the bug this exists to fix.
-  const EXAMPLES = [
-    { icon: "pi-volume-up", text: tr("panel.generate_a_30s_lofi_piano_track", "Generate a 30s lofi piano track") },
-    { icon: "pi-sliders-h", text: tr("panel.build_a_flux_txt2img_graph_and", "Build a Flux txt2img graph and run it") },
-    {
-      icon: "pi-exclamation-triangle",
-      text: tr("panel.run_the_workflow_and_tell_me_if", "Run the workflow and tell me if it errors"),
-    },
-    { icon: "pi-search", text: tr("panel.find_a_good_flux_lora_on_civitai", "Find a good Flux LoRA on Civitai and add it") },
-  ];
+  emptyTitle.textContent = tr("start.title", "What should we make?");
+  const emptyBody = document.createElement("p");
+  const startConnect = document.createElement("button");
+  startConnect.type = "button";
+  startConnect.className = "cmcp-btn cmcp-btn-primary cmcp-start-connect";
+  startConnect.textContent = tr("panel.connect", "Connect");
+  startConnect.addEventListener("click", () => connectBtn.click());
+  // Clicking a suggestion only fills the message box: it becomes the user's own
+  // message, still editable, which is why the suggestions are translated.
   const examplesBox = document.createElement("div");
   examplesBox.className = "cmcp-examples";
-  for (const ex of EXAMPLES) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "cmcp-example";
-    const i = document.createElement("i");
-    i.className = `pi ${ex.icon}`;
-    const t = document.createElement("span");
-    t.textContent = ex.text;
-    const arrow = document.createElement("i");
-    arrow.className = "pi pi-arrow-up-right";
-    arrow.setAttribute("aria-hidden", "true");
-    chip.append(i, t, arrow);
-    chip.addEventListener("click", () => {
-      input.value = ex.text;
-      input.focus();
-      input.dispatchEvent(new Event("input"));
-    });
-    examplesBox.appendChild(chip);
+  empty.append(emptyTitle, emptyBody, startConnect, examplesBox);
+  const START = {
+    empty: () => [
+      tr("start.empty_body", "Your graph is empty. Say what you want and the agent builds it."),
+      tr("start.make_picture", "Make a picture from text"),
+      tr("start.photo_to_video", "Turn a photo into a short video"),
+      tr("start.make_music", "Make a 30 second piano track"),
+      tr("start.find_model", "Find a good portrait model on CivitAI"),
+    ],
+    broken: () => [
+      tr("start.broken_body", "Some nodes in this graph aren't installed, so it can't run yet."),
+      tr("start.fix_missing", "Fix what's missing and run it"),
+      tr("start.explain", "Explain this workflow"),
+    ],
+    ready: () => [
+      tr("start.ready_body", "Say what to change in the open workflow, or ask about it."),
+      tr("start.run_and_fix", "Run it and fix anything that fails"),
+      tr("start.larger", "Make the result larger and sharper"),
+      tr("start.better_model", "Find a better model for this"),
+      tr("start.explain", "Explain this workflow"),
+    ],
+  };
+  let shownStart = null;
+  let launcherNote = null; // moot once an agent answers
+  function refreshStart() {
+    if (!empty.parentElement && shownStart) return;
+    let kind = "empty";
+    try {
+      kind = startKind(app?.rootGraph ?? app?.graph, globalThis.LiteGraph?.registered_node_types);
+    } catch { /* graph not ready yet: the empty wording is safe */ }
+    if (kind === shownStart) return;
+    shownStart = kind;
+    const [body, ...asks] = START[kind]();
+    emptyBody.textContent = body;
+    examplesBox.replaceChildren(...asks.map((text) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "cmcp-example";
+      chip.textContent = text;
+      chip.addEventListener("click", () => {
+        input.value = text;
+        input.focus();
+        input.dispatchEvent(new Event("input"));
+      });
+      return chip;
+    }));
   }
-  empty.appendChild(examplesBox);
+  refreshStart();
+  // The panel can mount before ComfyUI has loaded the workflow.
+  setTimeout(refreshStart, 1500);
+  root.addEventListener("pointerenter", refreshStart);
+  root.addEventListener("focusin", refreshStart);
   log.appendChild(empty);
 
   // ---- provider onboarding ----
@@ -36217,27 +36207,20 @@ function buildPanel() {
 
   const input = document.createElement("textarea");
   input.className = "cmcp-composer-input";
-  // Placeholder + empty-state hero reflect the active backend ("Ask Claude…" /
-  // "Ask ChatGPT…", "Claude is at your canvas" / "Ollama is at your canvas").
+  // The box asks for a wish; its tooltip names the provider and the / and @ keys.
   function setAskPlaceholder(id) {
     // `label` is a provider brand ("Claude", "Ollama") and is never translated — only the
     // sentence around it moves, hence a {label} hole rather than a concatenation, which
     // languages that put the verb last cannot reorder.
     const label = BACKEND_LABELS[id];
-    input.placeholder = tr("panel.ask_label_for_commands_context", "Ask {label}… / for commands, @ for context", {
+    input.placeholder = tr("start.placeholder", "Ask for anything");
+    input.title = tr("panel.ask_label_for_commands_context", "Ask {label}… / for commands, @ for context", {
       label: label || tr("panel.your_agent_inline", "your agent"),
     });
-    input.setAttribute("aria-label", input.placeholder);
-    // This runs on every backend switch and on first mount, so it is what the hero
-    // ACTUALLY ends up showing — the tr() at the empty-state construction above is
-    // overwritten here. Reuse that same key for the no-backend case so both paths land on
-    // one translated string instead of the hero silently reverting to English.
-    emptyTitle.textContent = label
-      ? tr("panel.label_is_at_your_canvas", "{label} is at your canvas", { label })
-      : tr("panel.your_agent_is_at_your_canvas", "Your agent is at your canvas");
+    input.setAttribute("aria-label", input.title);
   }
   setAskPlaceholder(selectedBackend);
-  input.rows = 1;
+  input.rows = 2;
 
   // ---- Attachment chip strip (visual manager for attachments[]) -------------
   // A Claude-Code-style row of chips ABOVE the input. Each chip mirrors one entry
@@ -36292,7 +36275,7 @@ function buildPanel() {
   ctxLabel.className = "cmcp-ctx";
   ctxLabel.title = tr("panel.context_window_used", "Context window used");
   const CTX_KEY = "comfyui-mcp.panel.ctxPct";
-  ctxLabel.textContent = "—"; // until the first usage report
+  ctxLabel.textContent = ""; // until the first usage report
   let contextUsage = null;
 
   function renderContextReadout() {
@@ -36315,7 +36298,7 @@ function buildPanel() {
     const pct = Math.round(clamped * 100);
     ctxLabel.title = tr("panel.context_window_used", "Context window used");
     ringTitle.textContent = tr("panel.context_window_pct_used", "Context window ~{pct}% used", { pct });
-    ctxLabel.textContent = clamped > 0 ? `${pct}%` : "—";
+    ctxLabel.textContent = clamped > 0 ? `${pct}%` : "";
   }
   // #381: the ring is persisted PER conversation, not globally. A single global
   // key showed the PREVIOUS conversation's fill against the newly-switched one
@@ -36326,7 +36309,7 @@ function buildPanel() {
   // thread), distinct per conversation so neither a workflow switch nor picking an
   // older history entry in the same workflow leaks a stale fill (codex P2). There
   // is deliberately NO workflow-scope fallback: the pre-first-message view has no
-  // conversation, so it has no key — the ring stays "—" and nothing is persisted
+  // conversation, so it has no key — the ring stays blank and nothing is persisted
   // or painted against it, so a re-push in that gap can't leak into the thread the
   // first message then mints (codex P2). Returns null when no thread is shown.
   function ctxScopeKey() {
@@ -36372,7 +36355,7 @@ function buildPanel() {
     if (v > 0) setContextPct(v);
     else {
       setContextPct(0);
-      ctxLabel.textContent = "—";
+      ctxLabel.textContent = "";
     }
     renderContextReadout();
   }
@@ -37392,7 +37375,7 @@ function buildPanel() {
 
   const attachBtn = iconBtn("pi-paperclip", tr("panel.attach_an_image_video_workflow_json_or", "Attach an image, video, workflow (.json), or text file"));
   const micBtn = iconBtn("pi-microphone", tr("panel.dictate_browser_speech_recognition", "Dictate (browser speech recognition)"));
-  const sendBtn = iconBtn("pi-send", tr("panel.send_enter", "Send (Enter)"));
+  const sendBtn = iconBtn("pi-arrow-up", tr("panel.send_enter", "Send (Enter)"));
   sendBtn.type = "submit";
   sendBtn.classList.add("cmcp-send");
 
@@ -37405,8 +37388,7 @@ function buildPanel() {
   fileInput.multiple = true;
   fileInput.hidden = true;
 
-  // ── Deafen / Blind agent-feed toggles — live on the header utility strip
-  // (row 2), not the composer; they still tint the composer's context ring so
+  // ── Deafen / Blind agent-feed toggles — live in the connection menu; they still tint the composer's context ring so
   // "why is the ring red" answers itself. Blind uses PrimeIcons (bundled);
   // Deafen draws an inline ear SVG (PrimeIcons has no ear glyph) — monochrome
   // currentColor strokes, no event attrs, same registry-YARA-safe recipe as
@@ -37424,10 +37406,6 @@ function buildPanel() {
   }
   const deafenBtn = toolbarBtn("pi-volume-up", tr("panel.deafen", "Deafen"));
   const blindBtn = toolbarBtn("pi-eye", tr("panel.blind", "Blind"));
-  // Icon-only (user request): the glyph + tint + tooltip carry the state; the
-  // label span stays in the DOM (visually hidden) for screen readers.
-  deafenBtn.classList.add("cmcp-toolbtn-iconic");
-  blindBtn.classList.add("cmcp-toolbtn-iconic");
   // Ear icon (Lucide-style strokes): the ear is always drawn; the slash strokes
   // toggle for the deafened state (ear vs ear-off).
   let deafenSlash;
@@ -37677,10 +37655,10 @@ function buildPanel() {
   const openTraining = (opts = {}) => openSidePanelTab("training", { dock: opts.dock !== false });
   const openRunpod = () => openSidePanelTab("local");
   // Media Manager: browse output/ and input/, bulk-move bad renders to a
-  // restorable trash (py/media_routes.py). Opens CENTERED and large rather than
-  // docked — a thumbnail grid wants the room — unless the panel is already open.
+  // restorable trash (py/media_routes.py). Opens in the drawer like the others;
+  // its widen button gives the grid more room.
   const openMedia = (opts = {}) => openSidePanelTab("media", {
-    dock: opts.dock === true,
+    dock: opts.dock !== false,
     ...(opts.dir ? { tabOpts: { dir: opts.dir } } : {}),
   });
   const mediaBtn = toolbarBtn("pi-images", tr("sidepanel_ui.media", "Media"));
@@ -37768,7 +37746,7 @@ function buildPanel() {
   // `comfyui_target` frames (wired below). The pod runs our template → full parity.
   let _runpodStatus = null; // last runpod_status frame
   let _comfyuiTarget = null; // last comfyui_target frame
-  const runpodBtn = toolbarBtn("pi-circle", tr("panel.local", "Local"));
+  const runpodBtn = toolbarBtn("pi-circle", tr("start.cloud", "Cloud"));
   runpodBtn.querySelector(".pi").remove();
   runpodBtn.title = tr("panel.runpod_run_this_session_on_a_cloud", "RunPod — run this session on a cloud GPU (deploy / start / stop / connect), or switch back to local.");
   {
@@ -37812,11 +37790,11 @@ function buildPanel() {
     } else if (onPod) {
       label.textContent = tr("panel.runpod", "RunPod");
     } else {
-      label.textContent = tr("panel.local", "Local");
+      label.textContent = tr("start.cloud", "Cloud");
     }
     runpodBtn.classList.toggle("cmcp-runpod-onpod", onPod);
     const alertCount = _runpodAlerts.size;
-    runpodBtn.style.color = alertCount > 0 ? "#f59e0b" : onPod ? "#60a5fa" : "";
+    runpodBtn.style.color = alertCount > 0 ? "#f59e0b" : "";
     const gpu = s && s.watching && s.gpu ? ` · ${s.gpu}` : "";
     const cost = s && s.watching && s.cost_per_hr != null ? ` · $${Number(s.cost_per_hr).toFixed(3)}/hr` : "";
     // The reason lookup stays INSIDE the guard: _runpodAlerts is empty in the common
@@ -37863,70 +37841,26 @@ function buildPanel() {
   };
   reflectRunpodHost();
 
-  const toolbarSpacer = document.createElement("span");
-  toolbarSpacer.className = "cmcp-spacer";
-  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn, toolbarSpacer, deafenBtn, blindBtn);
-  // Fit the utility strip to any panel width: keep as many
-  // whole labels as fit, dropping them from the right (the active tab keeps its
-  // label longest), then icons only, then tighter icons, then a second row.
-  // Never a row of "M…" "C…" stubs.
-  {
-    const NOLABEL = "cmcp-tb-nolabel";
-    let raf = 0;
-    let mo = null;
-    const labelled = () =>
-      [...toolbar.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
-    // Which buttons lose their label when only k labels are kept.
-    const dropOrder = (btns) => {
-      const order = btns.map((b, i) => i).reverse();
-      const act = btns.findIndex((b) => b.classList.contains("cmcp-toolbtn-active"));
-      if (act >= 0) { order.splice(order.indexOf(act), 1); order.push(act); }
-      return order;
-    };
-    // Measure a hidden copy at its natural (max-content) width, so shrinking
-    // buttons can't hide the overflow. It sits in the same container, so the
-    // panel's container queries apply to it too.
-    const overflows = (dropped, compact = false) => {
-      const probe = toolbar.cloneNode(true);
-      probe.className = "cmcp-toolbar cmcp-tb-measure" + (compact ? " cmcp-tb-compact" : "");
-      probe.setAttribute("aria-hidden", "true");
-      probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:max-content;left:0;top:0";
-      const pb = [...probe.querySelectorAll(":scope > .cmcp-toolbtn:not(.cmcp-toolbtn-iconic):not([hidden])")];
-      pb.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
-      toolbar.parentElement.appendChild(probe);
-      const need = probe.getBoundingClientRect().width;
-      probe.remove();
-      return need > toolbar.getBoundingClientRect().width + 1;
-    };
-    const apply = (btns, dropped, compact, wrap) => {
-      btns.forEach((b, i) => b.classList.toggle(NOLABEL, dropped.has(i)));
-      toolbar.classList.toggle("cmcp-tb-compact", compact);
-      toolbar.classList.toggle("cmcp-tb-wrap", wrap);
-      mo?.takeRecords(); // our own class changes must not re-trigger the fit
-    };
-    const fit = () => {
-      raf = 0;
-      if (!toolbar.isConnected || toolbar.clientWidth === 0) return;
-      const btns = labelled();
-      const order = dropOrder(btns);
-      const dropped = new Set();
-      for (let k = 0; k <= order.length; k++) {
-        if (k > 0) dropped.add(order[k - 1]);
-        if (!overflows(dropped)) return apply(btns, dropped, false, false);
-      }
-      // All icons: try tighter spacing before wrapping onto a second row.
-      apply(btns, dropped, true, overflows(dropped, true));
-    };
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(fit); };
-    if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(toolbar);
-    mo = new MutationObserver((muts) => { if (muts.some((m) => m.target !== toolbar)) schedule(); });
-    mo.observe(toolbar, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden"] });
-    schedule();
+  toolbar.setAttribute("role", "group");
+  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn);
+  // What the agent may hear and see is a setting, not a tool.
+  const feedRow = document.createElement("div");
+  feedRow.className = "cmcp-feed-gates";
+  feedRow.append(deafenBtn, blindBtn);
+  advToggle.before(feedRow);
+  // A rail beside the chat when there is room for both, a row above it when not.
+  // The rail sits on the canvas side, where the drawer opens.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (!root.clientWidth) return;
+      root.classList.toggle("cmcp-railed", root.clientWidth >= 344);
+      const box = root.getBoundingClientRect();
+      root.classList.toggle("cmcp-rail-left", box.left + box.right > window.innerWidth);
+    }).observe(root);
   }
   setActiveToolbarTab(null);
 
-  // Feature-flag the newer toolbar surfaces (Apps / Training / RunPod). Hidden by
-  // default; opt in via Settings › Features. Inline display (not the `hidden`
+  // Apps / Training / RunPod can each be hidden in Settings › Features. Inline display (not the `hidden`
   // attribute) for the same reason as the mobile-beta button — the button's own
   // `display` rule outranks `[hidden]`. The flag state is also relayed to a
   // connected mobile app on connect (see the flags push below), so its nav bar
@@ -38681,9 +38615,11 @@ function buildPanel() {
     // input and must still render its empty bubble (#241).
     if (isDroppedAgentReplay(text)) return;
     const safeText = stripAgentDirectedBlocks(coerceMessageText(text));
-    clearEmpty();
+    const prelude = empty.parentElement && isReadyGreeting(safeText);
+    if (!prelude) clearEmpty();
     const b = document.createElement("div");
     b.className = "cmcp-bubble agent";
+    b.classList.toggle("cmcp-prelude", prelude);
     b.classList.add("cmcp-agent-copy");
     b.dataset.speaker = tr("panel.agent", "Agent");
     renderRichText(b, safeText);
@@ -38697,12 +38633,14 @@ function buildPanel() {
     // never reach textContent as "[object Object]" — live OR on card replay (#276).
     text = stripAgentDirectedBlocks(coerceMessageText(text));
     detail = detail == null ? detail : stripAgentDirectedBlocks(coerceMessageText(detail));
-    clearEmpty();
+    // A read the backend makes on connecting, before anyone has asked for anything.
+    const prelude = empty.parentElement && !agentWorking && !error && icon === "pi-eye";
+    if (!prelude) clearEmpty();
     // Unconfirmed outcomes and disclosures must stay visible. A queued
     // command's check indicates the command result, not that a render finished.
     const warning = !error && (icon === "pi-exclamation-triangle" || icon === "pi-question-circle");
     const card = document.createElement(detail ? "details" : "div");
-    card.className = "cmcp-card cmcp-activity" + (error ? " error" : warning ? " warning" : "");
+    card.className = "cmcp-card cmcp-activity" + (error ? " error" : warning ? " warning" : "") + (prelude ? " cmcp-prelude" : "");
     const head = document.createElement(detail ? "summary" : "div");
     head.className = "cmcp-card-head";
     const i = document.createElement("i");
@@ -40886,6 +40824,7 @@ function buildPanel() {
     b.textContent = coerceMessageText(text);
     log.appendChild(b);
     scrollLog();
+    return b;
   }
 
   /**
@@ -41268,6 +41207,7 @@ function buildPanel() {
     thinkingLabel = null;
     setChatSurfaceForCards();
     log.appendChild(empty);
+    refreshStart();
     if (agentWorking) showThinking();
   }
 
@@ -41305,7 +41245,7 @@ function buildPanel() {
     resetFeed();
     renderTodo([]); // fresh chat → empty plan tray
     setContextPct(0);
-    ctxLabel.textContent = "—";
+    ctxLabel.textContent = "";
     persistThreads();
   }
 
@@ -41778,7 +41718,7 @@ function buildPanel() {
         );
         // The armContext line just above is AGENT-facing and stays English; this one is
         // the transcript note the human reads, so only this one is translated.
-        appendSystem(tr("panel.canvas_same_conversation", "Canvas → {name} (same conversation).", { name }));
+        if (!empty.parentElement) appendSystem(tr("panel.canvas_same_conversation", "Canvas → {name} (same conversation).", { name }));
       }
       return;
     }
@@ -42220,7 +42160,7 @@ function buildPanel() {
       resetFeed();
       renderTodo([], { persist: false });
       setContextPct(0);
-      ctxLabel.textContent = "—";
+      ctxLabel.textContent = "";
       client?.sendFrame?.({ type: "new_session" });
       showHistory(false);
       appendSystem(tr("panel.chat_history_was_cleared_from_this_browser", "Chat history was cleared from this browser."));
@@ -42716,11 +42656,12 @@ function buildPanel() {
       // Described, not illustrated: writing the rejected form here would trip the guard.
       statusText.textContent = STATUS_LABEL[state]?.() ?? state;
       liveStatus = state;
+      root.dataset.connection = state;
       // Once the agent is up, a provider demonstrably works, so the setup card is moot
       // whatever the readiness probe says. This side effect used to live in the client's
       // emitStatus, which cannot see `onboard`. try/catch still guards the genuine case the
       // original comment described: a status arriving before the card is built.
-      if (state === "connected") { try { onboard.hidden = true; } catch {} }
+      if (state === "connected") { try { onboard.hidden = true; } catch {} launcherNote?.remove(); }
       // #2218 — a card painted on a replacement WebSocket remains answerable when the
       // replacement proves the SAME bridge URL + server-issued session epoch. A status
       // string or socket id cannot make that distinction: `"connected"` re-fires on
@@ -46048,7 +45989,8 @@ function buildPanel() {
       connectBtn.disabled = false;
       connectBtn.textContent = tr("panel.connect", "Connect");
       showSettings(true);
-      appendSystem(
+      launcherNote?.remove();
+      launcherNote = appendSystem(
         start?.installed
           ? tr(
               "panel.launcher_could_not_start_mcp",

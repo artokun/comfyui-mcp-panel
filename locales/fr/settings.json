@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "Afficher Apps",
-    "tooltip": "Affiche le bouton Apps dans la barre d'outils — la couche micro-apps (convertir un workflow en app en un clic, l'exécuter en local ou sur un pod, publier et explorer). Désactivé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
+    "tooltip": "Affiche le bouton Apps dans la barre d'outils — la couche micro-apps (convertir un workflow en app en un clic, l'exécuter en local ou sur un pod, publier et explorer). Activé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "Afficher Entraînement",
-    "tooltip": "Affiche le bouton Entraînement dans la barre d'outils — l'assistant d'entraînement LoRA (rassemblement, légendage, lancement et suivi du dataset). Désactivé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
+    "tooltip": "Affiche le bouton Entraînement dans la barre d'outils — l'assistant d'entraînement LoRA (rassemblement, légendage, lancement et suivi du dataset). Activé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "Afficher RunPod / Local",
-    "tooltip": "Affiche le bouton d'hôte RunPod / Local dans la barre d'outils — déployer, démarrer, arrêter ou connecter un pod GPU cloud, ou revenir en local. Désactivé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
+    "tooltip": "Affiche le bouton d'hôte RunPod / Local dans la barre d'outils — déployer, démarrer, arrêter ou connecter un pod GPU cloud, ou revenir en local. Activé par défaut ; l'indicateur est aussi transmis à une appli mobile connectée."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Médias générés dans le chat",

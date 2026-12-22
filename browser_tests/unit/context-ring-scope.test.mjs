@@ -134,7 +134,7 @@ test("codex-P2: refreshContextRingForScope blanks when no conversation is shown"
   const { helpers, setCalls, ctxLabel } = buildHelpers({ thread: null });
   helpers.refreshContextRingForScope();
   assert.equal(setCalls.at(-1), 0);
-  assert.equal(ctxLabel.textContent, "—");
+  assert.equal(ctxLabel.textContent, "");
 });
 
 test("#381 switching conversations never shows the previous one's fill", () => {
@@ -149,7 +149,7 @@ test("#381 switching conversations never shows the previous one's fill", () => {
   thread.id = "t-B";
   helpers.refreshContextRingForScope();
   assert.equal(setCalls.at(-1), 0, "switching to an unused conversation must blank the ring, not keep A's fill");
-  assert.equal(ctxLabel.textContent, "—");
+  assert.equal(ctxLabel.textContent, "");
 
   // B accrues its own smaller fill.
   ss.setItem(helpers.ctxScopeKey(), "0.24");
@@ -230,7 +230,7 @@ test("#381 refreshContextRingForScope blanks the ring when the conversation has 
   const { helpers, setCalls, ctxLabel } = buildHelpers({ thread: { id: "t-fresh" } });
   helpers.refreshContextRingForScope();
   assert.equal(setCalls.at(-1), 0);
-  assert.equal(ctxLabel.textContent, "—");
+  assert.equal(ctxLabel.textContent, "");
 });
 
 test("#381 clearAllCtxScopes drops every conversation's fill and the legacy global key", () => {
@@ -263,7 +263,7 @@ test("DSH raw usage restores per conversation and never leaks to a new thread", 
   thread.sessionId = "session-A";
   thread.id = "dsh-B";
   helpers.refreshContextRingForScope();
-  assert.equal(ctxLabel.textContent, "—");
+  assert.equal(ctxLabel.textContent, "");
   thread.id = "dsh-A";
   helpers.refreshContextRingForScope();
   assert.equal(ctxLabel.textContent, "77.6K/1M");

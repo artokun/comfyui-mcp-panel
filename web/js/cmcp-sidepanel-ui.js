@@ -38,7 +38,7 @@ const TABS = [
   { key: "civitai", get label() { return tr("sidepanel_ui.civitai", "CivitAI"); }, icon: "pi-images", factory: createCivitaiContent },
   { key: "apps", get label() { return tr("sidepanel_ui.apps", "Apps"); }, icon: "pi-th-large", factory: createAppsContent },
   { key: "training", get label() { return tr("sidepanel_ui.training", "Training"); }, icon: "pi-bolt", factory: createTrainingContent },
-  { key: "local", get label() { return tr("sidepanel_ui.runpod", "RunPod"); }, icon: "pi-server", factory: createLocalContent },
+  { key: "local", get label() { return tr("start.cloud", "Cloud"); }, icon: "pi-server", factory: createLocalContent },
   { key: "media", get label() { return tr("sidepanel_ui.media", "Media"); }, icon: "pi-images", factory: createMediaContent },
 ];
 // Legacy per-surface alias classes applied to the modal while that tab is active.
@@ -54,11 +54,15 @@ function injectCss() {
   /* The unified card. container-type makes it the query container so a NARROW
      docked panel collapses the tab labels even on a wide screen. */
   .cmcp-modal.cmcp-sidepanel { width: min(1150px, 94vw); max-width: none; height: 90vh;
-    max-height: 90vh; padding: 0; gap: 0; overflow: hidden; container-type: inline-size; }
+    max-height: 90vh; padding: 0; gap: 0; overflow: hidden; container-type: inline-size;
+    /* One blue in every tool: ComfyUI's Run button, dark enough for white text. */
+    --p-primary-color: color-mix(in srgb, var(--primary-background, #0b8ce9) 82%, #000);
+    --p-primary-contrast-color: #fff; }
   .cmcp-cv-head { display: flex; align-items: center; gap: .5rem; padding: .6rem .7rem;
     border-bottom: 1px solid var(--p-content-border-color, #3f3f46); flex-wrap: wrap; }
   .cmcp-cv-tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
-  .cmcp-sp-title { font-weight: 600; font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.0462); color: var(--p-text-color, #fafafa); padding: 0 .25rem; }
+  .cmcp-sp-title { margin-inline-end: auto; font-weight: 600; font-size: calc(var(--cmcp-fs, 0.8125rem) * 1.1538); color: var(--p-text-color, #fafafa); padding: 0 .25rem; }
+  .cmcp-cv-overlay:not(.cmcp-docked) .cmcp-sp-wide { display: none; }
   .cmcp-cv-tab { display: inline-flex; align-items: center; gap: .3rem; padding: .3rem .55rem;
     border-radius: 8px; border: 1px solid transparent; background: transparent;
     color: var(--p-text-muted-color, #a1a1aa); cursor: pointer; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9846); }
@@ -68,6 +72,7 @@ function injectCss() {
     color: var(--p-primary-contrast-color, #fff); border-color: transparent; }
   .cmcp-cv-subnav { display: flex; align-items: center; gap: .4rem; padding: .45rem .7rem;
     border-bottom: 1px solid var(--p-content-border-color, #3f3f46); flex-wrap: wrap; }
+  .cmcp-cv-subnav:has(> .cmcp-cv-search[style*="none"]):has(> .cmcp-cv-frow:empty) { display: none; }
   .cmcp-cv-search { flex: 1 1 8rem; min-width: 6rem; padding: .35rem .5rem; border-radius: 8px;
     background: var(--p-surface-950, #111); border: 1px solid var(--p-content-border-color, #3f3f46);
     color: var(--p-text-color, #fafafa); }
@@ -92,9 +97,9 @@ function injectCss() {
      close() reverses it before detaching. Below the lightbox (z 10002). */
   .cmcp-cv-overlay.cmcp-docked { display: block; padding: 0; background: transparent;
     pointer-events: none; }
-  .cmcp-cv-overlay.cmcp-docked .cmcp-modal { position: fixed; pointer-events: auto;
+  .cmcp-cv-overlay.cmcp-docked .cmcp-modal.cmcp-sidepanel { position: fixed; pointer-events: auto;
     width: auto; max-width: none; height: auto; max-height: none; border-radius: 0;
-    box-shadow: -8px 0 32px rgba(0,0,0,.45); transform: translateX(24px); opacity: 0;
+    border-block: 0; box-shadow: none; transform: translateX(24px); opacity: 0;
     transition: transform .28s ease, opacity .28s ease; }
   .cmcp-cv-overlay.cmcp-docked.cmcp-dock-in .cmcp-modal { transform: translateX(0); opacity: 1; }
   /* Responsive tab bar (container query): a narrow docked panel collapses to
@@ -122,6 +127,8 @@ const el = (tag, cls, txt) => {
  *  fade. The DOM is removed after the transition window (jsdom fires no
  *  transitionend, so a fixed timer drives it). Idempotent. */
 const DOCK_SLIDE_OUT_MS = 240;
+const DRAWER_WIDTH = 380;
+const DRAWER_WIDE = 760;
 function slideOutThenRemove(overlay) {
   const docked = overlay.classList.contains("cmcp-docked");
   overlay.style.pointerEvents = "none";
@@ -158,8 +165,19 @@ export function openSidePanel(ctx = {}, opts = {}) {
   const closeBtn = el("button", "cmcp-cv-iconbtn");
   closeBtn.innerHTML = '<i class="pi pi-times"></i>';
   closeBtn.title = tr("sidepanel_ui.close", "Close");
-  closeBtn.style.marginLeft = "auto";
-  head.append(titleEl, closeBtn);
+  // The drawer leaves the canvas in view; widening gives a grid or a form the room.
+  const wideBtn = el("button", "cmcp-cv-iconbtn cmcp-sp-wide");
+  let wide = false;
+  const setWide = (on) => {
+    wide = on;
+    wideBtn.innerHTML = `<i class="pi ${on ? "pi-window-minimize" : "pi-window-maximize"}"></i>`;
+    wideBtn.title = on ? tr("sidepanel_ui.narrower", "Make narrower") : tr("sidepanel_ui.wider", "Make wider");
+    wideBtn.setAttribute("aria-label", wideBtn.title);
+    wideBtn.setAttribute("aria-pressed", String(on));
+  };
+  setWide(false);
+  wideBtn.addEventListener("click", () => { setWide(!wide); applyDock(); });
+  head.append(titleEl, wideBtn, closeBtn);
 
   const subnav = el("div", "cmcp-cv-subnav");
   const searchEl = el("input", "cmcp-cv-search");
@@ -170,6 +188,7 @@ export function openSidePanel(ctx = {}, opts = {}) {
   searchEl.placeholder = tr("sidepanel_ui.search", "Search…");
   const extras = el("div", "cmcp-cv-frow"); // content-provided subnav content
   extras.style.flex = "1 1 auto";
+  extras.style.minWidth = "0"; // wrap inside a narrow drawer instead of widening it
   subnav.append(searchEl, extras);
 
   const body = el("div", "cmcp-cv-body");
@@ -228,6 +247,9 @@ export function openSidePanel(ctx = {}, opts = {}) {
     overlay.style.display = "";
     if (geo?.status === "docked" && window.innerWidth >= 900) {
       overlay.classList.add("cmcp-docked");
+      const spare = Math.max(0, window.innerWidth - geo.left - geo.right - (wide ? DRAWER_WIDE : DRAWER_WIDTH));
+      const paneOnLeft = geo.left >= geo.right;
+      if (paneOnLeft) geo.right += spare; else geo.left += spare;
       modal.style.left = `${Math.round(geo.left)}px`;
       modal.style.top = `${Math.round(geo.top)}px`;
       modal.style.right = `${Math.round(geo.right)}px`;
