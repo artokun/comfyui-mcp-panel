@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { runSetWidget } from "../../web/js/lib/set-widget.js";
+import { sameDeferredWidgetValue } from "../../web/js/lib/deferred-widget-edit.js";
 import { resolvePromotedInnerTarget } from "../../web/js/lib/widget-write.js";
 import { findSubgraphOwner } from "../../web/js/lib/subgraph-scope.js";
 import { nodeInstanceIdentity } from "../../web/js/lib/node-identity.js";
@@ -65,16 +67,16 @@ function extractShippingMethod(signature) {
 }
 
 function extractTargetFenceProperty() {
-  const start = PANEL_SRC.indexOf("const assertGraphSetWidgetTargetStillCurrent = () => {");
+  const start = PANEL_SRC.indexOf("const assertGraphSetWidgetTargetStillCurrent = (phase) => {");
   const end = PANEL_SRC.indexOf("\n    // #314:", start);
   assert.ok(start >= 0 && end > start, "production graph_set_widget fence not found");
   const bodyStart = PANEL_SRC.indexOf("{", start) + 1;
   const bodyEnd = PANEL_SRC.lastIndexOf("\n    };", end);
   assert.ok(bodyStart > 0 && bodyEnd > bodyStart, "production graph_set_widget fence body not found");
-  return `assertTargetStillCurrent: () => {${PANEL_SRC.slice(bodyStart, bodyEnd)}\n      }`;
+  return `assertTargetStillCurrent: (phase) => {${PANEL_SRC.slice(bodyStart, bodyEnd)}\n      }`;
 }
 
-function makeProductionTargetFence({ node, graph, expectedNodeType, expectedNodeIdentity }) {
+function makeProductionTargetFence({ node, graph, expectedNodeType, expectedNodeIdentity, deferred }) {
   const fenceProperty = extractTargetFenceProperty();
   const makeFence = new Function(
     "getGraphCtx",
@@ -83,8 +85,11 @@ function makeProductionTargetFence({ node, graph, expectedNodeType, expectedNode
     "assertExpectedPromotedScope",
     "WORKFLOW_UUID_FIELD",
     "nodeInstanceIdentity",
+    "sameDeferredWidgetValue",
+    "deferred",
     `return function (node_id, expected_node_type, workflow_uuid, expected_scope, node, defer_replay, expected_node_identity) {
       const enforceDeferredExpected = defer_replay === true;
+      const { widget, value, expected_value, deferredTargetMatches } = deferred ?? {};
       return ({ ${fenceProperty} }).assertTargetStillCurrent;
     };`,
   );
@@ -96,7 +101,9 @@ function makeProductionTargetFence({ node, graph, expectedNodeType, expectedNode
     () => {},
     "workflow_uuid",
     nodeInstanceIdentity,
-  )(node.id, expectedNodeType, undefined, undefined, node, undefined, expectedNodeIdentity);
+    sameDeferredWidgetValue,
+    deferred,
+  )(node.id, expectedNodeType, undefined, undefined, node, !!deferred, expectedNodeIdentity);
   return {
     fence,
     replaceNode: (replacement) => {
@@ -907,3 +914,39 @@ test("#1925 parent-rail check resolves the wrapper on the live root", () => {
     /promoted parent rail changed or became unverifiable/,
   );
 });
+
+for (const change of ["none", "before write", "during flush", "reset during flush"]) {
+  test(`#1716 deferred field checks the correct value on each side of the write (${change})`, async () => {
+    const w = { name: "value", type: "text", value: "old", callback: () => {} };
+    const node = { id: 5, type: "PrimitiveString", widgets: [w], inputs: [] };
+    const registry = { PrimitiveString: {} };
+    const { fence } = makeProductionTargetFence({
+      node, graph: {}, expectedNodeType: node.type,
+      deferred: {
+        widget: "value", value: "new", expected_value: "old",
+        deferredTargetMatches: (n, field, expected) => n === node && field === w && w.value === expected,
+      },
+    });
+    let writes = 0;
+    const run = () => runSetWidget(node, "value", "new", {
+      registry, getRegistry: () => registry,
+      getFreshObjectInfo: async () => {
+        if (change === "before write") w.value = "manual";
+        return registry;
+      },
+      assertTargetStillCurrent: fence,
+      beforeChange: () => { writes++; },
+      afterChange() {},
+      setDirty() {},
+      awaitFrontendWidgetFlush: async () => {
+        assert.equal(w.value, "new");
+        if (change === "during flush") w.value = "manual";
+        if (change === "reset during flush") w.value = "old";
+      },
+    });
+    if (change === "none") await run();
+    else await assert.rejects(run(), change === "before write" ? /before the write/ : /after writing/);
+    assert.equal(writes, change === "before write" ? 0 : 1);
+    assert.equal(w.value, change === "none" ? "new" : change === "reset during flush" ? "old" : "manual");
+  });
+}

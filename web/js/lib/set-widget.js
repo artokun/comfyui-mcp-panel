@@ -1091,8 +1091,8 @@ async function runSetWidgetBody(
   // backend oracle above can yield to a workflow switch, so do not let helper
   // repairs or recovery option changes mutate the stale graph before the main
   // widget write gets its own fence check (#718).
-  const assertTargetStillCurrentNow = () => {
-    if (typeof assertTargetStillCurrent === "function") assertTargetStillCurrent();
+  const assertTargetStillCurrentNow = (phase) => {
+    if (typeof assertTargetStillCurrent === "function") assertTargetStillCurrent(phase);
   };
   // (2) Repair positional UNKNOWN/UNKNOWN_n widget names against the live def so
   //     the caller's real widget name resolves (#199) — resolved direct node only.
@@ -1519,13 +1519,13 @@ async function runSetWidgetBody(
     if (liveTextEditorRetainsWrite(set)) return withLiveOccurrence(set);
     await flushFrontendWidgets();
     assertNotAbandoned();
-    assertTargetStillCurrentNow();
+    assertTargetStillCurrentNow("readback");
     if (widgetStillHolds(set)) return withLiveOccurrence(set);
     assertNotAbandoned();
     const retried = rewrite();
     await flushFrontendWidgets();
     assertNotAbandoned();
-    assertTargetStillCurrentNow();
+    assertTargetStillCurrentNow("readback");
     if (widgetStillHolds(retried)) return withLiveOccurrence(retried);
     const live = readLiveWritten(retried);
     throw new WidgetWriteError(

@@ -485,6 +485,7 @@ import {
   isSafeDeferredWidgetValue,
   sameDeferredWidgetValue,
 } from "./lib/deferred-widget-edit.js";
+import { captureDeferredTextPromotion } from "./lib/deferred-text-promotion.js";
 import { declaredInputNames, runRemoveWidget } from "./lib/remove-widget.js";
 import {
   filterServerConfirmedInputSubfolderCandidates,
@@ -14992,7 +14993,7 @@ function lateMutationReceiptList() {
  * parked. The expected value is the optimistic-concurrency check for the time
  * spent waiting; without it a deferred edit could overwrite a user's change.
  */
-function deferredWidgetSafetyReason(node, widgetName, value, expectedValue) {
+function deferredWidgetSafetyReason(node, widgetName, value, expectedValue, promotion) {
   if (!node || typeof node !== "object") return "the target node is unavailable";
   if (typeof widgetName !== "string" || !widgetName || widgetName.includes(".")) {
     return "the deferred path requires one concrete widget name";
@@ -15000,17 +15001,7 @@ function deferredWidgetSafetyReason(node, widgetName, value, expectedValue) {
   if (!isSafeDeferredWidgetValue(value) || !isSafeDeferredWidgetValue(expectedValue)) {
     return "the deferred path accepts only scalar widget values";
   }
-  let promotedResolution;
-  try {
-    // The normal writer resolves this route to an inner widget and synchronizes
-    // one or more parent rails. A deferred scalar replay cannot carry that
-    // multi-object transaction, so refuse every recognized promotion before it
-    // can fall through to the host widget by name.
-    promotedResolution = resolvePromotedInnerTarget(node, widgetName, () => null);
-  } catch {
-    return `widget "${widgetName}" has an unreadable promoted/subgraph route; the deferred path fails closed`;
-  }
-  if (promotedResolution?.promoted) {
+  if (promotion ? !promotion() : node.subgraph) {
     return `widget "${widgetName}" is a promoted/subgraph route and cannot be deferred safely`;
   }
   const target = Array.isArray(node.widgets)
@@ -19201,7 +19192,13 @@ const GRAPH_TOOL_EXECUTORS = {
             `a widget whose name is unique on the node (#2143).`,
         );
       }
-      const safetyReason = deferredWidgetSafetyReason(node, widget, value, expected_value);
+      const promotion = node.subgraph && graph === rootGraph && typeof value === "string" &&
+        typeof expected_value === "string" && expected_scope?.scope === "root" &&
+        String(expected_scope.owner_node_id) === String(node.id) && expected_scope.graph_identity &&
+        expected_scope.workflow_uuid && expected_node_identity && expected_node_type === node.type
+        ? captureDeferredTextPromotion(node, widget, sourceForSubgraphInput)
+        : null;
+      const safetyReason = deferredWidgetSafetyReason(node, widget, value, expected_value, promotion);
       if (safetyReason) {
         throw new Error(
           `graph_set_widget cannot defer "${String(widget)}" on node ${node?.id ?? node_id}: ${safetyReason}`,
@@ -19214,11 +19211,11 @@ const GRAPH_TOOL_EXECUTORS = {
       const widgetType = originalWidget.type;
       // A same-named replacement with an equal value can do different work.
       // Keep the witness private to this page, including across schema awaits.
-      const matches = (liveNode, liveWidget) =>
+      const matches = (liveNode, liveWidget, expected = expected_value) =>
         liveNode === node && liveNode.type === originalType && liveWidget === originalWidget &&
         liveWidget.type === widgetType && liveWidget.callback === callback &&
         liveWidget.serializeValue === serializer &&
-        !deferredWidgetSafetyReason(liveNode, widget, value, expected_value);
+        !deferredWidgetSafetyReason(liveNode, widget, value, expected, promotion);
       if (sameDeferredWidgetValue(originalWidget.value, value)) {
         return {
           deferred: false,
@@ -19241,7 +19238,7 @@ const GRAPH_TOOL_EXECUTORS = {
             `Retry with defer_until_idle:true when the queue can be read.`,
         );
       }
-      const apply = () => GRAPH_TOOL_EXECUTORS.graph_set_widget({
+      const apply = (stillPending) => GRAPH_TOOL_EXECUTORS.graph_set_widget({
         node_id,
         widget,
         value,
@@ -19253,7 +19250,10 @@ const GRAPH_TOOL_EXECUTORS = {
         expected_value,
         defer_replay: true,
         ...(clear !== undefined ? { clear } : {}),
-      }, matches);
+      }, (liveNode, liveWidget, expected, phase, current) =>
+        current.graph === graph && current.rootGraph === rootGraph &&
+        (phase === "readback" || !stillPending || stillPending()) &&
+        matches(liveNode, liveWidget, expected));
       if (queueCounts.running === 0 && queueCounts.pending === 0) return apply();
       return getDeferredWidgetEditQueue().enqueue({
         node_id: node.id,
@@ -19333,7 +19333,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // before their first graph/editor mutation. Optional witnesses remain optional for
     // legacy callers; when present, all validation is fail-closed and identity is compared
     // against the live object rather than a serialized node field.
-    const assertGraphSetWidgetTargetStillCurrent = () => {
+    const assertGraphSetWidgetTargetStillCurrent = (phase) => {
       assertActiveWorkflowCommandTarget({
         cmd: "graph_set_widget",
         [WORKFLOW_UUID_FIELD]: workflow_uuid,
@@ -19421,14 +19421,21 @@ const GRAPH_TOOL_EXECUTORS = {
         );
       }
       if (enforceDeferredExpected) {
+        // The post-flush fence follows a write. Check for the committed
+        // value here, and refuse a rewrite if a newer edit displaced it.
+        const expected = phase === "readback" ? value : expected_value;
         const liveWidget = liveTarget?.widgets?.find((candidate) => candidate?.name === widget);
         if (
           !liveTarget ||
           liveTarget !== node ||
           !liveWidget ||
-          (typeof deferredTargetMatches === "function" && !deferredTargetMatches(liveTarget, liveWidget)) ||
-          !sameDeferredWidgetValue(liveWidget.value, expected_value)
+          (typeof deferredTargetMatches === "function" &&
+            !deferredTargetMatches(liveTarget, liveWidget, expected, phase, current)) ||
+          !sameDeferredWidgetValue(liveWidget.value, expected)
         ) {
+          if (phase === "readback") {
+            throw new Error("The deferred edit could not be confirmed after writing. No retry was attempted.");
+          }
           throw new Error(
             `panel_set_widget deferred replay refused "${widget}" on node ${node_id}: ` +
               "the widget changed before the write boundary; nothing was applied",
@@ -23204,6 +23211,7 @@ const GRAPH_TOOL_EXECUTORS = {
       // applied after the bounded acknowledgement. Always advertised, including
       // an empty list, so the orchestrator can fail closed on a current panel.
       late_mutation_receipts: lateMutationReceiptsList,
+      deferred_widget_receipts: deferredWidgetEditQueue?.receipts() ?? [],
       ...(activeMaybeStale
         ? { active_possibly_stale: true, stale_hint: activeStaleHint() }
         : {}),
