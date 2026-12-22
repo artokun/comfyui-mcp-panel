@@ -704,6 +704,7 @@ function buildShippedOracle({
   epochDuringFetch = null,
   onFetch = null,
   snapshotProbeDeadlineMs = 2000,
+  nodeDefRefreshInFlight = null,
   oracleDeadlineMs = 20,
   realFetchWholeObjectInfo = fetchWholeObjectInfo,
 }) {
@@ -721,6 +722,7 @@ function buildShippedOracle({
     "objectInfoOracleFailureNote",
     "OBJECT_INFO_DEADLINE_MS",
     "OBJECT_INFO_SNAPSHOT_PROBE_DEADLINE_MS",
+    "nodeDefRefreshInFlight",
     "makeCommandBudget",
     "onFetch",
     // #1560 — the shipped body decides the type-scoped route's silence licence beside the
@@ -793,6 +795,7 @@ function buildShippedOracle({
     objectInfoOracleFailureNote,
     OBJECT_INFO_DEADLINE_MS,
     snapshotProbeDeadlineMs,
+    nodeDefRefreshInFlight,
     makeCommandBudget,
     onFetch,
     noBackendAnswerEstablished,
@@ -1747,5 +1750,22 @@ test("#2280 a response, even an unreadable body, cannot be overridden by a narro
     });
     assert.equal(await o.getFreshObjectInfo(), null);
     assert.equal(o.readScopedLicence(), false, String(fetchApi));
+  }
+});
+
+test("#2303 only a same-epoch catalog download accelerates the initial widget probe", async () => {
+  for (const fetchingAt of [4, 5]) {
+    const deadlines = [];
+    const o = buildShippedOracle({
+      api: hungApi,
+      snapshot: createObjectInfoSnapshot(),
+      epoch: 5,
+      nodeDefRefreshInFlight: { isFetchingAt: (epoch) => epoch === fetchingAt },
+      onFetch: (opts) => deadlines.push(opts.deadlineMs),
+    });
+    await o.getFreshObjectInfo();
+    await o.refetchObjectInfoLive();
+    assert.deepEqual(deadlines, [fetchingAt === 5 ? 2000 : OBJECT_INFO_DEADLINE_MS, OBJECT_INFO_DEADLINE_MS]);
+    assert.equal(o.readProvenance(), "none", "the in-flight download itself is never evidence");
   }
 });

@@ -226,10 +226,15 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     // Only the network portion can overlap an independent workflow list.
     let fetchingAt = null;
     let stopWaiting = null;
+    let retryRequestedMs = null;
+    let joinedUntil = 0;
     const runControl = {
       beginCatalogFetch: (epoch) => {
         fetchingAt = epoch;
         return new Promise((resolve) => { stopWaiting = resolve; });
+      },
+      requestCatalogRetry: (ms) => {
+        if (Number.isFinite(ms)) retryRequestedMs = ms;
       },
       beforeLocalWork: () => {
         if (!announced) {
@@ -265,6 +270,18 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     const p = (async () => {
       try {
         let result = await runRegister(preloadedDefs, runOpts, runControl);
+        // A type probe can retire a slower whole read. Replace it at most
+        // once, within the same run, only before local work. An already
+        // queued successor owns the next read if there is one.
+        // An explicit refresh may arrive at the very end of a shorter
+        // automatic download. Only use the time its caller still has.
+        const retryBudget = retryRequestedMs == null ? 0 : Math.max(retryRequestedMs, joinedUntil - Date.now());
+        if (retryBudget > 0 && preloadedDefs == null && !announced &&
+            !deferredCompletion && !nextCompletion && fetchingAt != null) {
+          fetchingAt = null;
+          stopWaiting = null;
+          result = await runRegister(undefined, { ...runOpts, runBudgetMs: retryBudget }, runControl);
+        }
         if (deferredCompletion) {
           const deferredResult = await deferredCompletion;
           // A deferred completion may provide the authoritative post-mutation verdict. Keep
@@ -339,6 +356,12 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     };
     p.isFetchingAt = (epoch) =>
       Number.isInteger(epoch) && fetchingAt === epoch && !announced && !deferredCompletion && !hasSuccessor();
+    p.catalogJoinUntil = () => joinedUntil;
+    p.noteCatalogJoin = (deadline) => {
+      if (Number.isFinite(deadline) && !announced && !deferredCompletion) {
+        joinedUntil = Math.max(joinedUntil, deadline);
+      }
+    };
     p.beforeLocalWork = beforeLocalWork;
     p.requestEarlyYield = requestEarlyYield;
     p.result = earlyResult;
@@ -399,6 +422,7 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
         // queue the trailing freshness run below.
         const joined = joinInFlight ? current.completion ?? current : current;
         if (joinInFlight) {
+          if (joinMs != null) current.noteCatalogJoin?.(startedAt + joinMs);
           current.requestEarlyYield?.();
           joined.requestEarlyYield?.();
         }
@@ -473,6 +497,9 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
           }
           trailing = null;
           queuedHandle = startRun(undefined, queuedRunOpts, earlyYieldRequested);
+          // The same acknowledgement follows this reconnect successor.
+          // Carry its absolute deadline without granting a new interval.
+          queuedHandle.promise.noteCatalogJoin(current.catalogJoinUntil?.());
           return queuedHandle;
         })();
         trailing = {
@@ -517,6 +544,7 @@ export function makeRefreshCoalescer({ getInFlight, setInFlight, runRegister, wi
     // the same as an abandoned join, and for the same `withTimeout` trap.
     if (joinMs !== null && !(joinMs > 0)) return REFRESH_JOIN_ABANDONED;
     const started = startRun(preloadedDefs, runOpts, abandonBeforeLocalWork);
+    if (joinInFlight && joinMs != null) started.promise.noteCatalogJoin(startedAt + joinMs);
     // An acknowledgement can own the interrupted download. Follow the
     // reconnect successor just as a caller joining that download would,
     // within the original caller's deadline.

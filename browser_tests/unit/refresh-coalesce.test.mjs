@@ -712,3 +712,71 @@ test("mcp#2548 preloaded definitions never advertise a pending catalog read", as
   gate.resolve();
   await operation;
 });
+
+test("#2303 only a waiting caller can replace an exhausted automatic read", async () => {
+  for (const join of [false, true]) {
+    const gate = deferred();
+    let current;
+    const budgets = [];
+    const refresh = makeRefreshCoalescer({
+      getInFlight: () => current,
+      setInFlight: (run) => { current = run; },
+      runRegister: async (_, opts, control) => {
+        budgets.push(opts?.runBudgetMs);
+        control.beginCatalogFetch(5);
+        await gate.promise;
+        if (budgets.length === 1) {
+          control.requestCatalogRetry(0);
+          return { refreshed: false };
+        }
+        return { refreshed: true };
+      },
+      withTimeout,
+    });
+    const automatic = refresh(undefined, { force: true });
+    const manual = join ? refresh(undefined, { force: true, joinInFlight: true, joinMs: 1500 }) : null;
+    gate.resolve();
+    assert.equal((await automatic).refreshed, join);
+    assert.equal(budgets.length, join ? 2 : 1);
+    if (manual) {
+      assert.equal((await manual).refreshed, true);
+      assert.ok(budgets[1] > 0 && budgets[1] <= 1500);
+    }
+    assert.equal(current, null);
+  }
+});
+
+test("#2303 a manual owner carries its remaining wait through the reconnect handoff", async () => {
+  const gate = deferred();
+  let current;
+  let calls = 0;
+  const refresh = makeRefreshCoalescer({
+    getInFlight: () => current,
+    setInFlight: (run) => { current = run; },
+    runRegister: async (_, opts, control) => {
+      calls++;
+      const interrupted = control.beginCatalogFetch(calls === 1 ? 1 : 2);
+      if (calls === 1) {
+        await Promise.race([interrupted, gate.promise]);
+        return { refreshed: false };
+      }
+      if (calls === 2) {
+        control.requestCatalogRetry(0);
+        return { refreshed: false };
+      }
+      assert.ok(opts.runBudgetMs > 0 && opts.runBudgetMs <= 1200);
+      return { refreshed: true };
+    },
+    withTimeout,
+  });
+  const manual = refresh(undefined, { force: true, joinInFlight: true, joinMs: 1200 });
+  try {
+    assert.equal(current.supersedeCatalogFetch(2), true);
+    const reconnect = refresh(undefined, { force: true });
+    assert.equal((await manual).refreshed, true);
+    assert.equal((await reconnect).refreshed, true);
+    assert.equal(calls, 3);
+  } finally {
+    gate.resolve();
+  }
+});
