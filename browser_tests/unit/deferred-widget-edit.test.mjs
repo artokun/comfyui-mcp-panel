@@ -517,3 +517,136 @@ test("#1716 production graph_set_widget refuses a stale expected value", async (
   assert.equal(run.deferredQueue.pending(), 0);
   run.deferredQueue.close();
 });
+
+test("#1716 native text callbacks and CLIP prompt formatting can wait for idle", async () => {
+  for (const [type, target] of [
+    ["LoadImagesFromDir //Inspire", { name: "directory", type: "text", callback: () => {} }],
+    ["CLIPTextEncode", { name: "text", type: "customtext", serializeValue: () => assert.fail("must not format a prompt") }],
+  ]) {
+    const widget = { ...target, value: "old" };
+    const run = runProductionDeferredBranch({
+      node: { id: 7, type, widgets: [widget] }, widget: widget.name,
+      queuePayload: { queue_running: ["busy"], queue_pending: [] },
+    });
+    assert.equal((await run.call()).deferred, true);
+    assert.equal(widget.value, "old");
+    run.setQueue({ queue_running: [], queue_pending: [] });
+    run.timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(run.applyCalls.length, 1);
+    assert.equal(widget.value, "new");
+    run.deferredQueue.close();
+  }
+});
+
+test("#1716 a text widget with an active, opaque or spoofed callback still cannot be parked", async () => {
+  const spoof = () => { throw new Error("real work"); };
+  spoof.toString = () => "()=>{}";
+  for (const callback of [spoof, () => 1, (() => {}).bind({}), () => { void 0; }]) {
+    const run = runProductionDeferredBranch({
+      node: { id: 7, type: "CustomPrompt", widgets: [{ name: "text", type: "text", callback, value: "old" }] },
+      queuePayload: { queue_running: ["busy"], queue_pending: [] },
+    });
+    await assert.rejects(run.call(), /callback-driven/);
+    assert.equal(run.deferredQueue.pending(), 0);
+    run.deferredQueue.close();
+  }
+});
+
+test("#1716 a CLIP serializer exception does not cover other hooks, widgets or nodes", () => {
+  const { safety } = buildProductionDeferredSafety();
+  for (const [type, widget, extra] of [
+    ["CLIPTextEncode", "text", { beforeQueued() {} }],
+    ["CLIPTextEncode", "text", { afterQueued() {} }],
+    ["CLIPTextEncode", "text", { linkedWidgets: [{}] }],
+    ["CLIPTextEncode", "other", {}],
+    ["OtherEncoder", "text", {}],
+  ]) {
+    const target = { name: widget, type: "customtext", value: "old", serializeValue() {}, ...extra };
+    assert.match(safety({ type, widgets: [target] }, widget, "new", "old"), /queue-time or composite/);
+  }
+});
+
+test("#1716 a queued edit cannot follow a replacement widget or changed hooks even at the same value", async () => {
+  for (const mutate of [
+    (node) => { node.widgets[0] = { ...node.widgets[0] }; },
+    (node) => { node.widgets[0].serializeValue = () => "different"; },
+    (node) => { node.widgets[0].type = "text"; },
+    (node) => { node.widgets[0].callback = () => {}; },
+    (node) => { node.inputs = [{ name: "text", link: 8 }]; },
+    (node) => { node.type = "Other"; },
+  ]) {
+    const node = { id: 7, type: "CLIPTextEncode", widgets: [
+      { name: "text", type: "customtext", value: "old", serializeValue() {} },
+    ] };
+    const run = runProductionDeferredBranch({ node, queuePayload: { queue_running: ["busy"], queue_pending: [] } });
+    assert.equal((await run.call()).deferred, true);
+    mutate(node);
+    run.setQueue({ queue_running: [], queue_pending: [] });
+    run.timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(run.applyCalls.length, 0);
+    assert.equal(node.widgets[0].value, "old");
+    run.deferredQueue.close();
+  }
+});
+
+test("#1716 a render started after the first edit holds the second until idle again", async () => {
+  const timers = [];
+  const applied = [];
+  let busy = false;
+  const edits = createDeferredWidgetEditQueue({
+    readQueue: async () => ({ queue_running: [], queue_pending: busy ? ["next"] : [] }),
+    setTimer: (fn) => timers.push(fn),
+    clearTimer() {},
+  });
+  for (const id of [1, 2]) {
+    edits.enqueue({
+      node_id: id, widget: "text", expected_value: "old", value: "new",
+      readCurrent: () => ({ ok: true, value: "old" }),
+      apply() { applied.push(id); busy = true; },
+    });
+  }
+  timers.shift()();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(applied, [1]);
+  assert.equal(edits.pending(), 1);
+  busy = false;
+  timers.shift()();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(applied, [1, 2]);
+  assert.equal(edits.pending(), 0);
+  edits.close();
+});
+
+test("#1716 closing or expiring a receipt during target lookup prevents a late write", async () => {
+  for (const mode of ["close", "expire"]) {
+    let now = 0;
+    const timers = [];
+    const outcomes = [];
+    let writes = 0;
+    const edits = createDeferredWidgetEditQueue({
+      readQueue: async () => ({ queue_running: [], queue_pending: [] }),
+      setTimer: (fn) => timers.push(fn),
+      clearTimer() {},
+      now: () => now,
+      maxWaitMs: 10,
+      onSettled: (e) => outcomes.push(e.status),
+    });
+    edits.enqueue({
+      node_id: 1, widget: "text", expected_value: "old", value: "new",
+      readCurrent() {
+        if (mode === "close") edits.close();
+        else now = 10;
+        return { ok: true, value: "old" };
+      },
+      apply() { writes++; },
+    });
+    timers.shift()();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(writes, 0);
+    assert.deepEqual(outcomes, [mode === "close" ? "refused" : "expired"]);
+    assert.equal(edits.pending(), 0);
+    edits.close();
+  }
+});
