@@ -2507,6 +2507,11 @@ export class ChatHistoryStore {
     return { ...snapshot, threads: all };
   }
 
+  _readShadowValue() {
+    try { return this.storage?.getItem(this.snapshotKey); }
+    catch { return undefined; }
+  }
+
   _writeLocalSnapshot(snapshot, protectedThreadIds, { canonicalDurable = false } = {}) {
     // legacyShadow threads are excluded from IndexedDB by the schema fence, so
     // the local shadow is their only copy. Preserve every such thread and all
@@ -2648,6 +2653,10 @@ export class ChatHistoryStore {
       protectedThreadIds,
     };
     const shadowWrite = this._writeLocalSnapshot(snapshot, protectedThreadIds);
+    // Keep only the newest local value, even if many IndexedDB writes are
+    // queued. Read back the actual value so a quota failure can still be
+    // retried with the smaller shadow once the canonical merge succeeds.
+    this._pendingShadow = { write: shadowWrite, value: this._readShadowValue() };
     // Start the atomic merge immediately. Chat records are low-frequency and a
     // debounce creates an avoidable shutdown window in which the local shadow
     // exists but IndexedDB has not started its transaction yet.
@@ -2781,29 +2790,36 @@ export class ChatHistoryStore {
       })
       .then((merged) => {
         let postMergeShadowWrite = null;
-        let draftHeadroom = null;
+        const pending = this._pendingShadow;
+        const latest = pending?.write === shadowWrite;
+        if (latest) this._pendingShadow = null;
         if (merged) {
           this._lastCommitted = merged;
           this._observeSnapshot(merged);
-          postMergeShadowWrite = this._writeLocalSnapshot(merged, protectedThreadIds, {
-            canonicalDurable: true,
-          });
-          // After the shadow has been given a chance to shrink, ask whether
-          // ComfyUI can still write its draft index. A failed probe is not a
-          // failed history persist — do not dirty the write — but it is the
-          // remaining #1305 failure, and it must be named rather than left
-          // as ComfyUI's "Failed to save workflow draft" with no pointer.
-          draftHeadroom = probeDraftIndexWrite(this.storage);
-          this.lastDraftHeadroomOk = draftHeadroom;
-          if (!draftHeadroom) {
-            this.onPersistenceError?.({
-              ok: true,
-              code: "history-draft-headroom-unavailable",
-              retryable: true,
-              shadowCommitted: Boolean(postMergeShadowWrite?.committed),
-              canonicalCommitted: true,
-              panelBytes: this.lastShadowBytes,
+          // An older commit must not rewind the local reload snapshot while
+          // a newer answer is waiting for IndexedDB. A different tab can also
+          // have replaced this value while the transaction was in flight.
+          if (latest && pending.value !== undefined && this._readShadowValue() === pending.value) {
+            postMergeShadowWrite = this._writeLocalSnapshot(merged, protectedThreadIds, {
+              canonicalDurable: true,
             });
+            // After the shadow has been given a chance to shrink, ask whether
+            // ComfyUI can still write its draft index. A failed probe is not a
+            // failed history persist — do not dirty the write — but it is the
+            // remaining #1305 failure, and it must be named rather than left
+            // as ComfyUI's "Failed to save workflow draft" with no pointer.
+            const draftHeadroom = probeDraftIndexWrite(this.storage);
+            this.lastDraftHeadroomOk = draftHeadroom;
+            if (!draftHeadroom) {
+              this.onPersistenceError?.({
+                ok: true,
+                code: "history-draft-headroom-unavailable",
+                retryable: true,
+                shadowCommitted: Boolean(postMergeShadowWrite?.committed),
+                canonicalCommitted: true,
+                panelBytes: this.lastShadowBytes,
+              });
+            }
           }
           try {
             this._broadcastChannel?.postMessage({ type: "history-changed", writerId: this.writerId });

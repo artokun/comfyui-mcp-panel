@@ -962,6 +962,31 @@ test('message tombstones survive concurrent append and later reload merges', () 
   assert.deepEqual(reloaded.threads[0].msgs.map((message) => message.id), ['m2'])
 })
 
+for (const peer of [false, true]) {
+  test(`an older IndexedDB commit preserves the last answer queued in ${peer ? 'a second tab' : 'the same tab'}`, async () => {
+    const storage = createMemoryStorage()
+    const indexedDb = createFakeIndexedDb()
+    const earlier = new ChatHistoryStore({ storage, indexedDb })
+    // No IndexedDB connection in the second tab. The new answer can only
+    // survive a reload in the local snapshot until that tab reconnects.
+    const later = peer ? new ChatHistoryStore({ storage, indexedDb: null }) : earlier
+    const question = { id: 'q', role: 'user', text: 'edit this workflow', createdAt: 1 }
+    const answer = { id: 'a', role: 'agent', text: 'saved', createdAt: 2 }
+    earlier.persist([{ id: 'chat', ts: 1, msgs: [question] }])
+    const firstCommit = earlier.flush()
+    later.persist([{ id: 'chat', ts: 2, msgs: [question, answer] }])
+    const latest = storage.getItem(CHAT_HISTORY_LOCAL_SNAPSHOT_KEY)
+    assert.equal(await firstCommit, true)
+    // Reload between the question committing and the answer committing.
+    const reload = new ChatHistoryStore({ storage, indexedDb })
+    assert.deepEqual(reload.readLocal().threads[0].msgs.map(m => m.id), ['q', 'a'])
+    assert.equal(storage.getItem(CHAT_HISTORY_LOCAL_SNAPSHOT_KEY), latest)
+    assert.equal(await later.flush(), true)
+    assert.deepEqual((await reload.load()).threads[0].msgs.map(m => m.id), ['q', 'a'])
+    assert.equal(await reload.flush(), true)
+  })
+}
+
 test('two stores migrate id-less messages once and preserve concurrent append and delete in both orders', async () => {
   async function run(order) {
     const indexedDb = createFakeIndexedDb({
