@@ -49,6 +49,7 @@ again by the assets scanner's next sync, which clears ``deleted_at`` for a
 reference whose file is back on disk.
 """
 
+import asyncio
 import calendar
 import errno
 import json
@@ -315,6 +316,44 @@ def list_live(root, include_temp_videos=False):
                 continue
             items.append(item)
     return items
+
+
+def _staged_input_bytes():
+    """Measure the upload destination without a full input-library scan.
+
+    The general listing skips hidden files and unreadable paths and silently
+    stops at the scan cap. None of these should grant space for a new upload.
+    """
+    base = os.path.join(_root_real("input"), "_panel_staged")
+    try:
+        info = os.lstat(base)
+    except FileNotFoundError:
+        return 0
+
+    def is_link(st):
+        # Junctions on Windows are directories, even with follow_symlinks=False.
+        return stat.S_ISLNK(st.st_mode) or bool(
+            getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        )
+
+    if not stat.S_ISDIR(info.st_mode) or is_link(info):
+        raise _Refusal(409, "unsafe_staging", "input/_panel_staged must be a regular directory")
+    pending = [base]
+    count = used = 0
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                count += 1
+                if count > _MAX_SCAN:
+                    raise _Refusal(409, "staging_limit", "too many entries to measure input/_panel_staged")
+                info = entry.stat(follow_symlinks=False)
+                if is_link(info):
+                    raise _Refusal(409, "unsafe_staging", "input/_panel_staged contains a link")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif stat.S_ISREG(info.st_mode):
+                    used += info.st_size
+    return used
 
 
 def list_trash():
@@ -660,6 +699,17 @@ def register(routes, web, cross_origin_denial=None):
         query = request.rel_url.query
         try:
             which = query.get("dir", "output")
+            if query.get("stage_usage") == "1":
+                if which != "input" or query.get("subfolder") != "_panel_staged":
+                    raise _Refusal(400, "bad_request", "stage_usage only measures input/_panel_staged")
+                try:
+                    used = await asyncio.to_thread(_staged_input_bytes)
+                except OSError:
+                    raise _Refusal(409, "staging_unreadable", "cannot measure input/_panel_staged") from None
+                return web.json_response(
+                    {"ok": True, "api": API_VERSION, "dir": which, "total_bytes": used},
+                    headers={"Cache-Control": "no-store"},
+                )
             if which == "trash":
                 items = list_trash()
             elif which in ("output", "input"):
