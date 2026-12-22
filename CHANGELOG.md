@@ -6,9 +6,27 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 ### Fixed
-- A slow first save now keeps the same workflow and chat. Checking which workflow is open during the save no longer assigns a new ID that blocks subsequent edits.
-- After undo finishes, `panel_save_workflow` with `close_stranded_transaction: true` can capture pending edits and save in the same tab. If the tracker is still busy or the canvas belongs to another workflow, the panel leaves the file untouched.
+- A slow first save keeps the same workflow and chat. Checking the active canvas during a save no longer creates a competing workflow ID. (#2385) (#2396)
+- After undo finishes, `panel_save_workflow` with `close_stranded_transaction` can capture pending edits in place. Changes made during a first save keep their undo history. (#2383) (#2398)
+- The panel verifies the saved graph and leaves newer edits marked as unsaved. If normal saves repeatedly fail, it can recover through the local panel backend after checking the file and the active graph. (#2403) (#2404)
+- Save As gives the copy its own identity. Continuing a chat no longer creates repeated Untitled copies. (#2382) (#2386)
+- An unsaved workflow stays editable after a ComfyUI restart when the panel can verify the same tab, graph and change tracker. (#2409)
+- A slow or stuck node catalog download no longer blocks access to the current workflow or a fresh connection. Widget edits can use a live node definition while the catalog loads. (#2400) (#2405) (#2410) (#2411)
+- Parallel widget edits no longer invalidate each other's checks. Refreshes share a catalog download and avoid repeating long waits for missing definitions. (#2399) (#2401) (#2402)
+- An edit whose reply was lost can return its original result without applying twice. Graph reads no longer immediately displace recent edit receipts. Use comfyui-mcp 1.1.0 for automatic receipt recovery. (#2406) (#2407)
+- Adding a node now checks that it is visible. Selecting, grouping and copying nodes inside a subgraph use the same nodes that graph reads return. (#2384) (#2408)
+- Unpacking a subgraph restores misplaced links through the editor's connection API. Queued videos retain nested SaveVideo settings. (#2389) (#2395)
+- Running part of a workflow leaves unrelated seeds and single previews unchanged. The mask editor accepts verified inputs and warns when LoadImage previews share a file. (#2390) (#2394)
+- A completed streamed answer stays in its original conversation. Startup uses the saved bridge URL, and diagnostics work on frontends installed at the server root. (#2397) (#2388) (#2381)
+- Civitai sign-in uses a temporary loopback port. Signed-in search and generation details handle session renewal without repeating writes. Sharing a video sends the agent a sampled PNG. (#2393) (#2391) (#2392)
+
+### Changed
+- Toolbar labels adapt to the panel width and highlight the active tab. (#2374)
+- Updated the browser test dependencies and made widget and link fixtures reproducible across frontend versions. (#2352) (#2387)
+
 
 ## [1.0.1] - 2026-12-19
 
