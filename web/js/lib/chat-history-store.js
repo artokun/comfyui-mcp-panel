@@ -273,9 +273,10 @@ function normalizeRevision(value, fallbackUpdatedAt = 0, fallbackWriterId = "leg
     : null;
   const updatedAt = finiteTs(source?.updatedAt) || finiteTs(fallbackUpdatedAt);
   if (!updatedAt) return null;
-  const writerId = typeof source?.writerId === "string" && source.writerId
-    ? source.writerId
-    : fallbackWriterId;
+  let writerId = source?.writerId;
+  if (typeof writerId !== "string" || !writerId) {
+    writerId = typeof fallbackWriterId === "function" ? fallbackWriterId() : fallbackWriterId;
+  }
   const sequenceValue = Number(source?.sequence ?? fallbackSequence);
   const sequence = Number.isSafeInteger(sequenceValue) && sequenceValue >= 0 ? sequenceValue : 0;
   return { updatedAt, writerId, sequence };
@@ -298,20 +299,22 @@ function legacyRevision(value, updatedAt) {
 
 function normalizeMessage(message, threadId, ordinal) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return null;
-  const id = typeof message.id === "string" && message.id
-    ? message.id
-    : `legacy-${stableHash(`${threadId}:${ordinal}:${canonicalJson(message)}`)}`;
+  // Stable fallback identities are needed only for older records. A normal
+  // history merge must not serialize every message and attachment again.
+  const savedId = typeof message.id === "string" && message.id;
+  const body = savedId ? null : canonicalJson(message);
+  const id = savedId || `legacy-${stableHash(`${threadId}:${ordinal}:${body}`)}`;
   const createdAt = finiteTs(message.createdAt) || finiteTs(message.ts) || 1;
   const updatedAt = finiteTs(message.updatedAt) || createdAt;
   const revision = normalizeRevision(
     message.revision || message,
     updatedAt,
-    `legacy-${stableHash(`${threadId}:${id}:${canonicalJson(message)}`)}`,
+    () => `legacy-${stableHash(`${threadId}:${id}:${body ?? canonicalJson(message)}`)}`,
   );
   const createdRevision = normalizeRevision(
     message.createdRevision,
     createdAt,
-    `created-${stableHash(`${threadId}:${id}`)}`,
+    () => `created-${stableHash(`${threadId}:${id}`)}`,
   );
   return { ...message, id, createdAt, updatedAt, revision, createdRevision };
 }

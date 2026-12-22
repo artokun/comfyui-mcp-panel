@@ -196,6 +196,36 @@ test('migrates legacy messages to stable schema identities without losing conten
   assert.equal(thread.msgs[0].id, sameMigration.msgs[0].id)
 })
 
+test('merging revised messages does not scan the full transcript for fallback identifiers', () => {
+  let reads = 0
+  const attachment = { get caption() { reads++; return 'A preview' } }
+  const revision = { updatedAt: 12, writerId: 'tab-1', sequence: 2 }
+  const msgs = Array.from({ length: 100 }, (_, i) => ({
+    id: 'row-' + i, role: 'media', createdAt: 8, images: [attachment], revision,
+    createdRevision: { ...revision, updatedAt: 8 }
+  }))
+  const snapshot = { threads: [{ id: 'many', ts: 12, msgs }] }
+  const merged = mergeHistorySnapshots(snapshot, snapshot).threads[0]
+  assert.equal(reads, 0)
+  assert.deepEqual(merged.msgs.map(m => m.id), msgs.map(m => m.id))
+  assert.deepEqual(merged.msgs[0].revision, revision)
+  assert.equal(merged.msgs[0].images[0], attachment)
+})
+
+test('missing and partial revisions reproduce the original legacy identities', () => {
+  const legacy = normalizeThread({ id: 'legacy', ts: 123, msgs: [{ role: 'user', text: 'hello' }] }).msgs[0]
+  assert.equal(legacy.id, 'legacy-881302f85e14876c')
+  assert.equal(legacy.revision.writerId, 'legacy-ee219e6d71911e51')
+  assert.equal(legacy.createdRevision.writerId, 'created-d6216f07f99777a3')
+
+  const raw = { id: 'a', role: 'agent', createdAt: 4, revision: { writerId: '', updatedAt: 5, sequence: 3 },
+    createdRevision: { sequence: 2 } }
+  const partial = normalizeThread({ id: 'legacy', ts: 123, msgs: [raw] }).msgs[0]
+  assert.deepEqual(partial.revision, { updatedAt: 5, writerId: 'legacy-4305cba984d66fd5', sequence: 3 })
+  assert.deepEqual(partial.createdRevision, { updatedAt: 4, writerId: 'created-34f1e877d318c463', sequence: 2 })
+  assert.equal(raw.revision.writerId, '')
+})
+
 test('merges browser and durable snapshots by newest thread update', () => {
   const merged = mergeHistorySnapshots(
     {
