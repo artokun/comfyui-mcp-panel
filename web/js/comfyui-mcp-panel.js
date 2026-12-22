@@ -71,6 +71,7 @@ import {
   promotedInputAliases,
   resolvePromotedInnerTarget,
 } from "./lib/widget-write.js";
+import { createPromotedMaskEditor } from "./lib/promoted-mask-editor.js";
 import { missingWidgetMessage } from "./lib/missing-widget.js";
 import { resolveWidgetAddress, WidgetAddressError } from "./lib/widget-occurrence.js";
 import {
@@ -11225,6 +11226,42 @@ function resolveSubgraphLink(subgraph, linkId) {
   };
 }
 
+function maskEditorWarning(detail, life) {
+  try {
+    app.extensionManager?.toast?.add?.({ severity: "warn", summary: "MaskEditor", detail, life });
+  } catch {
+    // A notification failure must not interrupt a native save.
+  }
+}
+
+function warnSharedMaskEditor() {
+  maskEditorWarning(tr(
+    "panel.set_widget_mask_editor_shared_image",
+    "The inner preview and MaskEditor still use the shared image. Open the selected file in a standalone LoadImage, edit it there, then set the saved mask on this instance.",
+  ), 6000);
+}
+
+let bindMaskEditor;
+function rememberPromotedMaskEditor(options) {
+  bindMaskEditor ??= createPromotedMaskEditor({
+    resolveSource: sourceForSubgraphInput,
+    getContext() {
+      const context = getGraphCtx();
+      assertGraphBoundToActiveWorkflow(context.graph, context.rootGraph, { requireDirtyMutationBinding: true });
+      return context;
+    },
+    onUnavailable: warnSharedMaskEditor,
+    onUnconfirmed(file) {
+      maskEditorWarning(tr(
+        "panel.mask_editor_unconfirmed",
+        "ComfyUI saved {file}. Check the original instance before running. The panel could not confirm its image.",
+        { file },
+      ));
+    },
+  });
+  return bindMaskEditor(options);
+}
+
 function sourceForSubgraphInput(subgraphNode, subgraphInput) {
   for (const linkId of subgraphInput?.linkIds ?? []) {
     const resolved = resolveSubgraphLink(subgraphNode.subgraph, linkId);
@@ -11256,6 +11293,12 @@ function promotedHostAliasRecords(subgraphNode) {
   const projectedWidgets = Array.isArray(subgraphNode?.widgets) ? subgraphNode.widgets : [];
   const add = (widget, relation, error) => {
     if (typeof widget !== "string" || widget.length === 0) return;
+    const relationKey = relation
+      ? `${String(relation.nodeId)}:${relation.widgetName.toLowerCase()}`
+      : "unbound";
+    const key = `${widget.toLowerCase()}|${relationKey}|${error ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
     const existingUnbound = records.find(
       (record) =>
         record.widget.toLowerCase() === widget.toLowerCase() &&
@@ -11266,13 +11309,6 @@ function promotedHostAliasRecords(subgraphNode) {
       existingUnbound.relation = relation;
       return;
     }
-    if (!relation && !error && existingUnbound) return;
-    const relationKey = relation
-      ? `${String(relation.nodeId)}:${relation.widgetName.toLowerCase()}`
-      : "unbound";
-    const key = `${widget.toLowerCase()}|${relationKey}|${error ?? ""}`;
-    if (seen.has(key)) return;
-    seen.add(key);
     records.push({ widget, ...(relation ? { relation } : {}), ...(error ? { error } : {}) });
   };
 
@@ -11349,15 +11385,12 @@ function promotedHostAliasRecords(subgraphNode) {
     }
     const relation = { nodeId, widgetName };
     const aliases = new Set();
+    // #435: a legacy image input and upload button can both be promoted.
+    // Being linked to *some* host input does not bind a widget to this pair.
+    // The input aliases below already include its linked widget's aliases.
     for (const widget of projectedWidgets) {
       const widgetAliases = promotedInputAliases(widget, widget?._subgraphSlot);
-      const linkedInput = inputs.some(
-        (input) => input?._widget === widget || input?.widget === widget,
-      );
-      if (
-        linkedInput ||
-        widgetAliases.some((alias) => alias.toLowerCase() === widgetName.toLowerCase())
-      ) {
+      if (widgetAliases.some((alias) => alias.toLowerCase() === widgetName.toLowerCase())) {
         for (const value of widgetAliases) aliases.add(value);
       }
     }
@@ -20158,23 +20191,24 @@ const GRAPH_TOOL_EXECUTORS = {
     // The creation and its rollback both live inside this call now, at the synchronous write
     // boundary — see `prepareWriteTarget` above. There is nothing to undo out here.
     const result = await runSetWidget(node, widget, value, setWidgetOpts);
-    // A successful queue-time edit can leave MaskEditor on a different file.
-    // Warn the person at the canvas even if the agent's reply is collapsed.
-    if (result?.set?.promoted_from?.mask_editor_uses_shared_image === true) {
+    const promotion = result?.set?.promoted_from;
+    if (promotion?.mask_editor_uses_shared_image === true) {
       try {
-        app?.extensionManager?.toast?.add?.({
-          severity: "warn",
-          summary: "MaskEditor",
-          detail: tr(
-            "panel.set_widget_mask_editor_shared_image",
-            "The inner preview and MaskEditor still use the shared image. Open the selected file in a standalone LoadImage, edit it there, then set the saved mask on this instance.",
-          ),
-          life: 6000,
-        });
+        if (rememberPromotedMaskEditor({
+          host: node, name: widget, value: result.set.value,
+          canvas: app.canvas, dialog: getPiniaStore("dialog"), rootGraph,
+        })) {
+          delete promotion.mask_editor_uses_shared_image;
+          promotion.mask_editor_scope = "instance";
+          promotion.mask_editor_note =
+            "Enter this subgraph instance and open MaskEditor on its LoadImage to edit the selected file. " +
+            "The shared definition keeps its own preview.";
+        }
       } catch {
-        // The receipt and activity card also carry this warning.
+        // The widget write succeeded. Keep the standalone editor guidance on older frontends.
       }
     }
+    if (promotion?.mask_editor_uses_shared_image === true) warnSharedMaskEditor();
     // #1498 — the PANEL owns this widget's value from here on, so the turn's
     // MANUAL CANVAS CHANGES claim about it is spent: leaving it armed would make the
     // next graph read report the model's OWN write back to it as the user editing
@@ -33719,7 +33753,8 @@ function describeCommand(cmd, msg, reply) {
       // field the lib emits on exactly that path; never pattern-matched from the note's
       // prose, which is English-only here and would disarm the check in 11 of 12 locales.
       const maskEditorShared = r.set?.promoted_from?.mask_editor_uses_shared_image === true;
-      const innerCallbackNotInvoked = r.set?.promoted_from?.inner_callback_not_invoked === true;
+      const maskEditorInstance = r.set?.promoted_from?.mask_editor_scope === "instance";
+      const innerCallbackNotInvoked = r.set?.promoted_from?.inner_callback_not_invoked === true && !maskEditorInstance;
       // One base clause for every variant, so a translated warning line can never drift
       // from the plain one — the disclosure is appended, exactly as the English did.
       const setLine = tr("panel.set_widget", "Set {widget} = {value} on node {node_id}", {
@@ -33772,6 +33807,11 @@ function describeCommand(cmd, msg, reply) {
                     "panel.set_widget_mask_editor_shared_image",
                     "The inner preview and MaskEditor still use the shared image. Open the selected file in a standalone LoadImage, edit it there, then set the saved mask on this instance.",
                   )
+                : maskEditorInstance
+                  ? " — " + tr(
+                      "panel.mask_editor_instance",
+                      "Enter this instance to edit its image in MaskEditor. The shared preview stays unchanged.",
+                    )
                 : innerCallbackNotInvoked
                   ? tr(
                       "panel.set_widget_inner_callback_not_invoked",
