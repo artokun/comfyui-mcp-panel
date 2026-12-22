@@ -6,11 +6,12 @@ import { createRunCompletionFlushHandler } from "../../web/js/lib/run-completion
 const now = Date.now();
 const old = now - 5 * 3600 * 1000;
 const outcomes = ["success", "error", "interrupted"];
+const eventNames = { success: "execution_success", error: "execution_error", interrupted: "execution_interrupted" };
 const history = (outcome, timestamp = old) => ({
   status: {
     completed: outcome === "success",
     status_str: outcome === "success" ? "success" : "error",
-    messages: [["execution_" + outcome, { timestamp }]],
+    messages: [[eventNames[outcome], { timestamp }]],
   },
   outputs: outcome === "success"
     ? { 1: { images: [{ filename: "stale.png", type: "output" }] } } : {},

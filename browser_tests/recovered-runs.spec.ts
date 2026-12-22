@@ -14,7 +14,8 @@ test('#2272 a reconnect sends stale outcomes together and preserves the urgent l
   const count = 12
   let reads = 0
   let beforeLastRead = 0
-  const outcomes = ['success', 'error', 'interrupted']
+  const outcomes = ['success', 'error', 'interrupted'] as const
+  const eventNames = { success: 'execution_success', error: 'execution_error', interrupted: 'execution_interrupted' }
   const finished = Date.now() - 5 * 3600 * 1000
   await page.route(/\/history\/prior-\d+(?:\?.*)?$/, async route => {
     const id = new URL(route.request().url()).pathname.split('/').pop()!
@@ -27,7 +28,7 @@ test('#2272 a reconnect sends stale outcomes together and preserves the urgent l
       status: {
         completed: outcome === 'success',
         status_str: outcome === 'success' ? 'success' : 'error',
-        messages: [['execution_' + outcome, { timestamp: finished + index }]]
+        messages: [[eventNames[outcome], { timestamp: finished + index }]]
       },
       outputs: { '1': { images: [{ filename: 'expired.png', type: 'output' }] } }
     } } })
