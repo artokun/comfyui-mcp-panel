@@ -4,6 +4,7 @@
       "could_not_render": "رندر نشد",
       "dismiss": "بستن",
       "graph": "گراف: ",
+      "navigation_unavailable": "این نما یا گره دیگر برای این کارت در دسترس نیست.",
       "tap_to_view_raw": "{reason} — برای دیدن داده خام بزنید",
       "unsupported_card": "کارت پشتیبانی‌نشده"
     },

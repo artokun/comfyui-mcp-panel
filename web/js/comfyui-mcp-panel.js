@@ -78,6 +78,7 @@ import {
   settleVramOccupancyAfterFree,
 } from "./lib/vram-occupancy.js";
 import { nodeInstanceIdentity } from "./lib/node-identity.js";
+import { createCardNavigator } from "./lib/card-navigation.js";
 import { describeVoiceError } from "./lib/voice-error.js";
 import { voiceRecognitionLang } from "./lib/voice-language.js";
 import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.js";
@@ -39408,6 +39409,16 @@ function buildPanel() {
   // the registry is mount-local on purpose — a workflow switch re-mounts and
   // replays cards INERT from the thread (live handles don't survive, by design).
   const liveA2uiCards = new Map(); // cardId -> { handle, rec }
+  const bindCardNavigation = createCardNavigator(() => {
+    const scope = resolveScope(app);
+    const graph = scope.graph;
+    if (!graph || scope.diverged || scope.stale || app.canvas?.graph !== graph) return null;
+    return {
+      workflow: workflowObjectUuid(activeWorkflowRef()),
+      graph: graphViewIdentityFor(graph),
+      nodeIdentity: id => nodeInstanceIdentity(resolveLiveNode(graph, id)),
+    };
+  }, GRAPH_TOOL_EXECUTORS);
   // panel#832 (codex) — TRUE only during the synchronous pre-hydration restore paint.
   // That pass declares itself "paint-only": settings are not hydrated yet, so the thread
   // it paints comes from a tab pointer and may not be the authoritative one. Replaying a
@@ -39440,6 +39451,7 @@ function buildPanel() {
    */
   function mountLiveA2UICard(rec, reuseId) {
     const handle = renderA2UICard(rec.spec, {
+      bindNavigation: action => bindCardNavigation(rec, !!reuseId, action),
       ...(reuseId ? { cardId: reuseId } : {}),
       onAction(text) {
         rec.resolved = true;

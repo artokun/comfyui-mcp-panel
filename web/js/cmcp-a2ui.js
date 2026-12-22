@@ -7,6 +7,7 @@
 // docs/superpowers/specs/2026-07-10-a2ui-chat-design.md.
 
 import { buttonReplyText, coerceMessageText } from "./lib/chat-serialize.js";
+import { inlineNodeParts, validNavigationAction } from "./lib/card-navigation.js";
 
 export const A2UI_CAPS = Object.freeze({
   maxComponents: 64,
@@ -33,7 +34,7 @@ export function isAllowedImageSrc(src) {
 const CONTAINER_TYPES = new Set(["Row", "Column", "Card"]);
 const KNOWN_TYPES = new Set([
   "Text", "Heading", "Button", "Row", "Column", "Card", "Divider",
-  "Image", "TextField", "Select", "Checkbox", "comfy:graph", "comfy:chart",
+  "Image", "TextField", "Select", "Checkbox", "comfy:graph", "comfy:chart", "comfy:navigate",
 ]);
 
 const str = (v) => typeof v === "string";
@@ -103,8 +104,14 @@ export function validateA2UISpec(raw) {
         if (!capped(c.text, A2UI_CAPS.maxLabelLen)) err(`"${c.id}": text missing or too long`);
         if (c.level !== undefined && ![1, 2, 3].includes(c.level)) err(`"${c.id}": level must be 1-3`);
         break;
+      case "comfy:navigate":
       case "Button":
         label("label");
+        if (c.type === "comfy:navigate" || c.action !== undefined) {
+          if (!validNavigationAction(c.action)) err(`"${c.id}": invalid navigation action`);
+          if (c.reply !== undefined || c.submit !== undefined) err(`"${c.id}": navigation cannot reply or submit`);
+          c.type = "comfy:navigate";
+        }
         if (c.reply !== undefined && !capped(c.reply, A2UI_CAPS.maxTextLen)) err(`"${c.id}": reply too long`);
         if (c.style !== undefined && c.style !== "primary" && c.style !== "secondary") err(`"${c.id}": bad style`);
         break;
@@ -280,6 +287,10 @@ export const A2UI_CSS = `
   color: var(--p-text-color, #e4e4e7); font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.96); }
 .cmcp-a2ui-btn:hover:not(:disabled) { border-color: var(--p-primary-color, #3a7bd5); }
 .cmcp-a2ui-btn.primary { background: var(--p-primary-color, #3a7bd5); border-color: transparent; color: #fff; }
+.cmcp-a2ui-node { display:inline; border:0; margin:0; padding:0; background:none; font:inherit; color:var(--p-primary-color,#60a5fa); text-decoration:underline; text-underline-offset:0.15em; cursor:pointer; }
+.cmcp-a2ui-node:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.cmcp-a2ui-node:disabled { color:inherit; cursor:default; text-decoration:none; }
+.cmcp-a2ui-notice { margin-top:0.4rem; font-size:0.9em; }
 .cmcp-a2ui-btn:disabled { opacity: 0.45; cursor: default; }
 .cmcp-a2ui-btn.chosen { border-color: var(--p-primary-color, #3a7bd5); box-shadow: 0 0 0 1px var(--p-primary-color, #3a7bd5) inset; opacity: 1; }
 .cmcp-a2ui-field { display: flex; flex-direction: column; gap: 0.2rem; }
@@ -469,8 +480,58 @@ function mountComponents(container, spec, ctx) {
   const fields = []; // { name, read() }
   ctx.fields = fields;
 
+  let inlineBudget = A2UI_CAPS.maxComponents;
+  const navigationButton = (c, inline) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = inline ? "cmcp-a2ui-node" : "cmcp-a2ui-btn" + (c.style === "primary" ? " primary" : "");
+    btn.textContent = c.label;
+    const unavailable = tr("a2ui.navigation_unavailable", "This view or node is no longer available for this card.");
+    let navigate;
+    try { navigate = ctx.bindNavigation?.(c.action); } catch { /* no live canvas */ }
+    if (!navigate) {
+      btn.disabled = true;
+      btn.title = unavailable;
+    } else {
+      let pending = false;
+      const live = () => !ctx.isResolved() && container.isConnected &&
+        container.contains(btn) && ctx.buttons.includes(btn);
+      btn.addEventListener("click", async () => {
+        if (pending || btn.disabled || !live()) return;
+        container.querySelector(".cmcp-a2ui-notice")?.remove();
+        pending = true;
+        try {
+          await navigate();
+        } catch {
+          if (!live()) return;
+          const notice = document.createElement("div");
+          notice.className = "cmcp-a2ui-notice";
+          notice.setAttribute("role", "status");
+          notice.textContent = unavailable;
+          container.appendChild(notice);
+        } finally {
+          pending = false;
+        }
+      });
+    }
+    ctx.buttons.push(btn);
+    return btn;
+  };
   const build = (id) => {
     const c = byId.get(id);
+    if (c.type === "comfy:navigate" || (c.type === "Button" && c.action !== undefined)) {
+      return navigationButton(c, false);
+    }
+    const parts = c.type === "Text" && inlineBudget > 0 && inlineNodeParts(c.text);
+    if (parts) {
+      const text = mountStandardComponent({ ...c, text: "" }, ctx);
+      for (const part of parts) {
+        if (typeof part === "string") text.appendChild(document.createTextNode(part));
+        else if (inlineBudget-- > 0) text.appendChild(navigationButton(part, true));
+        else text.appendChild(document.createTextNode(part.label));
+      }
+      return text;
+    }
     switch (c.type) {
       case "Text":
       case "Divider":
@@ -567,7 +628,7 @@ let _cardSeq = 0;
  * onAction(text): user clicked a button / submitted — send `text` as a visible
  * chat message and mark the card resolved. onDismiss(): user hit ✕.
  */
-export function renderA2UICard(spec, { onAction, onDismiss, cardId: reuseId } = {}) {
+export function renderA2UICard(spec, { onAction, onDismiss, bindNavigation, cardId: reuseId } = {}) {
   // panel#832 — a caller may supply the id instead of minting one. A repaint that
   // re-renders an UNRESOLVED record has to come back as the SAME card: the agent is
   // holding the id it was given at render time, and a fresh id would leave
@@ -590,6 +651,7 @@ export function renderA2UICard(spec, { onAction, onDismiss, cardId: reuseId } = 
 
   let resolved = false;
   const ctx = {
+    bindNavigation,
     buttons: [],
     inputs: [],
     fields: [],

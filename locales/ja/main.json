@@ -4,6 +4,7 @@
       "could_not_render": "表示できませんでした",
       "dismiss": "閉じる",
       "graph": "グラフ: ",
+      "navigation_unavailable": "このカードでは、このビューまたはノードを利用できなくなりました。",
       "tap_to_view_raw": "{reason} — タップして元データを表示",
       "unsupported_card": "非対応のカード"
     },

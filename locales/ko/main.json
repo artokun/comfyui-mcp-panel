@@ -4,6 +4,7 @@
       "could_not_render": "표시할 수 없음",
       "dismiss": "닫기",
       "graph": "그래프: ",
+      "navigation_unavailable": "이 카드에서 더 이상 이 보기 또는 노드를 사용할 수 없습니다.",
       "tap_to_view_raw": "{reason} — 탭하면 원본 보기",
       "unsupported_card": "지원하지 않는 카드"
     },

@@ -4,6 +4,7 @@
       "could_not_render": "no se pudo renderizar",
       "dismiss": "Descartar",
       "graph": "Grafo: ",
+      "navigation_unavailable": "Esta vista o este nodo ya no está disponible para esta tarjeta.",
       "tap_to_view_raw": "{reason} — toca para ver los datos sin procesar",
       "unsupported_card": "Tarjeta no compatible"
     },

@@ -4,6 +4,7 @@
       "could_not_render": "تعذّر العرض",
       "dismiss": "تجاهل",
       "graph": "المخطط: ",
+      "navigation_unavailable": "لم يعد هذا العرض أو هذه العقدة متاحًا لهذه البطاقة.",
       "tap_to_view_raw": "{reason} — اضغط لعرض البيانات الخام",
       "unsupported_card": "بطاقة غير مدعومة"
     },

@@ -4,6 +4,7 @@
       "could_not_render": "无法渲染",
       "dismiss": "关闭",
       "graph": "工作流：",
+      "navigation_unavailable": "此卡片已无法访问该视图或节点。",
       "tap_to_view_raw": "{reason} —— 点按查看原始内容",
       "unsupported_card": "不支持的卡片"
     },
