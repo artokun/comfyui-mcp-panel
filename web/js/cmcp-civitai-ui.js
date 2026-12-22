@@ -85,12 +85,14 @@ function setLikesCollection(c) {
  *  saves into a COLLECTION — reactions only hold in-app hearts, so reading
  *  reactions alone showed a handful while the collection held the real
  *  hundreds). Null → the reactions fallback. */
-async function resolveLikesCollectionId(client) {
+async function resolveLikesCollectionId(client, stillCurrent) {
   const cur = likesCollection();
   if (cur?.id) return cur.id;
   try {
     const all = await client.getUserCollections();
-    if (!all.length) return null;
+    if (!stillCurrent() || !all.length) return null;
+    const chosen = likesCollection();
+    if (chosen?.id) return chosen.id;
     const byName = all.filter((c) => /fav|like/i.test(c.name || ""));
     const pick = byName[0] || (all.length === 1 ? all[0] : null);
     if (!pick) return null;
@@ -421,6 +423,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   // tears down every async/listener owned here. close() closes the WHOLE side
   // panel — shareImage / loadOntoCanvas call it on success to reveal the chat.
   let isOpen = true;
+  let authEpoch = 0;
+  let authKnown = false;
+  let statusRequest = 0;
+  let accountChannel = null;
   let _loginController = null;
   let _activeLightboxClose = null; // openViewer's teardown (owns its own doc keydown listener)
   // Live lightbox snapshot for panel_civitai_results (#1964). A function so
@@ -447,6 +453,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     try { clearTimeout(searchTimer); } catch { /* not armed */ }
     _loginController?.abort();
     _loginController = null;
+    accountChannel?.close();
+    accountChannel = null;
     // The lightbox is body-mounted with its OWN document keydown listener — tear
     // it down through this one path (codex finding).
     if (_activeLightboxClose) { try { _activeLightboxClose(); } catch { /* already gone */ } _activeLightboxClose = null; }
@@ -662,7 +670,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         // (auto-detected) — reactions only hold in-app hearts; see
         // resolveLikesCollectionId.
         const enabledMask = bitmask(levels);
-        const colId = await resolveLikesCollectionId(client);
+        const colId = await resolveLikesCollectionId(client, () => req === state.reqId);
         if (req !== state.reqId) return;
         // The likes collection couldn't be auto-detected (>1 collection, none
         // named fav/like) — the feed falls back to in-app reactions, which may
@@ -895,6 +903,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
             ? tr("civitai_ui.unlike_on_civitai", "Unlike on CivitAI")
             : tr("civitai_ui.like_on_civitai", "Like on CivitAI");
       };
+      card._paintLike = paintLike;
       paintLike();
       card.addEventListener("mouseenter", paintLike); // resync after lightbox toggles
       likeBtn.addEventListener("click", (e) => {
@@ -942,20 +951,25 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   /** The card and lightbox share a single in-flight toggle per image. */
   async function toggleLike(it, paint) {
     if (pendingLikes.has(it.id)) return;
+    const epoch = authEpoch;
+    const col = likesCollection();
     pendingLikes.add(it.id);
     const next = !(_liked.get(it.id) === true);
     try {
       _liked.set(it.id, next); paint();
       await client.toggleReaction(it.id);
     } catch (e) {
+      if (!isOpen || epoch !== authEpoch) return;
       _liked.set(it.id, !next);
       if (e?.status === 401) {
         await refreshAuth();
+        if (!isOpen) return;
         if (!state.signedIn) {
           toast(tr("civitai_ui.sign_in_to_civitai_to_like", "Sign in to CivitAI to like"));
           return;
         }
       }
+      if (epoch !== authEpoch) return;
       const msg = String(e.message || e);
       toast(e?.status === 403 && /required scope/i.test(e?.detail ?? "")
         ? tr("civitai_ui.civitai_permissions_changed_use_the_account_button",
@@ -963,14 +977,18 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         : tr("civitai_ui.like_failed", "Like failed: {error}", { error: msg }));
       return;
     } finally {
-      pendingLikes.delete(it.id);
-      paint();
+      if (isOpen && epoch === authEpoch) {
+        pendingLikes.delete(it.id);
+        paint();
+      }
     }
-    const col = likesCollection();
-    if (col?.id) {
-      client.setImageInCollection(it.id, col.id, next).catch((e) =>
+    // A later login or collection change must not redirect a pending write.
+    if (isOpen && epoch === authEpoch && col?.id && col.id === likesCollection()?.id) {
+      client.setImageInCollection(it.id, col.id, next).catch((e) => {
+        if (!isOpen || epoch !== authEpoch) return;
         toast(tr("civitai_ui.couldn_t_update_collection", "Couldn't update collection \"{name}\": {error}",
-          { name: col.name, error: e.message || e })));
+          { name: col.name, error: e.message || e }));
+      });
     }
   }
 
@@ -998,6 +1016,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       };
     });
     const closeLb = () => {
+      renderSeq++;
       lb.remove();
       document.removeEventListener("keydown", onKey, true);
       if (_activeLightboxClose === closeLb) _activeLightboxClose = null;
@@ -1018,11 +1037,16 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     const closeBtn2 = mk("pi-times", closeLb, tr("civitai_ui.close_esc", "Close (Esc)"));
     closeBtn2.classList.add("cmcp-cv-lb-close");
 
-    async function genFor(it) {
+    function genFor(it) {
       if (_genCache.has(it.id)) return _genCache.get(it.id);
-      const gen = await client.getGenerationData(it.id);
-      _genCache.set(it.id, gen);
-      return gen;
+      // Share in-flight reads. A late completion must never repopulate
+      // the cache after logout, nor evict a later account's request.
+      const pending = client.getGenerationData(it.id).catch((e) => {
+        if (_genCache.get(it.id) === pending) _genCache.delete(it.id);
+        throw e;
+      });
+      _genCache.set(it.id, pending);
+      return pending;
     }
 
     const render = () => {
@@ -1090,8 +1114,17 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         titleRow.appendChild(likeBtn);
       }
       side.appendChild(titleRow);
-      side.appendChild(el("div", "cmcp-cv-lb-muted",
-        `♥ ${it.reactions || 0} · ${idx + 1} / ${state.items.length}${state.done ? "" : "+"}`));
+      const count = () => `♥ ${it.reactions || 0} · ${idx + 1} / ${state.items.length}${state.done ? "" : "+"}`;
+      const counter = el("div", "cmcp-cv-lb-muted", count());
+      side.appendChild(counter);
+      // Top up on open as well as navigation. Rebuilding the stage just to
+      // update the count restarts video and duplicates metadata requests.
+      if (!state.done && idx >= state.items.length - 3) {
+        const more = state.loading ? state.activeLoadPromise : loadMore();
+        more?.then(() => {
+          if (seq === renderSeq && state.items[idx] === it) counter.textContent = count();
+        });
+      }
 
       const actions = el("div", "cmcp-cv-actions");
       if (it.author) {
@@ -1171,10 +1204,6 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     };
     const step = (d) => {
       idx = Math.max(0, Math.min(state.items.length - 1, idx + d));
-      if (idx >= state.items.length - 3) loadMore().then(() => {
-        // arriving items extend the counter — refresh it without a full rerender
-        if (state.items[idx]) render();
-      });
       render();
     };
     stage.addEventListener("wheel", (e) => { step(e.deltaY > 0 ? 1 : -1); }, { passive: true });
@@ -1184,11 +1213,6 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     document.body.appendChild(lb);
     lb.focus();
     render();
-    // Opened ON one of the last items: step() hasn't run yet, so without this
-    // the viewer dead-ends until the first navigation (mobile-parity fix).
-    if (startIdx >= state.items.length - 3) {
-      loadMore().then(() => { if (state.items[idx]) render(); });
-    }
   }
 
   // ── generation info + share/save (mute-aware) ────────────────────────
@@ -1235,10 +1259,12 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
   }
 
-  let sharing = false;
+  let sharingEpoch = null;
   async function shareImage(it, gen) {
-    if (sharing) return;
-    sharing = true;
+    if (sharingEpoch === authEpoch) return;
+    const epoch = authEpoch;
+    sharingEpoch = epoch;
+    const current = () => isOpen && epoch === authEpoch;
     try {
       const stillHere = ctx.captureShareTarget?.();
       const muted = ctx.isMuted();
@@ -1246,12 +1272,14 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       const response = await fetch(it.fullUrl, { signal: AbortSignal.timeout(45000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const blob = await response.blob();
+      if (!current()) return;
       if (!blob.size || /^(text\/|application\/json)/i.test(blob.type)) {
         throw new Error(blob.type || "Empty file");
       }
       const video = it.type === "video" || blob.type.startsWith("video/");
       const name = `civitai_ref_${it.id}.${video ? "mp4" : "jpeg"}`;
       const ref = await ctx.uploadBlobToInput(blob, name);
+      if (!current()) return;
       // #1188 — `uploadBlobToInput` answers null for EVERY failure, and neither branch below
       // checked. Muted, that announced "Saved {name} to ComfyUI inputs." for an upload that
       // wrote nothing; unmuted, `ref.filename` threw a TypeError whose message ("Cannot read
@@ -1270,7 +1298,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       const share = canSend()
         ? await prepareCivitaiShare(ctx, { ref, gen, video, blind })
         : null;
-      if (!isOpen) return;
+      if (!current()) return;
       if (share && canSend() && ctx.sendUserMessage(share.text, undefined, share.images)) {
         ctx.bringChatForward();
         toast(tr("civitai_ui.shared_with_the_agent", "Shared with the agent."));
@@ -1282,8 +1310,11 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       // retry. The toast is body-mounted (survives the close) so the confirmation
       // stays on screen. close() is idempotent + tears down the lightbox/sheets.
       close();
-    } catch (e) { toast(tr("civitai_ui.share_failed", "Share failed: {error}", { error: e.message })); }
-    finally { sharing = false; }
+    } catch (e) {
+      if (current()) toast(tr("civitai_ui.share_failed", "Share failed: {error}", { error: e.message }));
+    } finally {
+      if (sharingEpoch === epoch) sharingEpoch = null;
+    }
   }
 
   async function saveWorkflow(it, graph) {
@@ -2104,19 +2135,59 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   }
 
   // ── account / OAuth ──────────────────────────────────────────────────
+  // ComfyUI shares a server session across tabs. Send only invalidation.
+  // Only the local status endpoint can confirm a login in the other tab.
+  function watchAccount() {
+    try {
+      accountChannel = new BroadcastChannel("comfyui-mcp.civitai.account");
+      accountChannel.onmessage = () => {
+        if (!isOpen) return;
+        setSignedIn(false, "remote");
+        void refreshAuth();
+      };
+    } catch { /* Browser storage isolation can disable BroadcastChannel. */ }
+  }
+
+  function setSignedIn(signedIn, source = "status") {
+    const changed = source !== "status" || (authKnown && state.signedIn !== signedIn);
+    authKnown = true;
+    state.signedIn = signedIn;
+    acctBtn.style.color = signedIn ? "var(--p-primary-color,#3a7bd5)" : "";
+    if (changed) {
+      statusRequest++;
+      authEpoch++;
+      _genCache.clear();
+      _liked.clear();
+      pendingLikes.clear();
+      if (source !== "remote") setLikesCollection(null);
+      if (source === "local") accountChannel?.postMessage(null);
+      _activeLightboxClose?.();
+      closeSubModals();
+    }
+    // Favorites and keyword searches can return account-specific results.
+    if ((changed && (tabDef().fav || (!isModelTab() && state.query))) ||
+        (tabDef().fav && signedIn && state.favoritesStatus === "signed_out")) {
+      reload();
+    } else {
+      for (const card of grid.children) card._paintLike?.();
+    }
+  }
+
   async function refreshAuth() {
+    const request = ++statusRequest;
     try {
       const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/status", {
         signal: AbortSignal.timeout(12000), cache: "no-store",
       });
-      state.signedIn = r.ok && (await r.json()).signed_in === true;
-    } catch { state.signedIn = false; }
-    acctBtn.style.color = state.signedIn ? "var(--p-primary-color,#3a7bd5)" : "";
+      const signedIn = r.ok ? (await r.json()).signed_in : undefined;
+      if (isOpen && request === statusRequest && typeof signedIn === "boolean") setSignedIn(signedIn);
+    } catch { /* An offline status check is not a sign-out. */ }
   }
   async function accountFlow() {
     await refreshAuth();
     if (!isOpen) return;
     if (state.signedIn) {
+      const epoch = authEpoch;
       // Account sheet: the "default likes folder" (a CivitAI collection every
       // like also lands in) + sign out. Signed-in no longer instant-signs-out.
       const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"));
@@ -2170,6 +2241,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         newBtn.disabled = true;
         try {
           const c = await client.createCollection(name.trim());
+          if (!isOpen || epoch !== authEpoch) return;
           colCache.push(c);
           fillSelect();
           sel.value = String(c.id);
@@ -2192,9 +2264,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
             method: "POST", signal: AbortSignal.timeout(12000),
           });
           if (!r.ok) throw new Error();
-          state.signedIn = false;
-          acctBtn.style.color = "";
-          sheet.close();
+          if (!isOpen || epoch !== authEpoch) return;
+          setSignedIn(false, "local");
           toast(tr("civitai_ui.signed_out_of_civitai", "Signed out of CivitAI."));
         } catch {
           toast(tr("civitai_ui.sign_out_failed", "Could not confirm sign-out. Check the local ComfyUI connection and try again."));
@@ -2235,12 +2306,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       if (!isOpen || _loginController !== controller) return;
       _loginController = null;
       if (result.status === "signed_in") {
-        state.signedIn = true;
-        acctBtn.style.color = "var(--p-primary-color,#3a7bd5)";
+        setSignedIn(true, "local");
         toast(stay.checked && !result.refreshable
           ? tr("civitai_ui.session_only", "Signed in. CivitAI did not grant a refresh token. Sign in again when this session expires.")
           : tr("civitai_ui.signed_in_to_civitai", "Signed in to CivitAI."));
-        if (tabDef().fav) reload();
       } else if (result.status === "blocked") {
         toast(tr("civitai_ui.allow_popup", "Allow pop-ups for ComfyUI and try signing in again."), { ms: 12000 });
       } else if (result.status === "local") {
@@ -2588,7 +2657,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     },
     onActivate() {
       body.addEventListener("scroll", onBodyScroll);
-      if (!_started) { _started = true; syncTabs(); refreshAuth(); reload(); }
+      if (!_started) { _started = true; watchAccount(); syncTabs(); refreshAuth(); reload(); }
       else syncTabs();
     },
     onDeactivate() { body.removeEventListener("scroll", onBodyScroll); },
