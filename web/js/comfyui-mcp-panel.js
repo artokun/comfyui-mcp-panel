@@ -185,6 +185,7 @@ import {
   CHAT_HISTORY_MAX_IMPORT_BYTES,
   CHAT_HISTORY_SCHEMA,
   ChatHistoryStore,
+  canReuseChatPreview,
   isThreadInScope,
   mergeHistorySnapshots,
   panelScopeKeyForBackend,
@@ -37820,6 +37821,7 @@ function buildPanel() {
   let threads = localHistory.threads;
   let historyMeta = localHistory.meta;
   let thread = null; // created lazily on first recorded message
+  let pendingChatPreview = null;
 
   function nextHistoryRevision() {
     return historyStore.nextRevision(Math.max(Date.now(), Number(historyMeta?.updatedAt) + 1 || 0));
@@ -41042,6 +41044,7 @@ function buildPanel() {
   const releaseChatAudio = () => stopChatAudio({ release: true });
 
   function resetFeed() {
+    pendingChatPreview = null;
     processPresentation.clear();
     contextUsage = null;
     releaseChatAudio();
@@ -48447,6 +48450,7 @@ function buildPanel() {
         a2uiPaintProvisional = true;
         try {
           paintThread(pointed);
+          pendingChatPreview = { thread: pointed, locale: currentLocale() };
         } finally {
           a2uiPaintProvisional = false;
         }
@@ -48511,7 +48515,17 @@ function buildPanel() {
     ssSet(CURRENT_THREAD_KEY, durableActive.id);
     ssSet(SESSION_KEY, boundSessionId);
     setActiveThread(scopeKey, durableActive.id);
-    paintThread(durableActive);
+    const preview = pendingChatPreview;
+    pendingChatPreview = null;
+    if (preview && preview.thread === thread && preview.locale === currentLocale() &&
+        canReuseChatPreview(preview.thread, durableActive)) {
+      // Keep the reader's scroll position and mounted media. The canonical
+      // record still owns subsequent writes, the plan tray and the session.
+      rebindCurrentThreadRecord(durableActive);
+      renderTodo(durableActive.todos || [], { persist: false });
+    } else {
+      paintThread(durableActive);
+    }
     if (foreignSession) armVisibleTranscriptReplay();
     persistThreads();
     refreshContextRingForScope(); // #381: restore this scope's fill post-hydration

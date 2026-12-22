@@ -376,3 +376,88 @@ test('a stale pre-upgrade panel pointer never restores over the current conversa
   await staleRow.locator('.cmcp-hist-open').click()
   await expect(panel.userBubble('an old conversation from months ago')).toBeVisible()
 })
+
+test('restoring unchanged history and appending a reply observe each saved bubble once (#2023)', async ({
+  page,
+  panel,
+  mockBridge,
+}) => {
+  const count = 160
+  const started = Date.now()
+  await page.addInitScript(({ threadsKey, metaKey, count, started }) => {
+    const ts = started - 10000
+    const id = 'long-preview'
+    const msgs = Array.from({ length: count }, (_, i) => ({
+      id: 'row-' + i, createdAt: ts + i, role: i % 2 ? 'agent' : 'user', text: 'Saved row ' + i,
+    }))
+    localStorage.setItem(threadsKey, JSON.stringify([{
+      id, ts, updatedAt: ts + count, provider: 'claude', workflowKey: 'panel:global', msgs,
+    }]))
+    localStorage.setItem(metaKey, JSON.stringify({
+      updatedAt: ts + count, activeByScope: { 'panel:global': id },
+    }))
+    sessionStorage.setItem('comfyui-mcp.panel.currentThreadId', id)
+
+    const totals = { registered: 0, released: 0 }
+    Object.assign(window, { chatRowTotals: totals })
+    const observed = new WeakSet<Element>()
+    const { observe, unobserve } = ResizeObserver.prototype
+    ResizeObserver.prototype.observe = function (el, options) {
+      if (el.parentElement?.classList.contains('cmcp-log') && el.textContent?.startsWith('Saved row ')) {
+        totals.registered++
+        observed.add(el)
+      }
+      observe.call(this, el, options)
+    }
+    ResizeObserver.prototype.unobserve = function (el) {
+      if (observed.has(el)) totals.released++
+      unobserve.call(this, el)
+    }
+  }, { threadsKey: THREADS_KEY, metaKey: META_KEY, count, started })
+
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  const log = panel.root.locator('.cmcp-log')
+  await expect(log).toContainText('Saved row 159')
+  // Wait for the canonical selection, not just the synchronous local preview.
+  await expect.poll(() => page.evaluate(({ key, started }) => {
+    const meta = JSON.parse(localStorage.getItem(key) || '{}')
+    return Object.entries(meta.activeOps ?? {}).some(([scope, op]: [string, any]) =>
+      scope.startsWith('panel:backend:') && op.value === 'long-preview' && op.updatedAt >= started)
+  }, { key: META_KEY, started })).toBe(true)
+  await panel.connect()
+  mockBridge.say('The next run finished.')
+  await expect(log).toContainText('The next run finished.')
+  const totals = () => page.evaluate(() => (window as any).chatRowTotals)
+  await expect.poll(totals).toEqual({ registered: count, released: 0 })
+  await expect.poll(() => indexedHasMessage(page, 'The next run finished.')).toBe(true)
+  await panel.root.locator('button[title="New chat"]').click()
+  await expect.poll(totals).toEqual({ registered: count, released: count })
+})
+
+test('a cached preview cannot override the active provider’s saved conversation (#2023)', async ({
+  page,
+  panel,
+}) => {
+  await page.addInitScript(({ threadsKey, metaKey }) => {
+    const ts = Date.now() - 10000
+    const threads = ['claude', 'codex'].map(provider => ({
+      id: 'chat-' + provider, provider, ts, updatedAt: ts, workflowKey: 'panel:global',
+      msgs: [{ id: 'first', role: 'user', text: 'Conversation for ' + provider, createdAt: ts }],
+    }))
+    localStorage.setItem(threadsKey, JSON.stringify(threads))
+    localStorage.setItem(metaKey, JSON.stringify({
+      updatedAt: ts, activeByScope: { 'panel:global': 'chat-codex' },
+    }))
+    sessionStorage.setItem('comfyui-mcp.panel.currentThreadId', 'chat-codex')
+  }, { threadsKey: THREADS_KEY, metaKey: META_KEY })
+
+  await panel.goto()
+  await panel.openSidebar()
+  const log = panel.root.locator('.cmcp-log')
+  await expect(log).toContainText('Conversation for claude')
+  await expect(log).not.toContainText('Conversation for codex')
+  expect(await page.evaluate(() => sessionStorage.getItem('comfyui-mcp.panel.currentThreadId')))
+    .toBe('chat-claude')
+})

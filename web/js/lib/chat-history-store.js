@@ -927,6 +927,35 @@ export function planRemountHistoryRestore({ canonicalAvailable, durableActive } 
   return { kind: "bind", thread: durableActive };
 }
 
+/**
+ * A local preview can stay on screen only when the canonical restore would
+ * paint the same rows. Message IDs survive edits, and the bounded local copy
+ * can lack older rows or the snapshot behind a workflow badge. Live A2UI
+ * cards must always be mounted again after their inert preview (#832).
+ */
+export function canReuseChatPreview(preview, active) {
+  if (!preview?.id || preview.id !== active?.id || !Array.isArray(preview.msgs) ||
+      !Array.isArray(active.msgs) || preview.msgs.length !== active.msgs.length) return false;
+  try {
+    // Compare one persisted row at a time rather than copying a whole media-rich transcript.
+    const checkedVersions = new Set();
+    for (let index = 0; index < preview.msgs.length; index++) {
+      const row = preview.msgs[index];
+      if (!row || (row.kind === "a2ui" && row.resolved !== true)) return false;
+      if (JSON.stringify(row) !== JSON.stringify(active.msgs[index])) return false;
+      const key = row.workflowVersion;
+      if (key && !checkedVersions.has(key)) {
+        if (JSON.stringify(preview.workflowVersions?.[key]) !==
+            JSON.stringify(active.workflowVersions?.[key])) return false;
+        checkedVersions.add(key);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Apply a strict recency cap without evicting conversations that are still
  * bound to a browser tab or durable active-scope pointer. Protected ids are
  * ordered by priority; remaining capacity is filled with the newest threads. */
