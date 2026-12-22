@@ -4,6 +4,7 @@
       "could_not_render": "無法呈現",
       "dismiss": "關閉",
       "graph": "節點圖：",
+      "navigation_unavailable": "此卡片已無法存取該檢視畫面或節點。",
       "tap_to_view_raw": "{reason} —— 點一下可查看原始內容",
       "unsupported_card": "不支援的卡片"
     },

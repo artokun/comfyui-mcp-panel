@@ -269,6 +269,11 @@ identical across providers.
 
 ## Working in the panel
 
+- **Explore a workflow from a card.** Click a node reference or focus it and
+  press Enter to jump to the node. Navigation buttons can also select several
+  nodes, zoom, fit the graph or enter a subgraph. These controls leave the
+  card open and send no chat message. They work only in the original graph
+  with the original nodes. Reply and submit buttons still send a message.
 - **Rewind & rollback.** Hover any past message for a **✎ edit** button that
   opens a modal to roll back **code** (the graph), **conversation**
   (fork the session), or **both**, then resend an edited message. Plus

@@ -20,7 +20,7 @@ import { normalizeCanvasDsInPlace } from "../../web/js/lib/canvas-ds.js";
 const panelPath = fileURLToPath(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url));
 const panelSrc = readFileSync(panelPath, "utf8");
 
-const methodMatch = panelSrc.match(/graph_canvas\(\{ action, node_id, dx, dy, scale \}\) \{[\s\S]*?\n {2}\},/);
+const methodMatch = panelSrc.match(/graph_canvas\(\{[^}]+\}\) \{[\s\S]*?\n {2}\},/);
 assert.ok(methodMatch, "could not locate graph_canvas in panel source");
 
 /** Build a fresh graph_canvas bound to injected stubs, evaluating the REAL
@@ -75,6 +75,25 @@ function viewportCenter(canvas) {
     -ds.offset[1] + canvas.canvas.height / (2 * ds.scale),
   ];
 }
+
+test("an immediate card fit respects the CSS viewport and cannot animate over a later zoom", () => {
+  const canvas = makeCanvas({ typedOffset: true });
+  canvas.canvas.width *= 2;
+  canvas.canvas.height *= 2;
+  let animating = false;
+  canvas.animateToBounds = () => { animating = true; };
+  canvas.ds.stopAnimation = () => { animating = false; };
+  const graph = { _nodes: [{ boundingRect: [200, 0, 1880, 1480] }] };
+  const execute = realGraphCanvas(() => ({ graph, canvas }));
+  execute({ action: "fit" });
+  assert.equal(animating, true);
+  execute({ action: "fit", animate: false });
+  assert.equal(animating, false);
+  assert.equal(canvas.ds.scale, 0.5);
+  assert.deepEqual([...canvas.ds.offset], [-140, 60]);
+  execute({ action: "zoom", scale: 0.7 });
+  assert.equal(canvas.ds.scale, 0.7);
+});
 
 test("#401 zoom preserves the graph-space viewport center (real panel source)", () => {
   const canvas = makeCanvas({ scale: 1, offset: [37, -12], width: 1000, height: 800 });

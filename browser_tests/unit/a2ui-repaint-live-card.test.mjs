@@ -50,7 +50,7 @@ const fn = (src, name) => {
 test("#832 renderA2UICard can be given an id instead of always minting one", () => {
   assert.match(
     a2uiSrc,
-    /export function renderA2UICard\(spec, \{ onAction, onDismiss, cardId: reuseId \} = \{\}\)/,
+    /export function renderA2UICard\(spec, \{ onAction, onDismiss, bindNavigation, cardId: reuseId \} = \{\}\)/,
     "the renderer accepts a caller-supplied id",
   );
   // Minting remains the DEFAULT, so every ordinary render is unchanged — and it now

@@ -4,6 +4,7 @@
       "could_not_render": "could not render",
       "dismiss": "Dismiss",
       "graph": "Graph: ",
+      "navigation_unavailable": "This view or node is no longer available for this card.",
       "tap_to_view_raw": "{reason} — tap to view raw",
       "unsupported_card": "Unsupported card"
     },

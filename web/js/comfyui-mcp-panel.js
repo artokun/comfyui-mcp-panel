@@ -78,6 +78,7 @@ import {
   settleVramOccupancyAfterFree,
 } from "./lib/vram-occupancy.js";
 import { nodeInstanceIdentity } from "./lib/node-identity.js";
+import { createCardNavigator } from "./lib/card-navigation.js";
 import { describeVoiceError } from "./lib/voice-error.js";
 import { voiceRecognitionLang } from "./lib/voice-language.js";
 import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.js";
@@ -20965,7 +20966,7 @@ const GRAPH_TOOL_EXECUTORS = {
     };
   },
 
-  graph_canvas({ action, node_id, dx, dy, scale }) {
+  graph_canvas({ action, node_id, dx, dy, scale, animate = true }) {
     const { graph, canvas } = getGraphCtx();
     if (!canvas?.ds) throw new Error("Canvas is not available");
     const ds = canvas.ds;
@@ -21056,18 +21057,24 @@ const GRAPH_TOOL_EXECUTORS = {
         }
         // SMOOTH animated zoom-to-fit when supported (matches the native
         // "Fit view" easing); fall back to an instant set otherwise.
-        if (typeof canvas.animateToBounds === "function") {
+        if (animate && typeof canvas.animateToBounds === "function") {
           canvas.animateToBounds(bounds, { duration: 400 });
           return { canvas: { action, animated: true } };
         }
+        ds.stopAnimation?.();
         const pad = 60;
         const el = canvas.canvas;
+        // The backing store can be larger than the CSS viewport on high-DPI screens.
+        const rect = el.getBoundingClientRect?.();
+        const width = rect?.width || el.clientWidth || el.width;
+        const height = rect?.height || el.clientHeight || el.height;
         const w = bounds[2] + pad * 2;
         const h = bounds[3] + pad * 2;
-        const next = Math.min(el.width / w, el.height / h, 1.5);
+        const next = Math.min(width / w, height / h, 1.5);
+        if (!(next > 0 && Number.isFinite(next))) throw new Error("Canvas has no visible area");
         ds.scale = next;
-        ds.offset[0] = -bounds[0] + pad + (el.width / next - w) / 2;
-        ds.offset[1] = -bounds[1] + pad + (el.height / next - h) / 2;
+        ds.offset[0] = -bounds[0] + pad + (width / next - w) / 2;
+        ds.offset[1] = -bounds[1] + pad + (height / next - h) / 2;
         break;
       }
       case "pan":
@@ -39408,6 +39415,16 @@ function buildPanel() {
   // the registry is mount-local on purpose — a workflow switch re-mounts and
   // replays cards INERT from the thread (live handles don't survive, by design).
   const liveA2uiCards = new Map(); // cardId -> { handle, rec }
+  const bindCardNavigation = createCardNavigator(() => {
+    const scope = resolveScope(app);
+    const graph = scope.graph;
+    if (!graph || scope.diverged || scope.stale || app.canvas?.graph !== graph) return null;
+    return {
+      workflow: workflowObjectUuid(activeWorkflowRef()),
+      graph: graphViewIdentityFor(graph),
+      nodeIdentity: id => nodeInstanceIdentity(resolveLiveNode(graph, id)),
+    };
+  }, GRAPH_TOOL_EXECUTORS);
   // panel#832 (codex) — TRUE only during the synchronous pre-hydration restore paint.
   // That pass declares itself "paint-only": settings are not hydrated yet, so the thread
   // it paints comes from a tab pointer and may not be the authoritative one. Replaying a
@@ -39440,6 +39457,7 @@ function buildPanel() {
    */
   function mountLiveA2UICard(rec, reuseId) {
     const handle = renderA2UICard(rec.spec, {
+      bindNavigation: action => bindCardNavigation(rec, !!reuseId, action),
       ...(reuseId ? { cardId: reuseId } : {}),
       onAction(text) {
         rec.resolved = true;

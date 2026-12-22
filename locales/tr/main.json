@@ -4,6 +4,7 @@
       "could_not_render": "görüntülenemedi",
       "dismiss": "Kapat",
       "graph": "Grafik: ",
+      "navigation_unavailable": "Bu görünüm veya düğüm artık bu kartta kullanılamıyor.",
       "tap_to_view_raw": "{reason} — ham hâlini görmek için dokunun",
       "unsupported_card": "Desteklenmeyen kart"
     },

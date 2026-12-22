@@ -4,6 +4,7 @@
       "could_not_render": "rendu impossible",
       "dismiss": "Ignorer",
       "graph": "Graphe : ",
+      "navigation_unavailable": "Cette vue ou ce nœud n’est plus disponible pour cette carte.",
       "tap_to_view_raw": "{reason} — appuyez pour voir le contenu brut",
       "unsupported_card": "Carte non prise en charge"
     },
