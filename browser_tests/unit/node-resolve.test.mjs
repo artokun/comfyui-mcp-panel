@@ -1852,6 +1852,56 @@ function guardVerdicts(reg, fresh, type, node, wasTypeEverDefined = () => false)
   ]);
 }
 
+// Since frontend 1.61 the node library also describes core virtuals via nodeData.
+function coreVirtual(type) {
+  return class {
+    static type = type;
+    static nodeData = {
+      name: type, python_module: "nodes", isCoreNode: true,
+      nodeSource: { type: "core" }, output_node: false, api_node: false,
+    };
+    id = 42;
+    type = type;
+    isVirtualNode = true;
+  };
+}
+
+test("synthetic core definitions need a live virtual instance and never-seen backend history", async () => {
+  for (const type of ["PrimitiveNode", "Note", "Reroute", "MarkdownNote"]) {
+    const Native = coreVirtual(type);
+    const reg = { [type]: Native };
+    const check = (node, history) => guardVerdicts(reg, objectInfo(), type, node, history);
+    assert.deepEqual(await check(new Native()), [true, true, true]);
+    assert.deepEqual(await check(new Native(), () => true), [false, false, false]);
+    const Foreign = coreVirtual(type);
+    assert.deepEqual(await check(new Foreign()), [true, false, false]);
+    assert.deepEqual(await check(Object.assign(new Native(), { comfyClass: type })), [true, false, false]);
+    assert.deepEqual(await check(Object.assign(new Native(), { isVirtualNode: false })), [true, false, false]);
+  }
+});
+
+test("a backend class, a partial core definition or a foreign probe cannot borrow a reserved name", () => {
+  const type = "PrimitiveNode";
+  const reject = ctor => assert.equal(isFrontendOnlyRegisteredType({ [type]: ctor }, type), false);
+  for (const override of [
+    { name: "Other" }, { python_module: "custom_nodes.pack" }, { isCoreNode: false },
+    { nodeSource: { type: "custom" } }, { output_node: true }, { api_node: undefined },
+  ]) {
+    const Ctor = coreVirtual(type);
+    Object.assign(Ctor.nodeData, override);
+    reject(Ctor);
+  }
+  const Native = coreVirtual(type);
+  reject(class extends Native { static comfyClass = type; });
+  reject(class extends Native { static type = "Other"; });
+  reject(class extends Native { isVirtualNode = false; });
+  reject(class extends Native { comfyClass = type; });
+  reject(class extends Native { constructor() { throw new Error("unavailable"); } });
+  reject(class extends Native { constructor() { return new Native(); } });
+  const other = "Fast Bypasser (rgthree)";
+  assert.equal(isFrontendOnlyRegisteredType({ [other]: coreVirtual(other) }, other), false);
+});
+
 test("#496 PARITY: all three /object_info-oracle guards reach the SAME verdict for the same leaf node type", async () => {
   const fresh = objectInfo();
   const leaf = (type, ctor) => ({
