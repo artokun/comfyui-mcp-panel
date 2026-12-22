@@ -15024,13 +15024,29 @@ function deferredWidgetSafetyReason(node, widgetName, value, expectedValue) {
     return `widget "${widgetName}" changed before it could be deferred; re-read it and retry`;
   }
   if (value === null) return "the deferred path cannot replay a null widget value";
+  const textEdit = typeof value === "string" && typeof expectedValue === "string";
   if (typeof target.callback === "function") {
-    return `widget "${widgetName}" has a callback-driven mutation and cannot be deferred safely`;
+    // ComfyUI TextWidget installs an empty arrow even on plain directory
+    // strings. Inspect the function itself, never a user-defined toString.
+    // Bound, opaque and non-empty callbacks stay ineligible.
+    let emptyCallback = false;
+    if (textEdit && target.type === "text") {
+      try {
+        emptyCallback = /^\(\s*\)\s*=>\s*\{\s*\}$/.test(Function.prototype.toString.call(target.callback));
+      } catch {
+        // Unreadable callbacks cannot be deferred.
+      }
+    }
+    if (!emptyCallback) return `widget "${widgetName}" has a callback-driven mutation and cannot be deferred safely`;
   }
+  // Core CLIPTextEncode formats its text when building a prompt. We only
+  // edit the raw string, after idle, without running the serializer here.
+  const clipText = textEdit && node.type === "CLIPTextEncode" &&
+    widgetName === "text" && target.type === "customtext";
   if (
     typeof target.beforeQueued === "function" ||
     typeof target.afterQueued === "function" ||
-    typeof target.serializeValue === "function" ||
+    (typeof target.serializeValue === "function" && !clipText) ||
     Array.isArray(target.linkedWidgets) && target.linkedWidgets.length > 0 ||
     typeof target.options?.values === "function"
   ) {
@@ -19080,6 +19096,9 @@ const GRAPH_TOOL_EXECUTORS = {
   },
 
   async graph_set_widget({ node_id, widget, value, workflow_uuid, builder_state, expected_node_type }) {
+    // Private second argument supplied only by the in-page idle replay.
+    // A bridge command supplies just the first, serialized argument.
+    const deferredTargetMatches = arguments[1];
     // Keep the established handler signature stable for the source-level
     // wiring checks; these fields are an explicit protocol extension, not new
     // positional arguments.
@@ -19188,7 +19207,19 @@ const GRAPH_TOOL_EXECUTORS = {
           `graph_set_widget cannot defer "${String(widget)}" on node ${node?.id ?? node_id}: ${safetyReason}`,
         );
       }
-      if (sameDeferredWidgetValue(node.widgets.find((candidate) => candidate?.name === widget)?.value, value)) {
+      const originalWidget = node.widgets.find((candidate) => candidate?.name === widget);
+      const originalType = node.type;
+      const callback = originalWidget.callback;
+      const serializer = originalWidget.serializeValue;
+      const widgetType = originalWidget.type;
+      // A same-named replacement with an equal value can do different work.
+      // Keep the witness private to this page, including across schema awaits.
+      const matches = (liveNode, liveWidget) =>
+        liveNode === node && liveNode.type === originalType && liveWidget === originalWidget &&
+        liveWidget.type === widgetType && liveWidget.callback === callback &&
+        liveWidget.serializeValue === serializer &&
+        !deferredWidgetSafetyReason(liveNode, widget, value, expected_value);
+      if (sameDeferredWidgetValue(originalWidget.value, value)) {
         return {
           deferred: false,
           applied: false,
@@ -19210,27 +19241,20 @@ const GRAPH_TOOL_EXECUTORS = {
             `Retry with defer_until_idle:true when the queue can be read.`,
         );
       }
-      if (queueCounts.running === 0 && queueCounts.pending === 0) {
-        // There is no queue to wait for. Still use the replay expectation at
-        // runSetWidget's final synchronous boundary, because a new render or
-        // user edit may begin during the schema preflight.
-        return GRAPH_TOOL_EXECUTORS.graph_set_widget({
-          node_id,
-          widget,
-          value,
-          workflow_uuid,
-          builder_state,
-          expected_node_type: node.type,
-          expected_scope,
-          ...(expected_node_identity !== undefined ? { expected_node_identity } : {}),
-          expected_value,
-          defer_replay: true,
-          ...(clear !== undefined ? { clear } : {}),
-        });
-      }
-      const deferredGraph = graph;
-      const deferredRootGraph = rootGraph;
-      const deferredNode = node;
+      const apply = () => GRAPH_TOOL_EXECUTORS.graph_set_widget({
+        node_id,
+        widget,
+        value,
+        workflow_uuid,
+        builder_state,
+        expected_node_type: originalType,
+        expected_scope,
+        ...(expected_node_identity !== undefined ? { expected_node_identity } : {}),
+        expected_value,
+        defer_replay: true,
+        ...(clear !== undefined ? { clear } : {}),
+      }, matches);
+      if (queueCounts.running === 0 && queueCounts.pending === 0) return apply();
       return getDeferredWidgetEditQueue().enqueue({
         node_id: node.id,
         widget,
@@ -19243,34 +19267,17 @@ const GRAPH_TOOL_EXECUTORS = {
           } catch {
             return { ok: false, error: "the active canvas is no longer readable" };
           }
-          if (current.graph !== deferredGraph || current.rootGraph !== deferredRootGraph) {
+          if (current.graph !== graph || current.rootGraph !== rootGraph) {
             return { ok: false, error: "the viewed workflow or graph scope changed while the edit was deferred" };
           }
           const liveNode = resolveNode(current.graph, node_id);
           const liveWidget = liveNode?.widgets?.find((candidate) => candidate?.name === widget);
-          if (!liveNode || liveNode !== deferredNode || liveNode.type !== deferredNode.type || !liveWidget) {
-            return { ok: false, error: "the target node changed or disappeared while the edit was deferred" };
-          }
-          const safetyReason = deferredWidgetSafetyReason(liveNode, widget, value, expected_value);
-          if (safetyReason) {
-            return { ok: false, error: `the widget is no longer replay-safe: ${safetyReason}` };
+          if (!matches(liveNode, liveWidget)) {
+            return { ok: false, error: "the node, widget or its behavior changed while the edit was deferred" };
           }
           return { ok: true, value: liveWidget.value };
         },
-        apply: () =>
-          GRAPH_TOOL_EXECUTORS.graph_set_widget({
-            node_id,
-            widget,
-            value,
-            workflow_uuid,
-            builder_state,
-            expected_node_type: deferredNode.type,
-            expected_scope,
-            ...(expected_node_identity !== undefined ? { expected_node_identity } : {}),
-            expected_value,
-            defer_replay: true,
-            ...(clear !== undefined ? { clear } : {}),
-          }),
+        apply,
       });
     }
     const enforceDeferredExpected = defer_replay === true;
@@ -19419,6 +19426,7 @@ const GRAPH_TOOL_EXECUTORS = {
           !liveTarget ||
           liveTarget !== node ||
           !liveWidget ||
+          (typeof deferredTargetMatches === "function" && !deferredTargetMatches(liveTarget, liveWidget)) ||
           !sameDeferredWidgetValue(liveWidget.value, expected_value)
         ) {
           throw new Error(

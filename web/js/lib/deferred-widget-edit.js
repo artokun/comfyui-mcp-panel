@@ -88,42 +88,39 @@ export function createDeferredWidgetEditQueue({
     }, Math.max(0, delay));
   }
 
+  function pending(entry) {
+    if (closed || !entries.has(entry.receipt)) return false;
+    if (now() - entry.created_at < maxWaitMs) return true;
+    settle(entry, {
+      status: "expired",
+      error: "the deferred widget edit waited too long for ComfyUI's queue to become idle",
+    });
+    return false;
+  }
+
   async function drainOnce() {
-    if (closed || entries.size === 0) return;
-
-    const currentTime = now();
-    for (const entry of entries.values()) {
-      if (currentTime - entry.created_at >= maxWaitMs) {
-        settle(entry, {
-          status: "expired",
-          error: "the deferred widget edit waited too long for ComfyUI's queue to become idle",
-        });
-      }
-    }
-    if (entries.size === 0 || closed) return;
-
-    let counts;
-    try {
-      counts = deferredWidgetQueueCounts(await readQueue());
-    } catch {
-      counts = null;
-    }
-    if (!counts || counts.running > 0 || counts.pending > 0) {
-      schedule();
-      return;
-    }
-
-    // Process in insertion order. Each entry performs its own target and
-    // expected-value read, so two edits to the same widget cannot silently
-    // overwrite one another after the first one lands.
     for (const entry of [...entries.values()]) {
-      if (closed || !entries.has(entry.receipt)) return;
+      if (!pending(entry)) continue;
+      // A previous write may have awaited schema refresh or started another
+      // render. Each edit needs its own idle observation before dispatch.
+      let counts;
+      try {
+        counts = deferredWidgetQueueCounts(await readQueue());
+      } catch {
+        counts = null;
+      }
+      if (!pending(entry)) continue;
+      if (!counts || counts.running > 0 || counts.pending > 0) {
+        schedule();
+        return;
+      }
       let target;
       try {
         target = await entry.readCurrent();
       } catch {
         target = { ok: false, error: "the deferred widget edit target could not be read" };
       }
+      if (!pending(entry)) continue;
       if (!target?.ok) {
         settle(entry, {
           status: "refused",
