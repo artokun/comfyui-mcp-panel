@@ -32,8 +32,11 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
     const authorized = session.signedIn
     calls.push(method)
     if (method === hold && calls.indexOf(method) === calls.length - 1) await blocked
+    if (!authorized && method === 'reaction.toggle') {
+      return route.fulfill({ status: 401, json: { error: 'Sign in' } })
+    }
     if (method === 'image.getGenerationData') {
-      if (!authorized) return route.fulfill({ status: 401, json: { error: 'Sign in' } })
+      if (!authorized || hold === 'denied') return route.fulfill({ status: 401, json: { error: 'Sign in' } })
       return json(route, { meta: { prompt: 'private prompt' } })
     }
     if (method === 'collection.getAllUser') return json(route, [{ id: 81, name: 'Favorites' }])
@@ -166,6 +169,50 @@ test('logout in one ComfyUI tab clears an open prompt in another tab', async ({
     await bridge.close()
   }
 })
+
+for (const challenge of ['prompt', 'Like']) {
+  test(`confirmed CivitAI expiry after a rejected ${challenge} clears both tabs`, async ({
+    page, panel, mockBridge, context
+  }) => {
+    const session = { signedIn: true, offline: false }
+    const first = await browse(page, panel, mockBridge, '', session)
+    await first.card.evaluate(click)
+    await expect(page.locator('.cmcp-cv-lb-prompt')).toHaveText('private prompt')
+    const other = await context.newPage()
+    await isolatePanelPage(other)
+    const bridge = await new MockBridge().start()
+    try {
+      const second = await browse(other, new PanelPage(other), bridge, '', session)
+      session.signedIn = false
+      await (challenge === 'prompt' ? second.card : second.heart).evaluate(click)
+      await expect(page.locator('.cmcp-cv-lb-prompt')).toHaveCount(0)
+      await expect(second.heart).toHaveAttribute('title', 'Sign in to CivitAI to like')
+      await expect(first.heart).toHaveAttribute('title', 'Sign in to CivitAI to like')
+      await first.card.evaluate(click)
+      await expect(page.locator('.cmcp-cv-lb-muted').filter({ hasText: 'No generation data' })).toBeVisible()
+      expect(first.count('image.getGenerationData')).toBe(2)
+      expect(second.count('reaction.toggle')).toBe(challenge === 'Like' ? 1 : 0)
+      expect(second.count('image.getGenerationData')).toBe(challenge === 'prompt' ? 1 : 0)
+    } finally {
+      await other.close()
+      await bridge.close()
+    }
+  })
+}
+
+for (const offline of [false, true]) {
+  test(`a denied prompt keeps the account when status is ${offline ? 'offline' : 'signed in'}`, async ({
+    page, panel, mockBridge
+  }) => {
+    const session = { signedIn: true, offline: false }
+    const fx = await browse(page, panel, mockBridge, 'denied', session)
+    session.offline = offline
+    await fx.card.evaluate(click)
+    await expect(page.locator('.cmcp-cv-lb-muted').filter({ hasText: 'No generation data' })).toBeVisible()
+    await expect(fx.heart).toHaveAttribute('title', 'Like on CivitAI')
+    expect(fx.count('image.getGenerationData')).toBe(1)
+  })
+}
 
 test('late Favorites discovery cannot restore an old collection after logout', async ({ page, panel, mockBridge }) => {
   const method = 'collection.getAllUser'
