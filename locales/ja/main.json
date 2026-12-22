@@ -878,7 +878,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI サーバーでダウンロード中",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "メディアマネージャー — 出力と入力を閲覧し、失敗したレンダーを復元可能なゴミ箱へ移動します。"
+      "media_manager_browse_and_clean_up_outputs": "メディアマネージャー — 出力と入力を閲覧し、失敗したレンダーを復元可能なゴミ箱へ移動します。",
+      "execution_process": "実行の詳細",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "「ノードまで実行」の範囲が適用されず、キューには何も追加されませんでした"

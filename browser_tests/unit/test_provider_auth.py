@@ -17,6 +17,7 @@ import importlib.util
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 _REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
@@ -32,7 +33,7 @@ def _load_init():
 
 mod = _load_init()
 
-_LOGIN_BACKENDS = ("claude", "codex", "gemini")
+_LOGIN_BACKENDS = ("claude", "codex", "gemini", "dsh")
 
 
 class ProviderAuthNeverReadsLoginFiles(unittest.TestCase):
@@ -138,6 +139,33 @@ class InitSourceNamesNoLoginFiles(unittest.TestCase):
         if re.search(r"(?<![\w-])auth\.json", src):
             hits.append("auth.json")
         self.assertEqual(hits, [])
+
+
+class ProviderAuthDsh(unittest.TestCase):
+    def test_explicit_dsh_path_is_host_only_and_absolute(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "bin.js")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("throw Error('must not execute')")
+            with patch.dict(os.environ, COMFYUI_MCP_DSH_BIN=path):
+                self.assertTrue(mod._provider_cli("dsh"))
+            with patch.dict(os.environ, COMFYUI_MCP_DSH_BIN="bin.js"):
+                self.assertFalse(mod._provider_cli("dsh"))
+
+    def test_dsh_shim_needs_the_npm_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, "dsh.cmd")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("exit 1")
+            with patch.dict(os.environ, COMFYUI_MCP_DSH_BIN=path):
+                self.assertFalse(mod._provider_cli("dsh"))
+                package = os.path.join(root, "node_modules", "@deepseek-ai", "dsh")
+                os.makedirs(os.path.join(package, "lib"))
+                with open(os.path.join(package, "lib", "bin.js"), "w", encoding="utf-8"):
+                    pass
+                with open(os.path.join(package, "package.json"), "w", encoding="utf-8") as f:
+                    f.write('{"name":"@deepseek-ai/dsh","bin":{"dsh":"./lib/bin.js"}}')
+                self.assertTrue(mod._provider_cli("dsh"))
 
 
 if __name__ == "__main__":

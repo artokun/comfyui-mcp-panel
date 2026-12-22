@@ -958,7 +958,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Descargando en el servidor de ComfyUI",
       "server_download_started_detail": "{name} → {where}",
-      "media_manager_browse_and_clean_up_outputs": "Gestor de medios — explora salidas y entradas, mueve los renders fallidos a una papelera restaurable."
+      "media_manager_browse_and_clean_up_outputs": "Gestor de medios — explora salidas y entradas, mueve los renders fallidos a una papelera restaurable.",
+      "execution_process": "Detalles de ejecución",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "no se aplicó el alcance de ejecución hasta el nodo; no se puso nada en cola"

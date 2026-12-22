@@ -115,6 +115,10 @@
     "name": "Modèle par défaut",
     "tooltip": "Modèle par défaut de l'agent d'arrière-plan Pi, choisi parmi les modèles récupérés pour Pi (la même liste que celle du sélecteur de modèles du panneau). « Auto » laisse l'agent choisir. Changer le modèle dans le panneau met aussi ce réglage à jour. Tant que vous ne vous êtes pas connecté à Pi, seuls « Auto » et votre choix enregistré peuvent apparaître."
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "Modèle par défaut",
+    "tooltip": "Modèle par défaut de l'agent d'arrière-plan DSH, choisi parmi les modèles récupérés pour DSH (la même liste que celle du sélecteur de modèles du panneau). « Auto » laisse l'agent choisir. Changer le modèle dans le panneau met aussi ce réglage à jour. Tant que vous ne vous êtes pas connecté à DSH, seuls « Auto » et votre choix enregistré peuvent apparaître."
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "Modèle par défaut",
     "tooltip": "Modèle par défaut de l'agent d'arrière-plan Grok, choisi parmi les modèles récupérés pour Grok (la même liste que celle du sélecteur de modèles du panneau). « Auto » laisse l'agent choisir. Changer le modèle dans le panneau met aussi ce réglage à jour. Tant que vous ne vous êtes pas connecté à Grok, seuls « Auto » et votre choix enregistré peuvent apparaître."
@@ -178,6 +182,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "Effort de raisonnement par défaut",
     "tooltip": "Pi n'expose aucun réglage d'effort de raisonnement ; laissez « Défaut du modèle »."
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "Effort de raisonnement par défaut",
+    "tooltip": "Effort de raisonnement par défaut de l'agent DSH, sur son échelle (faible–max). « Défaut du modèle » le laisse non défini."
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "Effort de raisonnement par défaut",

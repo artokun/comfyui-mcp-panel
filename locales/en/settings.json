@@ -123,6 +123,10 @@
     "name": "Default model",
     "tooltip": "Default model for the Pi background agent, chosen from the models fetched for Pi (the same list the panel's model picker shows). 'Auto' lets the agent pick. Changing the model in the panel updates this too. Until you connect to Pi this may show only 'Auto' + your saved choice."
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "Default model",
+    "tooltip": "Default model for the DSH background agent, chosen from the models fetched for DSH (the same list the panel's model picker shows). 'Auto' lets the agent pick. Changing the model in the panel updates this too. Until you connect to DSH this may show only 'Auto' + your saved choice."
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "Default model",
     "tooltip": "Default model for the Grok background agent, chosen from the models fetched for Grok (the same list the panel's model picker shows). 'Auto' lets the agent pick. Changing the model in the panel updates this too. Until you connect to Grok this may show only 'Auto' + your saved choice."
@@ -186,6 +190,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "Default reasoning effort",
     "tooltip": "Pi exposes no reasoning-effort control; leave this at 'Model default'."
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "Default reasoning effort",
+    "tooltip": "Default reasoning effort for the DSH agent, from its scale (low–max). 'Model default' leaves it unset."
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "Default reasoning effort",

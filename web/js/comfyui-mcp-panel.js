@@ -1,3 +1,4 @@
+import { finishThoughtStream, createProcessPresentation } from "./lib/dsh-transcript.js";
 // =============================================================================
 // ComfyUI Agent Panel — sidebar driven by an autonomous background agent.
 // =============================================================================
@@ -3983,6 +3984,7 @@ const DEFAULT_BRIDGE_URL_BY_BACKEND = {
   gemini: DEFAULT_BRIDGE_URL,
   antigravity: DEFAULT_BRIDGE_URL,
   pi: DEFAULT_BRIDGE_URL,
+  dsh: DEFAULT_BRIDGE_URL,
   grok: DEFAULT_BRIDGE_URL,
   qwen: DEFAULT_BRIDGE_URL,
   kimi: DEFAULT_BRIDGE_URL,
@@ -6620,6 +6622,7 @@ const SETTING_MODEL = {
   gemini: "comfyui-mcp.defaultModel.gemini",
   antigravity: "comfyui-mcp.defaultModel.antigravity",
   pi: "comfyui-mcp.defaultModel.pi",
+  dsh: "comfyui-mcp.defaultModel.dsh",
   grok: "comfyui-mcp.defaultModel.grok",
   qwen: "comfyui-mcp.defaultModel.qwen",
   kimi: "comfyui-mcp.defaultModel.kimi",
@@ -6638,6 +6641,7 @@ const SETTING_EFFORT = {
   gemini: "comfyui-mcp.defaultEffort.gemini",
   antigravity: "comfyui-mcp.defaultEffort.antigravity",
   pi: "comfyui-mcp.defaultEffort.pi",
+  dsh: "comfyui-mcp.defaultEffort.dsh",
   grok: "comfyui-mcp.defaultEffort.grok",
   qwen: "comfyui-mcp.defaultEffort.qwen",
   kimi: "comfyui-mcp.defaultEffort.kimi",
@@ -6664,6 +6668,7 @@ const SETTING_BRIDGE_URL = {
   gemini: "comfyui-mcp.bridgeUrl.gemini",
   antigravity: "comfyui-mcp.bridgeUrl.antigravity",
   pi: "comfyui-mcp.bridgeUrl.pi",
+  dsh: "comfyui-mcp.bridgeUrl.dsh",
   grok: "comfyui-mcp.bridgeUrl.grok",
   qwen: "comfyui-mcp.bridgeUrl.qwen",
   kimi: "comfyui-mcp.bridgeUrl.kimi",
@@ -6790,6 +6795,7 @@ const BACKEND_SECTION = {
   get gemini() { return tr("panel.gemini", "Gemini"); },
   get antigravity() { return tr("panel.antigravity_google", "Antigravity (Google)"); },
   get pi() { return tr("panel.pi_pi_dev", "Pi (pi.dev)"); },
+  get dsh() { return tr("panel.dsh", "DSH"); },
   get grok() { return tr("panel.grok", "Grok"); },
   get qwen() { return tr("panel.qwen_code", "Qwen Code"); },
   get kimi() { return tr("panel.kimi", "Kimi"); },
@@ -6809,7 +6815,7 @@ const BACKEND_SECTION = {
 // row exists for either, its description reads "the undefined background agent". No row does
 // today (they are instantiated one by one, not from this map), which is exactly why the gap
 // was invisible: the entries are added here so the next row added cannot ship that string.
-const BACKEND_TEXT = /* null-prototype: see BACKEND_LABELS (#1084 codex) */ Object.assign(Object.create(null), { claude: "Claude", codex: "ChatGPT (Codex)", chatgpt: "ChatGPT (direct OAuth)", gemini: "Gemini", antigravity: "Antigravity", pi: "Pi", grok: "Grok", qwen: "Qwen Code", kimi: "Kimi", moonshot: "Kimi K3", glm: "GLM (z.ai)", minimax: "MiniMax", ollama: "Ollama", openrouter: "OpenRouter", lmstudio: "LM Studio", llamacpp: "llama.cpp", custom: "Custom endpoint", copilot: "GitHub Copilot" });
+const BACKEND_TEXT = /* null-prototype: see BACKEND_LABELS (#1084 codex) */ Object.assign(Object.create(null), { claude: "Claude", codex: "ChatGPT (Codex)", chatgpt: "ChatGPT (direct OAuth)", gemini: "Gemini", antigravity: "Antigravity", pi: "Pi", dsh: "DSH", grok: "Grok", qwen: "Qwen Code", kimi: "Kimi", moonshot: "Kimi K3", glm: "GLM (z.ai)", minimax: "MiniMax", ollama: "Ollama", openrouter: "OpenRouter", lmstudio: "LM Studio", llamacpp: "llama.cpp", custom: "Custom endpoint", copilot: "GitHub Copilot" });
 // The allowlisted secure-store keys (mirrors the orchestrator's #59 allowlist).
 const SECRET_SET_AT_PREFIX = "comfyui-mcp.panel.secretSetAt.";
 
@@ -6876,7 +6882,7 @@ const settingsBackendState = {
 // render-fns when the dialog opens, so a freshly-arrived catalog can repaint the
 // matching backend's dropdown in place (a render-fn setting has no static options
 // to re-key). Keyed by backend; null when that group isn't mounted.
-const settingsModelSelectEls = { claude: null, codex: null, gemini: null, antigravity: null, pi: null, grok: null, qwen: null, kimi: null, moonshot: null, glm: null, minimax: null, ollama: null, openrouter: null, lmstudio: null, llamacpp: null, custom: null };
+const settingsModelSelectEls = { claude: null, codex: null, gemini: null, antigravity: null, pi: null, dsh: null, grok: null, qwen: null, kimi: null, moonshot: null, glm: null, minimax: null, ollama: null, openrouter: null, lmstudio: null, llamacpp: null, custom: null };
 // Disabled placeholder <option> value — mapped to "" (Auto) if ever selected so
 // it can never persist as a bogus model id.
 const SETTINGS_PLACEHOLDER = "__cmcp_placeholder__";
@@ -6888,7 +6894,7 @@ function currentSettingsBackend() {
   const b = getSetting(SETTING_BACKEND);
   // Every selectable backend counts — this list lagging a provider addition
   // silently stops that provider's Settings edits from driving the live panel.
-  return ["codex", "gemini", "antigravity", "pi", "grok", "qwen", "kimi", "moonshot", "glm", "minimax", "ollama", "openrouter", "lmstudio", "llamacpp", "custom"].includes(b) ? b : "claude";
+  return ["codex", "gemini", "antigravity", "pi", "dsh", "grok", "qwen", "kimi", "moonshot", "glm", "minimax", "ollama", "openrouter", "lmstudio", "llamacpp", "custom"].includes(b) ? b : "claude";
 }
 /** Fetched model rows for `backend` (the same presentable catalog the composer
  *  picker uses), or null when none is cached (backend never connected this session). */
@@ -7611,6 +7617,7 @@ function panelSettingsList() {
           // difference is punctuation, which is a string translators would have to be told
           // apart by eye.
           { value: "pi", text: tr("panel.pi_pi_dev_multi_provider_cli", "Pi (pi.dev, multi-provider CLI)") },
+          { value: "dsh", text: tr("panel.dsh", "DSH") },
           { value: "grok", text: tr("panel.grok", "Grok") },
           { value: "qwen", text: tr("panel.qwen_code", "Qwen Code") },
           { value: "kimi", text: tr("panel.kimi", "Kimi") },
@@ -7947,6 +7954,8 @@ function panelSettingsList() {
     // ---- Pi (pi.dev) (Default model; no effort scale, like Antigravity) ----
     modelSetting("pi", 83),
     effortSetting("pi", 81),
+    modelSetting("dsh", 83),
+    effortSetting("dsh", 81),
     // ---- Grok (Default model, Default reasoning effort) ----
     modelSetting("grok", 80),
     effortSetting("grok", 75),
@@ -8154,6 +8163,7 @@ const BACKEND_EFFORTS = {
   // pi (pi.dev) expresses reasoning effort as a model:<level> suffix, not a
   // separate flag — no user-facing effort scale here.
   pi: [],
+  dsh: ALL_EFFORTS,
   // Grok rides the ACP CLI like gemini — no user-facing reasoning-effort scale.
   grok: [],
   // Qwen Code rides the ACP CLI like gemini/grok — no user-facing effort scale.
@@ -30049,13 +30059,13 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   // `codex app-server` cold-starts much slower than Claude's Agent SDK, so it gets
   // ~3x the window. This is the escalation THRESHOLD only — the respawn/reclaim
   // BOUNDS (MAX_AUTO_RESPAWNS / MAX_AUTO_RECLAIMS) are untouched.
-  const RESPAWN_AFTER_BY_BACKEND = { codex: 6, gemini: 6, antigravity: 6, pi: 6, grok: 6, qwen: 6, kimi: 6, moonshot: 6, glm: 6, minimax: 6, ollama: 6, claude: 2 };
+  const RESPAWN_AFTER_BY_BACKEND = { codex: 6, gemini: 6, antigravity: 6, pi: 6, dsh: 6, grok: 6, qwen: 6, kimi: 6, moonshot: 6, glm: 6, minimax: 6, ollama: 6, claude: 2 };
   function respawnAfterAttempts() {
     return RESPAWN_AFTER_BY_BACKEND[backendNow()] ?? 2;
   }
   // Failed (re)connect attempts ridden out as a steady "connecting" before a
   // terminal "disconnected". Backend-aware, ~3x for Codex's slower cold start.
-  const CONNECT_PATIENCE_BY_BACKEND = { codex: 12, gemini: 12, antigravity: 12, pi: 12, grok: 12, qwen: 12, kimi: 12, moonshot: 12, glm: 12, minimax: 12, ollama: 12, claude: 4 };
+  const CONNECT_PATIENCE_BY_BACKEND = { codex: 12, gemini: 12, antigravity: 12, pi: 12, dsh: 12, grok: 12, qwen: 12, kimi: 12, moonshot: 12, glm: 12, minimax: 12, ollama: 12, claude: 4 };
   function connectPatienceAttempts() {
     return CONNECT_PATIENCE_BY_BACKEND[backendNow()] ?? 4;
   }
@@ -30075,7 +30085,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   // so it gets a wider window before we treat the open socket as wedged (FIX 2).
   // Ollama gets the long handshake too: a cold model load into VRAM can take
   // tens of seconds before the first token.
-  const HANDSHAKE_MS_BY_BACKEND = { codex: 45000, gemini: 45000, antigravity: 45000, pi: 45000, grok: 45000, qwen: 45000, kimi: 45000, moonshot: 45000, glm: 45000, minimax: 45000, ollama: 45000, claude: 20000 };
+  const HANDSHAKE_MS_BY_BACKEND = { codex: 45000, gemini: 45000, antigravity: 45000, pi: 45000, dsh: 45000, grok: 45000, qwen: 45000, kimi: 45000, moonshot: 45000, glm: 45000, minimax: 45000, ollama: 45000, claude: 20000 };
   function handshakeMs() {
     return HANDSHAKE_MS_BY_BACKEND[backendNow()] ?? 20000;
   }
@@ -34689,7 +34699,7 @@ function buildPanel() {
   // and `["__proto__"]` returns an object, so the `|| id` fallback never fires and a
   // function would be interpolated into a sentence. Harmless while the gate below only let
   // known ids through; reachable the moment it accepts an id this map has never seen.
-  const BACKEND_LABELS = Object.assign(Object.create(null), { claude: "Claude", codex: "ChatGPT (Codex)", chatgpt: "ChatGPT (direct OAuth)", gemini: "Gemini", antigravity: "Antigravity", pi: "Pi", grok: "Grok", qwen: "Qwen Code", kimi: "Kimi", moonshot: "Kimi K3", glm: "GLM (z.ai)", minimax: "MiniMax", ollama: "Ollama", openrouter: "OpenRouter", lmstudio: "LM Studio", llamacpp: "llama.cpp", custom: "Custom endpoint", copilot: "GitHub Copilot" });
+  const BACKEND_LABELS = Object.assign(Object.create(null), { claude: "Claude", codex: "ChatGPT (Codex)", chatgpt: "ChatGPT (direct OAuth)", gemini: "Gemini", antigravity: "Antigravity", pi: "Pi", dsh: "DSH", grok: "Grok", qwen: "Qwen Code", kimi: "Kimi", moonshot: "Kimi K3", glm: "GLM (z.ai)", minimax: "MiniMax", ollama: "Ollama", openrouter: "OpenRouter", lmstudio: "LM Studio", llamacpp: "llama.cpp", custom: "Custom endpoint", copilot: "GitHub Copilot" });
   // Appends a visible "(experimental)" marker to a backend's display label when
   // the readiness data flags it (b.experimental, e.g. Copilot — device-code,
   // GitHub ToS risk). Keeps picking it a deliberate, informed act everywhere a
@@ -34781,7 +34791,7 @@ function buildPanel() {
   // Pi must stay conservative until that snapshot has landed for this connection.
   let piBackendsReadinessReceived = false;
   // Short per-provider hint shown under each provider row in the popup.
-  const BACKEND_HINTS = { claude: "Fable · Opus · Sonnet · Haiku", codex: "GPT-5 (Codex)", gemini: "Gemini 2.5 Pro · Flash", antigravity: "Gemini 3 · Google subscription", pi: "pi.dev · multi-provider CLI · no ComfyUI tools", grok: "Grok Composer · Build", qwen: "Qwen3 Coder · Coding Plan", kimi: "Kimi (Moonshot)", moonshot: "Kimi K3 · Moonshot", glm: "GLM · z.ai coding plan", minimax: "MiniMax M3 · 1M context", ollama: "Local LLMs", openrouter: "MiMo · MiniMax (1M · SOTA)", lmstudio: "Local LLMs · no account", llamacpp: "Local LLMs · no account", custom: "DeepSeek · vLLM · any OpenAI-compatible API" };
+  const BACKEND_HINTS = { claude: "Fable · Opus · Sonnet · Haiku", codex: "GPT-5 (Codex)", gemini: "Gemini 2.5 Pro · Flash", antigravity: "Gemini 3 · Google subscription", pi: "pi.dev · multi-provider CLI · no ComfyUI tools", dsh: "DSH CLI · ACP", grok: "Grok Composer · Build", qwen: "Qwen3 Coder · Coding Plan", kimi: "Kimi (Moonshot)", moonshot: "Kimi K3 · Moonshot", glm: "GLM · z.ai coding plan", minimax: "MiniMax M3 · 1M context", ollama: "Local LLMs", openrouter: "MiMo · MiniMax (1M · SOTA)", lmstudio: "Local LLMs · no account", llamacpp: "Local LLMs · no account", custom: "DeepSeek · vLLM · any OpenAI-compatible API" };
 
   // Hint for a provider that exists but isn't usable yet — distinguishes
   // "install the CLI" from "sign in". Empty when ready or readiness is unknown.
@@ -35334,6 +35344,7 @@ function buildPanel() {
     // `pi` and `/login` are things the user TYPES — held out as vars so no translation can
     // reword them, same rule as the shell commands in the sibling `install` slots.
     pi: { label: tr("panel.pi_pi_dev_multi_provider_cli", "Pi (pi.dev, multi-provider CLI)"), install: "curl -fsSL https://pi.dev/install.sh | sh", login: tr("panel.set_a_provider_api_key_or_run", "set a provider API key, or run `{cmd}` then {slashCmd}", { cmd: "pi", slashCmd: "/login" }) },
+    dsh: { label: "DSH", install: "npm i -g @deepseek-ai/dsh", login: "dsh" },
     grok: { label: tr("panel.grok", "Grok"), install: tr("panel.install_the_grok_cli_grok_build", "install the Grok CLI (Grok Build / xAI)"), login: "grok" },
     qwen: { label: tr("panel.qwen_code", "Qwen Code"), install: tr("panel.install_the_qwen_code_cli", "install the Qwen Code CLI (npm i -g @qwen-code/qwen-code)"), login: tr("panel.qwen_login_hint", "run `{cmd}` once and complete {slashCmd}, or set DASHSCOPE_API_KEY", { cmd: "qwen", slashCmd: "/auth" }) },
     kimi: { label: tr("panel.kimi", "Kimi"), install: tr("panel.install_the_kimi_cli_moonshot", "install the Kimi CLI (Moonshot)"), login: "kimi" },
@@ -35417,7 +35428,7 @@ function buildPanel() {
     // ships the `cmd /c` wrapper, so no separate execution-policy caveat is needed.
     runCol.append(makeShellCommandBlock(connectCommand()));
     onboard.appendChild(runCol);
-    for (const id of ["claude", "codex", "gemini", "antigravity", "pi", "grok", "qwen", "kimi", "moonshot", "glm", "minimax", "ollama", "openrouter", "lmstudio", "llamacpp", "custom"]) {
+    for (const id of ["claude", "codex", "gemini", "antigravity", "pi", "dsh", "grok", "qwen", "kimi", "moonshot", "glm", "minimax", "ollama", "openrouter", "lmstudio", "llamacpp", "custom"]) {
       const meta = PROVIDER_SETUP[id];
       const st = list.find((b) => b.backend === id) || {};
       const col = document.createElement("div");
@@ -35502,7 +35513,7 @@ function buildPanel() {
       // those must only become active via explicit user selection in the provider
       // picker, not silently behind the user's back. Likewise never fall back to a
       // provider the user turned OFF (chip hidden = not a target — see backendEnabled).
-      const ready = list.find((b) => b.ready && !b.experimental && backendEnabled(b.backend));
+      const ready = list.find((b) => b.ready && !b.experimental && b.backend !== "dsh" && backendEnabled(b.backend));
       if (ready) {
         autoPickDone = true;
         const prevLabel = BACKEND_LABELS[selectedBackend] || selectedBackend;
@@ -36034,11 +36045,27 @@ function buildPanel() {
   ctxLabel.title = tr("panel.context_window_used", "Context window used");
   const CTX_KEY = "comfyui-mcp.panel.ctxPct";
   ctxLabel.textContent = "—"; // until the first usage report
+  let contextUsage = null;
+
+  function renderContextReadout() {
+    if (!contextUsage) return;
+    const used = contextUsage.used;
+    const maximum = contextUsage.context_window;
+    const locale = currentLocale();
+    const formatter = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+    const compact = value => formatter.format(value);
+    ctxLabel.textContent = `${compact(used)}/${Number.isFinite(maximum) && maximum > 0 ? compact(maximum) : "?"}`;
+    const label = tr("panel.context_window_used", "Context window used");
+    const limit = Number.isFinite(maximum) && maximum > 0 ? Math.round(maximum).toLocaleString(locale) : "?";
+    ctxLabel.title = label + " " + Math.round(used).toLocaleString(locale) + " / " + limit;
+    ringTitle.textContent = ctxLabel.title;
+  }
 
   function setContextPct(p) {
     const clamped = Math.max(0, Math.min(1, p > 1 ? p / 100 : p));
     ring.querySelector(".fg").setAttribute("stroke-dashoffset", String(RING_C * (1 - clamped)));
     const pct = Math.round(clamped * 100);
+    ctxLabel.title = tr("panel.context_window_used", "Context window used");
     ringTitle.textContent = tr("panel.context_window_pct_used", "Context window ~{pct}% used", { pct });
     ctxLabel.textContent = clamped > 0 ? `${pct}%` : "—";
   }
@@ -36088,12 +36115,18 @@ function buildPanel() {
   // the conversation currently on screen (#381).
   function refreshContextRingForScope() {
     const key = ctxScopeKey();
+    contextUsage = null;
+    try {
+      const saved = key ? JSON.parse(ssGet(`${key}:usage`) || "null") : null;
+      if (thread?.sessionId && saved?.session_id === thread.sessionId && Number.isFinite(saved.used) && saved.used >= 0) contextUsage = saved;
+    } catch { /* Keep malformed historical usage unknown. */ }
     const v = key ? Number(ssGet(key)) : 0;
     if (v > 0) setContextPct(v);
     else {
       setContextPct(0);
       ctxLabel.textContent = "—";
     }
+    renderContextReadout();
   }
   // Drop every scope's persisted fill — used when clearing ALL history, which
   // removes the conversations those values described (also sweeps the pre-#381
@@ -38406,6 +38439,7 @@ function buildPanel() {
     renderRichText(b, safeText);
     log.appendChild(b);
     scrollLog();
+    return b;
   }
 
   function paintCard({ icon, text, detail, error }) {
@@ -40372,9 +40406,28 @@ function buildPanel() {
     }
   }
 
-  function appendAgent(text) {
-    paintAgent(text);
-    record({ role: "agent", text });
+  function wrapExecutionProcess(element) {
+    if (!element || element.querySelector(":scope > .cmcp-execution-process")) return;
+    const details = document.createElement("details");
+    details.className = "cmcp-think cmcp-execution-process";
+    const summary = document.createElement("summary");
+    summary.textContent = tr("panel.execution_process", "Execution details");
+    const body = document.createElement("div");
+    body.className = "cmcp-think-body";
+    while (element.firstChild) body.appendChild(element.firstChild);
+    details.append(summary, body);
+    element.appendChild(details);
+  }
+  const processPresentation = createProcessPresentation(wrapExecutionProcess, entry => {
+    const now = Date.now();
+    historyStore.touchMessage(entry, now);
+    if (thread) { thread.updatedAt = Math.max(Number(thread.updatedAt) || 0, now); thread.ts = thread.updatedAt; }
+    persistThreads();
+  });
+  function appendAgent(text, transportId) {
+    const element = paintAgent(text);
+    const entry = record({ role: "agent", text });
+    if (typeof transportId === "string" && transportId.startsWith("dsh-")) processPresentation.register(transportId, element, entry);
   }
 
   // ```a2ui fence fallback — for backends without panel tools (Ollama family).
@@ -40516,6 +40569,12 @@ function buildPanel() {
   }
 
   function onStreamDelta(msg) {
+    if (msg.phase === "process") { processPresentation.mark(msg.id); return; }
+    if (msg.phase === "think_end") {
+      finishThoughtStream(msg.id, streamBubbles, animating, collapseThinking, tr("panel.see_thinking", "See thinking"));
+      scrollLog();
+      return;
+    }
     const { phase, id } = msg;
     const delta = typeof msg.delta === "string" ? msg.delta : "";
     if (phase === "think") {
@@ -40555,7 +40614,8 @@ function buildPanel() {
     // The say frame commits this message to the displayed conversation now.
     // A history repaint or chat switch can detach the preview before the next
     // animation frame. Only rendering should wait for the typewriter.
-    record({ role: "agent", text: s.commitText });
+    const entry = record({ role: "agent", text: s.commitText });
+    if (typeof s.id === "string" && s.id.startsWith("dsh-")) processPresentation.register(s.id, s.el, entry);
     s.replyTarget = s.commitText; // authoritative — guarantees the typewriter reaches the end
     // CRITICAL: the typewriter (pumpStreams) runs on requestAnimationFrame, which
     // the browser PAUSES in a hidden/background tab. If the user switched away
@@ -40925,6 +40985,8 @@ function buildPanel() {
   const releaseChatAudio = () => stopChatAudio({ release: true });
 
   function resetFeed() {
+    processPresentation.clear();
+    contextUsage = null;
     releaseChatAudio();
     for (const el of [...log.children]) el.remove();
     streamBubbles.clear(); // drop any in-flight streaming previews (DOM is gone)
@@ -41004,7 +41066,10 @@ function buildPanel() {
     mediaRecorder.replay(() => {
       for (const m of t.msgs) {
         if (m.role === "user") paintUser(m.text, { attachments: m.attachments, workflowVersion: m.workflowVersion });
-        else if (m.role === "agent") paintAgent(m.text);
+        else if (m.role === "agent") {
+          const element = paintAgent(m.text);
+          if (m.executionProcess === true) wrapExecutionProcess(element);
+        }
         else if (m.role === "media") {
           // The kind decision has to be repeated here, or a reload replays an
           // audio card through paintImage and the broken <img> is back (#710).
@@ -42424,7 +42489,7 @@ function buildPanel() {
       const { text: stripped, specs } = extractA2UIFences(text);
       const committed = stripped || (specs.length ? "" : text);
       if (committed) {
-        if (!(meta && meta.id && commitStream(meta.id, committed))) appendAgent(committed);
+        if (!(meta && meta.id && commitStream(meta.id, committed))) appendAgent(committed, meta?.id);
       } else if (meta && meta.id) {
         commitStream(meta.id, committed); // clears the streaming bubble even when the whole say was one fence
       }
@@ -42957,8 +43022,8 @@ function buildPanel() {
       }
     },
     onAgentStatus(s) {
-      // Percentage of the context window used (label + ring), persisted so a
-      // reload isn't blank. % is what the user wants — not raw token counts.
+      if (s.session_id && s.session_id !== thread?.sessionId) return;
+      // Persist the ratio for the ring and actual token counts for the readout.
       if (typeof s.context_pct === "number") {
         // Persist under the turn's OWNER always; repaint the ring only when the
         // frame belongs to the conversation on screen (#381 codex-P2) — a
@@ -42973,6 +43038,12 @@ function buildPanel() {
         }
       }
       // Keep the chip in sync if the agent reports a concrete model id we know.
+      if (s.session_id && (connectedBackend || selectedBackend) === "dsh" && Number.isFinite(s.used) && s.used >= 0) {
+        const usage = { session_id: s.session_id, used: s.used, context_window: s.context_window };
+        const persistKey = ctxPersistKey();
+        if (persistKey) ssSet(`${persistKey}:usage`, JSON.stringify(usage));
+        if (ctxFrameForActiveView()) { contextUsage = usage; renderContextReadout(); }
+      }
       if (typeof s.model === "string" && modelCatalog.some((m) => m.id === s.model)) {
         prefs.model = s.model;
         refreshModelChip();
@@ -45205,7 +45276,7 @@ function buildPanel() {
   // backend's handshake window (handshakeMs()) so a healthy slow reload completes
   // on its own backoff before the guard releases — Codex's app-server handshake is
   // 45s, so its guard is ~50s; Claude keeps 28s (still > its 20s handshake).
-  const SOFT_RELOAD_GUARD_MS_BY_BACKEND = { codex: 50000, gemini: 50000, antigravity: 50000, pi: 50000, grok: 50000, qwen: 50000, kimi: 50000, moonshot: 50000, glm: 50000, minimax: 50000, ollama: 50000, claude: 28000 };
+  const SOFT_RELOAD_GUARD_MS_BY_BACKEND = { codex: 50000, gemini: 50000, antigravity: 50000, pi: 50000, dsh: 50000, grok: 50000, qwen: 50000, kimi: 50000, moonshot: 50000, glm: 50000, minimax: 50000, ollama: 50000, claude: 28000 };
   function softReloadGuardMs() {
     return SOFT_RELOAD_GUARD_MS_BY_BACKEND[selectedBackend] ?? 28000;
   }
@@ -45222,7 +45293,7 @@ function buildPanel() {
   // normal cold-start handshake (handshakeMs()) so a healthy-but-slow reload is
   // never pre-empted — Codex (45s handshake) escalates at ~40s, comfortably under
   // its ~50s guard; Claude keeps 11s (under its 28s guard and > its 20s handshake).
-  const SOFT_RELOAD_ESCALATE_MS_BY_BACKEND = { codex: 40000, gemini: 40000, antigravity: 40000, pi: 40000, grok: 40000, qwen: 40000, kimi: 40000, moonshot: 40000, glm: 40000, minimax: 40000, ollama: 40000, claude: 11000 };
+  const SOFT_RELOAD_ESCALATE_MS_BY_BACKEND = { codex: 40000, gemini: 40000, antigravity: 40000, pi: 40000, dsh: 40000, grok: 40000, qwen: 40000, kimi: 40000, moonshot: 40000, glm: 40000, minimax: 40000, ollama: 40000, claude: 11000 };
   function softReloadEscalateMs() {
     return SOFT_RELOAD_ESCALATE_MS_BY_BACKEND[selectedBackend] ?? 11000;
   }

@@ -115,6 +115,10 @@
     "name": "Varsayılan model",
     "tooltip": "Pi arka plan ajanı için varsayılan model; Pi için getirilen modeller arasından seçilir (panelin model seçicisinde görünen listenin aynısı). 'Otomatik', seçimi ajana bırakır. Paneldeki modeli değiştirmek burayı da günceller. Pi'ye bağlanana kadar burada yalnızca 'Otomatik' ve kayıtlı seçiminiz görünebilir."
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "Varsayılan model",
+    "tooltip": "DSH arka plan ajanı için varsayılan model; DSH için getirilen modeller arasından seçilir (panelin model seçicisinde görünen listenin aynısı). 'Otomatik', seçimi ajana bırakır. Paneldeki modeli değiştirmek burayı da günceller. DSH'ye bağlanana kadar burada yalnızca 'Otomatik' ve kayıtlı seçiminiz görünebilir."
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "Varsayılan model",
     "tooltip": "Grok arka plan ajanı için varsayılan model; Grok için getirilen modeller arasından seçilir (panelin model seçicisinde görünen listenin aynısı). 'Otomatik', seçimi ajana bırakır. Paneldeki modeli değiştirmek burayı da günceller. Grok'a bağlanana kadar burada yalnızca 'Otomatik' ve kayıtlı seçiminiz görünebilir."
@@ -178,6 +182,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "Varsayılan akıl yürütme çabası",
     "tooltip": "Pi akıl yürütme çabası denetimi sunmuyor; bunu 'Model varsayılanı' olarak bırakın."
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "Varsayılan akıl yürütme çabası",
+    "tooltip": "DSH ajanı için varsayılan akıl yürütme çabası, kendi ölçeğinden seçilir (low–max). 'Model varsayılanı' bunu ayarsız bırakır."
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "Varsayılan akıl yürütme çabası",

@@ -45,13 +45,13 @@ agent-native control plane for ComfyUI (MCP server + agent orchestrator). Full d
 Type "add a KSampler and wire it to my checkpoint" in the panel and watch nodes
 appear on the canvas. Every edit is undoable with **Ctrl+Z**.
 
-**No API keys. No extra LLM costs.** The agent runs on your Claude *or* ChatGPT
-subscription — a background [comfyui-mcp](https://github.com/artokun/comfyui-mcp)
-**orchestrator** the panel starts for you when you click **Connect**. The panel
-is just its window into your graph.
+Claude and ChatGPT can use your existing subscription. Other providers,
+including those configured through [DeepSeek Harness (DSH)](docs/native-dsh.md),
+may require API keys and charge for usage. The panel starts the background
+[comfyui-mcp](https://github.com/artokun/comfyui-mcp) orchestrator when you click **Connect**.
 
 ```
-this panel ⇄ loopback bridge ⇄ comfyui-mcp orchestrator (background, Claude OR ChatGPT — your subscription) ⇄ your graph
+this panel ⇄ loopback bridge ⇄ comfyui-mcp orchestrator ⇄ your graph
 ```
 
 Every provider shares one orchestrator on one loopback port (default
@@ -104,7 +104,9 @@ Restart ComfyUI. A new **Agent** tab (💬) appears in the sidebar.
 
 ## Connect
 
-Sign in to the provider you want once so the agent can run on your subscription (Node ≥ 22):
+For [DeepSeek Harness (DSH)](docs/native-dsh.md), configure the ACP
+profile and check the CLI's Node requirements on the orchestrator host.
+For Claude or ChatGPT, sign in once with Node ≥ 22.
 
 ```bash
 claude        # Claude — or: claude setup-token

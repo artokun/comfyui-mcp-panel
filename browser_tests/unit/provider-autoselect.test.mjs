@@ -4,6 +4,16 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { providerDiscoveryDecision } from "../../web/js/lib/provider-autoselect.js";
 
+test("DSH requires an explicit choice before launching its profile", () => {
+  const dsh = { backend: "dsh", ready: true, available: true };
+  const decide = (props) => providerDiscoveryDecision({ discoveryComplete: true, ...props });
+  assert.equal(decide({ backends: [dsh] }).action, "none");
+  assert.equal(decide({
+    backends: [{ ...dsh, available: false }, { backend: "codex", ready: true }],
+    selectedBackend: "dsh", hasSavedChoice: true,
+  }).action, "keep");
+});
+
 const provider = (backend, available, extra = {}) => ({
   backend,
   ready: available,

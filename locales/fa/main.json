@@ -918,7 +918,9 @@
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "در حال دانلود روی سرور ComfyUI",
       "server_download_started_detail": "{name} ← {where}",
-      "media_manager_browse_and_clean_up_outputs": "مدیر رسانه — خروجی‌ها و ورودی‌ها را مرور کنید و رندرهای خراب را به سطل زباله قابل بازیابی منتقل کنید."
+      "media_manager_browse_and_clean_up_outputs": "مدیر رسانه — خروجی‌ها و ورودی‌ها را مرور کنید و رندرهای خراب را به سطل زباله قابل بازیابی منتقل کنید.",
+      "execution_process": "جزئیات اجرا",
+      "dsh": "DSH"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "محدودهٔ «اجرا تا این گره» اعمال نشد؛ چیزی به صف نرفت"

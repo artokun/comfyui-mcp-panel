@@ -115,6 +115,10 @@
     "name": "Modelo por defecto",
     "tooltip": "Modelo por defecto del agente en segundo plano de Pi, elegido entre los modelos obtenidos para Pi (la misma lista que muestra el selector de modelos del panel). 'Auto' deja que elija el agente. Cambiar el modelo en el panel actualiza también este valor. Hasta que te conectes a Pi, puede que aquí solo aparezcan 'Auto' y tu elección guardada."
   },
+  "comfyui-mcp_defaultModel_dsh": {
+    "name": "Modelo por defecto",
+    "tooltip": "Modelo por defecto del agente en segundo plano de DSH, elegido entre los modelos obtenidos para DSH (la misma lista que muestra el selector de modelos del panel). 'Auto' deja que elija el agente. Cambiar el modelo en el panel actualiza también este valor. Hasta que te conectes a DSH, puede que aquí solo aparezcan 'Auto' y tu elección guardada."
+  },
   "comfyui-mcp_defaultModel_grok": {
     "name": "Modelo por defecto",
     "tooltip": "Modelo por defecto del agente en segundo plano de Grok, elegido entre los modelos obtenidos para Grok (la misma lista que muestra el selector de modelos del panel). 'Auto' deja que elija el agente. Cambiar el modelo en el panel actualiza también este valor. Hasta que te conectes a Grok, puede que aquí solo aparezcan 'Auto' y tu elección guardada."
@@ -178,6 +182,10 @@
   "comfyui-mcp_defaultEffort_pi": {
     "name": "Esfuerzo de razonamiento por defecto",
     "tooltip": "Pi no expone ningún control de esfuerzo de razonamiento; deja esto en 'Predeterminado del modelo'."
+  },
+  "comfyui-mcp_defaultEffort_dsh": {
+    "name": "Esfuerzo de razonamiento por defecto",
+    "tooltip": "Esfuerzo de razonamiento por defecto del agente de DSH, dentro de su escala (de Bajo a Máximo). 'Predeterminado del modelo' lo deja sin definir."
   },
   "comfyui-mcp_defaultEffort_grok": {
     "name": "Esfuerzo de razonamiento por defecto",
