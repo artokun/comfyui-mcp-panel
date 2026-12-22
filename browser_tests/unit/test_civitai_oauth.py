@@ -54,6 +54,11 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         self.verification = (401, {"error": "invalid_token"})
         self.chunked = False
         self.reaction_status = 200
+        self.generation_reads = []
+        self.generation_status = 200
+        self.generation_blocked = asyncio.Event()
+        self.generation_release = asyncio.Event()
+        self.generation_release.set()
 
         async def verify(request):
             header = request.headers.get("Authorization")
@@ -82,10 +87,20 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
                 status=self.reaction_status if valid else 401,
             )
 
+        async def generation(request):
+            header = request.headers.get("Authorization")
+            self.generation_reads.append(header)
+            self.generation_blocked.set()
+            await self.generation_release.wait()
+            if header == "Bearer " + self.issued_access and self.generation_status == 200:
+                return web.json_response({"result": {"data": {"json": {"meta": {"seed": 108}}}}})
+            return web.json_response({"error": {"json": {"code": -32001}}}, status=401)
+
         issuer = web.Application()
         issuer.router.add_post("/token", issue)
         issuer.router.add_get("/userinfo", verify)
         issuer.router.add_post("/api/trpc/reaction.toggle", react)
+        issuer.router.add_get("/api/trpc/image.getGenerationData", generation)
         self.issuer = TestServer(issuer)
         await self.issuer.start_server()
         self.addAsyncCleanup(self.issuer.close)
@@ -99,7 +114,10 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
 
         for mock in (
             patch.object(cp, "_OAUTH_USERINFO_URL", str(self.issuer.make_url("/userinfo"))),
-            patch.object(cp, "_host_ok", lambda url: url == str(self.issuer.make_url("/api/trpc/reaction.toggle"))),
+            patch.object(cp, "_host_ok", lambda url: url in {
+                str(self.issuer.make_url("/api/trpc/reaction.toggle")),
+                str(self.issuer.make_url("/api/trpc/image.getGenerationData?input=42")),
+            }),
         ):
             mock.start()
             self.addCleanup(mock.stop)
@@ -286,6 +304,126 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
 
     def save_stale(self, refresh="one-use"):
         cp._save_tokens({"access": "old", "refresh": refresh, "exp": time.time() + 3600})
+
+    async def generation(self):
+        spec = {
+            "url": str(self.issuer.make_url("/api/trpc/image.getGenerationData?input=42")),
+            "method": "GET", "auth": True,
+        }
+        return await self.ui.post("/comfyui_mcp_panel/civitai/api", json=spec, headers=self.headers)
+
+    async def test_rejected_metadata_read_recovers_once_without_a_second_login(self):
+        self.save_stale()
+        self.assertTrue((await self.status())["signed_in"])
+        reply = await self.generation()
+        self.assertEqual(reply.status, 200)
+        self.assertEqual((await reply.json())["result"]["data"]["json"]["meta"], {"seed": 108})
+        self.assertEqual(self.generation_reads, ["Bearer old", "Bearer " + self.issued_access])
+        self.assertEqual(self.verified, ["Bearer old"])
+        self.assertEqual([e["refresh_token"] for e in self.exchange], ["one-use"])
+
+    async def test_parallel_metadata_reads_share_one_rotation(self):
+        self.save_stale()
+        self.generation_release.clear()
+        tasks = [asyncio.create_task(self.generation()) for _ in range(3)]
+        try:
+            for _ in range(500):
+                if len(self.generation_reads) >= 3:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(len(self.generation_reads), 3)
+        finally:
+            self.generation_release.set()
+        replies = await asyncio.gather(*tasks)
+        self.assertEqual([r.status for r in replies], [200] * 3)
+        self.assertEqual(len(self.exchange), 1)
+        self.assertEqual(self.generation_reads, ["Bearer old"] * 3 + ["Bearer " + self.issued_access] * 3)
+
+    async def test_metadata_cannot_move_to_a_new_account_between_attempts(self):
+        self.save_stale()
+        self.generation_release.clear()
+        task = asyncio.create_task(self.generation())
+        try:
+            await asyncio.wait_for(self.generation_blocked.wait(), timeout=5)
+            cp._save_tokens({"access": self.issued_access, "exp": time.time() + 3600})
+        finally:
+            self.generation_release.set()
+        self.assertEqual((await task).status, 401)
+        self.assertEqual(self.generation_reads, ["Bearer old"])
+        self.assertEqual(self.exchange, [])
+        self.assertEqual(self.verified, [])
+
+    async def test_unrenewable_metadata_is_never_retried_signed_out(self):
+        self.save_stale(refresh=None)
+        self.assertEqual((await self.generation()).status, 401)
+        self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(self.generation_reads, ["Bearer old"])
+        self.assertEqual(self.exchange, [])
+
+    async def test_logout_during_metadata_request_prevents_renewal(self):
+        self.save_stale()
+        self.generation_release.clear()
+        task = asyncio.create_task(self.generation())
+        try:
+            await asyncio.wait_for(self.generation_blocked.wait(), timeout=5)
+            self.assertEqual((await self.ui.post(ROOT + "/logout", headers=self.headers)).status, 200)
+        finally:
+            self.generation_release.set()
+        self.assertEqual((await task).status, 401)
+        self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(self.generation_reads, ["Bearer old"])
+        self.assertEqual(self.verified, [])
+        self.assertEqual(self.exchange, [])
+
+    async def test_lost_refresh_response_does_not_replay_the_grant_or_read(self):
+        self.save_stale()
+        self.outcome = 0
+        self.assertEqual((await self.generation()).status, 401)
+        self.assertFalse((await self.status())["signed_in"])
+        self.assertEqual(self.generation_reads, ["Bearer old"])
+        self.assertEqual(len(self.exchange), 1)
+
+    async def test_metadata_denied_even_after_renewal_stops_at_two_reads(self):
+        self.save_stale()
+        self.generation_status = 401
+        self.assertEqual((await self.generation()).status, 401)
+        self.assertEqual(self.generation_reads, ["Bearer old", "Bearer " + self.issued_access])
+        self.assertEqual(len(self.exchange), 1)
+        self.assertTrue((await self.status())["signed_in"])
+
+    async def test_metadata_and_like_401_do_not_replace_an_issuer_accepted_grant(self):
+        self.save_stale()
+        self.verification = (200, {"sub": "test-user"})
+        self.assertEqual((await self.generation()).status, 401)
+        self.assertEqual((await self.like()).status, 401)
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(self.generation_reads, ["Bearer old"])
+        self.assertEqual(self.reactions, [("Bearer old", 42)])
+        self.assertEqual(self.exchange, [])
+
+    async def test_like_rejected_during_an_issuer_outage_rechecks_at_status_without_replay(self):
+        self.save_stale()
+        self.verification = (503, {})
+        self.assertEqual((await self.like()).status, 401)
+        self.assertEqual(self.reactions, [("Bearer old", 42)])
+        self.assertEqual(self.exchange, [])
+        self.verification = (401, {"error": "invalid_token"})
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(len(self.exchange), 1)
+        self.assertEqual(self.reactions, [("Bearer old", 42)])
+        self.assertEqual((await self.like(43)).status, 200)
+        self.assertEqual(self.reactions[-1], ("Bearer " + self.issued_access, 43))
+
+    async def test_old_reaction_denial_cannot_validate_or_rotate_another_account(self):
+        self.save_stale()
+        self.verification = (503, {})
+        self.assertEqual((await self.like()).status, 401)
+        cp._save_tokens({"access": "other-account", "refresh": "new", "exp": time.time() + 3600})
+        self.verification = (401, {"error": "invalid_token"})
+        self.assertTrue((await self.status())["signed_in"])
+        self.assertEqual(self.verified, ["Bearer old"])
+        self.assertEqual(self.exchange, [])
+        self.assertEqual(self.reactions, [("Bearer old", 42)])
 
     async def test_like_renews_a_rejected_unexpired_session_before_the_only_write(self):
         self.save_stale()
