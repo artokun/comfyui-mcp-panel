@@ -65,6 +65,7 @@ import {
   serverDeclaresRemoteComboOptions,
 } from "./input-asset.js";
 import { withTimeout } from "./bounded-step.js";
+import { checkWidgetSerialization } from "./widget-serialization.js";
 import { honestWidgetAck, widgetWriteTimeoutReadback } from "./delivery-ack.js";
 import { widgetOccurrenceOf, widgetAtOccurrence } from "./widget-occurrence.js";
 
@@ -600,6 +601,7 @@ async function runSetWidgetBody(
     // unit tests inject a flush that reproduces the later empty overwrite.
     awaitFrontendWidgetFlush: awaitFrontendWidgetFlushInjected,
     [ACK_STATE]: ackState,
+    verifySerialization = false,
     clear,
     // #2143 — WHICH of several widgets sharing `widgetName` the caller addressed, resolved
     // at the command boundary from the "NAME[i]" / display-label form. `widgetName` itself is
@@ -1491,7 +1493,7 @@ async function runSetWidgetBody(
    * recovery one was missed when this lived at the call site, which is the whole argument
    * for putting it where the flush is instead of where the reply is.
    */
-  const withLiveOccurrence = (set) => {
+  const stampOccurrence = (set) => {
     const written = writtenWidgets.get(set);
     if (!written?.valueWidget || !set || typeof set !== "object") return set;
     const live = widgetOccurrenceOf(written.valueNode, written.valueWidget, set.widget);
@@ -1503,6 +1505,17 @@ async function runSetWidgetBody(
       return rest;
     }
     return { ...set, widget_occurrence: next };
+  };
+
+  const withLiveOccurrence = (set) => {
+    if (verifySerialization !== true) return stampOccurrence(set);
+    const written = writtenWidgets.get(set);
+    // An optional observation is outside the retention retry. It cannot
+    // justify a second mutation, even when the serializers disagree.
+    return checkWidgetSerialization(node, written?.valueWidget, set, () => {
+      assertNotAbandoned();
+      assertTargetStillCurrentNow("readback");
+    }).then((serialization) => ({ ...stampOccurrence(set), serialization }));
   };
 
   function liveTextEditorRetainsWrite(set) {
