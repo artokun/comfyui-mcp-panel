@@ -33,6 +33,9 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
     const authorized = session.signedIn
     calls.push(method)
     if (method === hold && calls.indexOf(method) === calls.length - 1) await blocked
+    if (method === 'collection.upsert' && !authorized) {
+      return route.fulfill({ status: 401, json: { error: 'Sign in' } })
+    }
     if (method === 'collection.saveItem') {
       saves.push(request.postDataJSON().body.json)
       if (!session.signedIn || hold === 'denied-save') {
@@ -179,6 +182,22 @@ for (const expired of [false, true]) {
     } finally { fx.release() }
   })
 }
+
+test('expiry when creating Favorites clears the account without repeating the write', async ({ page, panel, mockBridge }) => {
+  const session = { signedIn: true, offline: false }
+  const fx = await browse(page, panel, mockBridge, '', session)
+  await page.getByTitle('CivitAI account', { exact: true }).first().evaluate(click)
+  const create = page.getByRole('button', { name: '+ New…', exact: true })
+  await expect(create).toBeVisible()
+  session.signedIn = false
+  page.once('dialog', dialog => dialog.accept('Favorites'))
+  await create.evaluate(click)
+  await expect.poll(() => fx.count('collection.upsert')).toBe(1)
+  await expect(fx.heart).toHaveAttribute('title', 'Sign in to CivitAI to like')
+  await expect(create).toHaveCount(0)
+  expect(await page.evaluate(key => localStorage.getItem(key), collectionKey)).toBeNull()
+  expect(fx.count('collection.upsert')).toBe(1)
+})
 
 test('a late Like cannot write to a collection after logout', async ({ page, panel, mockBridge }) => {
   const fx = await browse(page, panel, mockBridge, 'reaction.toggle')

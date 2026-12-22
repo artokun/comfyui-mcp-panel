@@ -2272,6 +2272,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
           toast(tr("civitai_ui.created_it_s_now_your_likes_collection",
             "Created \"{name}\" — it's now your likes collection.", { name: c.name }));
         } catch (e) {
+          if (!isOpen || epoch !== authEpoch) return;
+          if (e?.status === 401) await refreshAuth();
+          if (!isOpen || epoch !== authEpoch) return;
           toast(tr("civitai_ui.create_failed", "Create failed: {error}", { error: e.message || e }));
         } finally {
           newBtn.disabled = false;
