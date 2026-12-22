@@ -235,3 +235,46 @@ test("#709: the live bridge sender awaits the leased identity helper, never getT
   assert.match(body, /tabSessionId,/);
   assert.doesNotMatch(body, /tabSessionId:\s*getTabId\(\)/);
 });
+
+test("#1001 a missing or blocked reload store leaves a usable, fresh page identity", async () => {
+  for (const blocked of [true, false]) {
+    let opens = 0;
+    const page = {
+      navigation: { currentEntry: { key: "entry" } },
+      performance: {
+        timeOrigin: 10, now: () => 8,
+        getEntriesByType: () => [{ type: "reload", unloadEventStart: 4 }],
+      },
+      indexedDB: {
+        open() {
+          opens++;
+          if (!blocked) throw new Error("storage denied");
+          const request = {};
+          queueMicrotask(() => request.onblocked());
+          return request;
+        },
+      },
+    };
+    page.top = page;
+    const storage = {
+      getItem: () => JSON.stringify({ key: "entry", ticket: [8, "old-ticket"], departed: 13 }),
+      removeItem() {},
+    };
+    let n = 0;
+    const identity = createRestartTabIdentity({ page, storage, locks: null, randomUUID: () => "id-" + ++n });
+    assert.deepEqual(await Promise.all([identity.resolve(), identity.resolve()]), ["id-1", "id-1"]);
+    assert.equal(opens, 1);
+    assert.equal(await identity.resolve(), "id-1");
+  }
+});
+
+test("#1001 the no-lock handoff is unavailable when Web Locks was present but refused", async () => {
+  let attempts = 0;
+  const identity = createRestartTabIdentity({
+    page: { get top() { attempts++; return this; } },
+    locks: { request(_name, _opts, fn) { return Promise.resolve(fn(null)); } },
+    storage: copiedStorage("occupied"), randomUUID: () => "unused",
+  });
+  assert.equal(await identity.resolve(), undefined);
+  assert.equal(attempts, 0);
+});

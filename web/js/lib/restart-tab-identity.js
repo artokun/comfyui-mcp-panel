@@ -1,9 +1,19 @@
+import { reloadTabId } from "./tab-reload-handoff.js";
+
 // Browser-tab identity for #709 restart readiness. sessionStorage supplies a
 // reload-stable candidate, but duplicated browser tabs can copy it. We therefore
 // require an origin-wide Web Locks lease before ever advertising that candidate.
 
 export const RESTART_TAB_ID_STORAGE_KEY = "comfyui-mcp.panel.tabSessionId";
 const LOCK_PREFIX = "comfyui-mcp.panel.restart-tab-identity.v1:";
+
+function defaultStorage() {
+  try {
+    return globalThis.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 function nonBlank(value) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -22,8 +32,8 @@ function nonBlank(value) {
  * and graph_binding is "bound". Omitting tab_session_id in that case made
  * panel_set_widget refuse promoted subgraph writes as "the panel connection
  * identity was unavailable". When the API is absent, mint a page-lifetime
- * identity instead. Fail closed only when identity is actually unavailable
- * (locks present, exclusivity unproven).
+ * identity or take a verified single-use reload handoff (#1001). Fail closed
+ * on a present lock manager that cannot establish exclusivity.
  *
  * A SUCCESS is cached for the life of the page. A FAILURE is retryable (#654):
  * once `retryBackoffMs` has elapsed, the next resolve() runs a fresh lease
@@ -31,7 +41,8 @@ function nonBlank(value) {
  * without a manual browser refresh once the lease becomes acquirable.
  */
 export function createRestartTabIdentity({
-  storage = globalThis.sessionStorage,
+  storage = defaultStorage(),
+  page = globalThis.window,
   locks = globalThis.navigator?.locks,
   randomUUID = () => globalThis.crypto.randomUUID(),
   now = () => Date.now(),
@@ -113,19 +124,11 @@ export function createRestartTabIdentity({
     // browser refresh. Re-attempt at most once per backoff window; inside the
     // window, fail closed with the same undefined the first failure returned.
     if (lastFailureAt != null && now() - lastFailureAt < retryBackoffMs) return undefined;
-    // #2104 — no lock manager is not contention. Graph tools still bind on this
-    // origin (tabRouteIdentity mints a page-instance route), so hello must still
-    // carry a connection identity or MCP refuses promoted subgraph writes.
-    if (!locksApiPresent()) {
-      try {
-        resolved = fallback();
-        return resolved;
-      } catch {
-        lastFailureAt = now();
-        return undefined;
-      }
-    }
     resolving = (async () => {
+      if (!locksApiPresent()) {
+        resolved = await reloadTabId({ page, storage, randomUUID, fresh: fallback() });
+        return resolved;
+      }
       let candidate = read() ?? fallback();
       write(candidate);
       // The existing storage candidate can be held by a duplicated browser

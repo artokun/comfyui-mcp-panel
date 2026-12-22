@@ -4032,11 +4032,10 @@ function getTabId() {
     return memoryTabId();
   }
 }
-// sessionStorage is persistence, not proof: a duplicated browser tab can copy
-// it. This resolver requires an origin-wide exclusive Web Lock before hello and
-// omits its value if it cannot establish per-browser-tab uniqueness.
+// A duplicate tab can copy sessionStorage. Require an exclusive Web Lock
+// to reuse a stored candidate. With no Locks API, use a fresh page ID or
+// redeem a one-use handoff from the document that just unloaded on reload.
 const restartTabIdentity = createRestartTabIdentity({
-  storage: window.sessionStorage,
   locks: window.navigator?.locks,
   randomUUID: () => crypto.randomUUID(),
 });
