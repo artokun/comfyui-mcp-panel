@@ -726,6 +726,7 @@ import {
 import {
   deferChangeTrackerSnapshot,
   flushPendingChangeTrackerSnapshot,
+  flushPendingUndoGroup,
   pendingSuppressedEdit,
   trackerCaptureSuppressed,
   trackerGraphLoading,
@@ -31365,6 +31366,18 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
                     `panel_set_workflow_target, or switch to it (panel_open_workflow) — or, if you meant ` +
                     `to edit the current canvas, re-target with panel_set_workflow_target({mode:"current"}). Then retry.`,
                 );
+              }
+            }
+            // Only flush after the binding and pinned-target checks. The native
+            // callback can emit graphChanged, so recheck ownership before editing.
+            if (visibleMutationTarget) {
+              const tracker = activeWorkflowRef()?.changeTracker;
+              if (flushPendingUndoGroup(tracker, visibleMutationTarget.rootGraph)) {
+                const current = getGraphCtx();
+                if (!trackerStillOwnsCanvas(tracker) || current.rootGraph !== visibleMutationTarget.rootGraph ||
+                    current.graph !== visibleMutationTarget.graph) {
+                  throw new Error("The active workflow changed while finishing the previous edit. Nothing was applied.");
+                }
               }
             }
             // #1827 — copied subgraph instances share one definition. An inner

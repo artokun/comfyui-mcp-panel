@@ -160,6 +160,23 @@ export function trackerCaptureSuppressed(tracker) {
 }
 
 /**
+ * ComfyUI folds delayed node updates into the last undo step for 50 ms.
+ * A new bridge edit inside that window can be folded into the previous one
+ * before our deferred capture runs. Finish the pending native update on the
+ * proven canvas while it still shows the previous edit. VueUse's flush()
+ * runs the scheduled callback synchronously, leaving no timer to absorb the
+ * next edit. Never clear the user's history or manufacture a snapshot.
+ */
+export function flushPendingUndoGroup(tracker, rootGraph) {
+  const squash = tracker?.squashState;
+  if (!rootGraph || squash?.isPending?.value !== true || typeof squash.flush !== "function") return false;
+  if (tracker.workflow?.graph && tracker.workflow.graph !== rootGraph) return false;
+  if (trackerCaptureSuppressed(tracker)) return false;
+  squash.flush();
+  return true;
+}
+
+/**
  * Did UPSTREAM'S OWN comparator say this snapshot is behind the canvas? (panel#2133)
  *
  * `trackerCaptureSuppressed` above models the locally visible `captureCanvasState` early
