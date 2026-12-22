@@ -301,6 +301,81 @@ test("#708 a BOUND canvas is still flushed into the save — freshness is preser
   assert.equal(written(svc, UNTITLED).nodes.length, 4, "the proven-bound canvas is flushed before the copy");
 });
 
+// Frontend 1.43 exposes only checkState(). It serializes the shared canvas
+// even during restore and even if this tracker no longer owns the active tab.
+function legacySave({ persisted = false, flags = {} } = {}) {
+  const wf = persisted ? savedTab("workflows/Current.json", graph(3)) : tempTab(graph(3));
+  const svc = makeFrontend({ liveCanvas: graph(4), active: [wf], disk: persisted ? [wf.path] : [] });
+  const tracker = wf.changeTracker;
+  delete tracker.prepareForSave;
+  Object.assign(tracker, {
+    constructor: { isLoadingGraph: false },
+    _restoringState: false,
+    changeCount: 0,
+    captures: 0,
+    checkState() {
+      this.captures++;
+      wf._state = clone(svc.canvas.state);
+    },
+    ...flags,
+  });
+  return { wf, svc, tracker };
+}
+
+for (const persisted of [false, true]) {
+  test(`a bound legacy tab captures a node-written edit before ${persisted ? "overwrite" : "first save"}`, async () => {
+    const { wf, svc, tracker } = legacySave({ persisted });
+    await saveActiveWorkflow(svc, undefined, saveOpts(svc, { canvasBinding: () => "bound" }));
+    assert.equal(tracker.captures, 1);
+    assert.equal(written(svc, persisted ? wf.path : UNTITLED).nodes.length, 4);
+  });
+}
+
+test("legacy save capture needs an active, bound, idle tracker", async () => {
+  for (const flags of [
+    { changeCount: 1 }, { changeCount: undefined }, { _restoringState: true },
+    { _restoringState: undefined }, { preview: true }, { constructor: {} },
+    { constructor: { isLoadingGraph: true } }, { isLoadingGraph: true }, { workflow: {} },
+  ]) {
+    const { svc, tracker } = legacySave({ flags });
+    await saveActiveWorkflow(svc, undefined, saveOpts(svc, { canvasBinding: () => "bound" }));
+    assert.equal(tracker.captures, 0, JSON.stringify(flags));
+  }
+  for (const binding of ["unknown", "foreign", "inactive"]) {
+    const { svc, tracker } = legacySave();
+    const canvasBinding = () => {
+      if (binding !== "inactive") return binding;
+      svc.activeWorkflow = tempTab(graph(1));
+      return "bound";
+    };
+    const save = saveActiveWorkflow(svc, undefined, saveOpts(svc, { canvasBinding }));
+    if (binding === "foreign") await assert.rejects(save);
+    else await save;
+    assert.equal(tracker.captures, 0, binding);
+  }
+});
+
+test("a failed legacy capture aborts before any copy or overwrite", async () => {
+  for (const persisted of [false, true]) {
+    const { svc, tracker } = legacySave({ persisted });
+    tracker.checkState = () => { throw new Error("broken widget"); };
+    await assert.rejects(
+      saveActiveWorkflow(svc, undefined, saveOpts(svc, { canvasBinding: () => "bound" })),
+      /broken widget/,
+    );
+    assert.deepEqual(svc.calls, []);
+  }
+});
+
+test("a native prepareForSave is never followed by a legacy capture", async () => {
+  const { svc, tracker } = legacySave();
+  let called = 0;
+  tracker.prepareForSave = () => { called++; };
+  await saveActiveWorkflow(svc, undefined, saveOpts(svc, { canvasBinding: () => "bound" }));
+  assert.equal(called, 1);
+  assert.equal(tracker.captures, 0);
+});
+
 test("#708 the flush lands on the SOURCE tab, while it is still the active one", async () => {
   // Ordering lock: `prepareForSave` on the source is a no-op once the copy has been
   // activated (isActiveTracker), so a flush placed after `openWorkflow` would silently

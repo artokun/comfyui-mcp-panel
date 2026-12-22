@@ -38,10 +38,12 @@ async function readWidgetsFromDisk(
 }
 
 test('an in-place save persists a value the tracker never saw', async ({
+  context,
   page,
   panel,
   mockBridge
 }) => {
+  await routeWorktreeSource(context)
   await panel.goto()
   await panel.setBridgeUrl(mockBridge.url)
   await panel.openSidebar()
