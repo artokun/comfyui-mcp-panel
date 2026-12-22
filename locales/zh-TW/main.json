@@ -1177,6 +1177,19 @@
       "better_model": "為此找一個更好的模型",
       "placeholder": "想做什麼都可以說",
       "cloud": "雲端"
+    },
+    "failed_run": {
+      "did_not_start": "執行未能開始",
+      "fix_it": "修復",
+      "fix_request": "修復這次執行",
+      "missing_node": "{node} 尚未安裝。",
+      "missing_value": "{node} 需要「{input}」，但尚未設定。",
+      "no_outputs": "此工作流程中沒有儲存或顯示結果的節點。",
+      "not_available": "{node}：{input} 無法使用「{value}」。",
+      "other_workflow": "請開啟失敗的工作流程，然後按「修復」。",
+      "show_node": "顯示節點",
+      "stopped": "執行已停止",
+      "stopped_at": "執行在 {node} 處停止"
     }
   }
 }

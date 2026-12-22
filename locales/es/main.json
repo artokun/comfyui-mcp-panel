@@ -1287,6 +1287,19 @@
       "better_model": "Busca un modelo mejor para esto",
       "placeholder": "Pide lo que quieras",
       "cloud": "Nube"
+    },
+    "failed_run": {
+      "did_not_start": "La ejecución no se inició",
+      "fix_it": "Arreglarlo",
+      "fix_request": "Arregla esta ejecución",
+      "missing_node": "{node} no está instalado.",
+      "missing_value": "{node} necesita «{input}», pero no hay nada definido.",
+      "no_outputs": "Nada en este flujo de trabajo guarda ni muestra un resultado.",
+      "not_available": "{node}: «{value}» no está disponible para {input}.",
+      "other_workflow": "Abre el flujo de trabajo que falló y pulsa Arreglarlo.",
+      "show_node": "Mostrar nodo",
+      "stopped": "La ejecución se detuvo",
+      "stopped_at": "La ejecución se detuvo en {node}"
     }
   }
 }

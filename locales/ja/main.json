@@ -1177,6 +1177,19 @@
       "better_model": "もっと合うモデルを探して",
       "placeholder": "何でも頼んでください",
       "cloud": "クラウド"
+    },
+    "failed_run": {
+      "did_not_start": "実行を開始できませんでした",
+      "fix_it": "修正する",
+      "fix_request": "この実行を修正して",
+      "missing_node": "{node} がインストールされていません。",
+      "missing_value": "{node} には「{input}」が必要ですが、何も設定されていません。",
+      "no_outputs": "このワークフローには結果を保存または表示するものがありません。",
+      "not_available": "{node}：{input} に「{value}」は使えません。",
+      "other_workflow": "失敗したワークフローを開いてから「修正する」を押してください。",
+      "show_node": "ノードを表示",
+      "stopped": "実行が停止しました",
+      "stopped_at": "{node} で実行が停止しました"
     }
   }
 }

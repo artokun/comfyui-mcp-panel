@@ -309,6 +309,19 @@
       "civitai_api": "CivitAI API",
       "civitai_download": "CivitAI download"
     },
+    "failed_run": {
+      "did_not_start": "The run didn't start",
+      "fix_it": "Fix it",
+      "fix_request": "Fix this run",
+      "missing_node": "{node} isn't installed.",
+      "missing_value": "{node} needs “{input}”, but nothing is set.",
+      "no_outputs": "Nothing in this workflow saves or shows a result.",
+      "not_available": "{node}: “{value}” isn't available for {input}.",
+      "other_workflow": "Open the workflow that failed, then press Fix it.",
+      "show_node": "Show node",
+      "stopped": "The run stopped",
+      "stopped_at": "The run stopped at {node}"
+    },
     "failure_shell": {
       "building_the_panel_threw_so_nothing_was": "Building the panel threw, so nothing was rendered. This is a fault in the panel itself — it is NOT a connection problem, and reinstalling ComfyUI or the pack will not change it. The details below are what was actually observed; nothing here is a diagnosis of the cause.",
       "please_report_this_at_with_the_text": "Please report this at {url} with the text above, your ComfyUI frontend version, and your browser.",

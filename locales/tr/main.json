@@ -1232,6 +1232,19 @@
       "better_model": "Bunun için daha iyi bir model bul",
       "placeholder": "Ne isterseniz sorun",
       "cloud": "Bulut"
+    },
+    "failed_run": {
+      "did_not_start": "Çalıştırma başlamadı",
+      "fix_it": "Düzelt",
+      "fix_request": "Bu çalıştırmayı düzelt",
+      "missing_node": "{node} yüklü değil.",
+      "missing_value": "{node} için “{input}” gerekli, ancak hiçbir şey ayarlanmamış.",
+      "no_outputs": "Bu iş akışında sonucu kaydeden veya gösteren bir şey yok.",
+      "not_available": "{node}: “{value}”, {input} için kullanılamıyor.",
+      "other_workflow": "Başarısız olan iş akışını açın, ardından Düzelt'e basın.",
+      "show_node": "Düğümü göster",
+      "stopped": "Çalıştırma durdu",
+      "stopped_at": "Çalıştırma {node} düğümünde durdu"
     }
   }
 }

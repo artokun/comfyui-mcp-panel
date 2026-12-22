@@ -1287,6 +1287,19 @@
       "better_model": "Trouve un meilleur modèle pour ceci",
       "placeholder": "Demandez ce que vous voulez",
       "cloud": "Cloud"
+    },
+    "failed_run": {
+      "did_not_start": "L'exécution n'a pas démarré",
+      "fix_it": "Corriger",
+      "fix_request": "Corrige cette exécution",
+      "missing_node": "{node} n'est pas installé.",
+      "missing_value": "{node} a besoin de « {input} », mais rien n'est défini.",
+      "no_outputs": "Rien dans ce workflow n'enregistre ni n'affiche de résultat.",
+      "not_available": "{node} : « {value} » n'est pas disponible pour {input}.",
+      "other_workflow": "Ouvrez le workflow qui a échoué, puis appuyez sur Corriger.",
+      "show_node": "Afficher le nœud",
+      "stopped": "L'exécution s'est arrêtée",
+      "stopped_at": "L'exécution s'est arrêtée à {node}"
     }
   }
 }

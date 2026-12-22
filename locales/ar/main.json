@@ -1452,6 +1452,19 @@
       "better_model": "ابحث عن نموذج أفضل لهذا",
       "placeholder": "اطلب أي شيء",
       "cloud": "السحابة"
+    },
+    "failed_run": {
+      "did_not_start": "لم يبدأ التشغيل",
+      "fix_it": "أصلحه",
+      "fix_request": "أصلح هذا التشغيل",
+      "missing_node": "{node} غير مثبت.",
+      "missing_value": "تحتاج {node} إلى “{input}”، لكن لم يُحدد شيء.",
+      "no_outputs": "لا شيء في سير العمل هذا يحفظ نتيجة أو يعرضها.",
+      "not_available": "{node}: ‏“{value}” غير متاح لـ {input}.",
+      "other_workflow": "افتح سير العمل الذي فشل، ثم اضغط أصلحه.",
+      "show_node": "إظهار العقدة",
+      "stopped": "توقف التشغيل",
+      "stopped_at": "توقف التشغيل عند {node}"
     }
   }
 }

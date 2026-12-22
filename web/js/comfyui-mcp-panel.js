@@ -867,6 +867,7 @@ import {
 import { pickRevertSnapshot, describeRevertOutcome, revertDidRestore } from "./lib/graph-revert.js";
 import { clearTurnMarks, commandEditsGraph, describeChange, diffTurn, showTurnMarks } from "./lib/turn-changes.js";
 import { isReadyGreeting, startKind } from "./lib/start-screen.js";
+import { fixRequestNote, refusalReasons, watchRefusedRuns } from "./lib/failed-run.js";
 import { commandFingerprint, createCommandDedupeLedger } from "./lib/command-dedupe.js";
 import { createMutationReceiptStore, resolveLateMutationReply } from "./lib/mutation-receipt.js";
 import {
@@ -12801,6 +12802,10 @@ function makeShellCommandBlock(baseCmd) {
  */
 const HIDDEN_NOTE_CAP = 8;
 let hiddenAgentNotes = [];
+
+// The mounted panel's handler for a run ComfyUI refused. The watch is installed once per page.
+let onRunRefused = null;
+let refusedRunsWatched = false;
 let hiddenAgentNotesDropped = 0;
 
 function queueHiddenAgentNote(text) {
@@ -33473,6 +33478,10 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 .cmcp-turn-foot > span { flex-basis: 100%; color: var(--cmcp-ink); }
 .cmcp-turn-foot .cmcp-btn { flex: 1; align-self: auto; }
 .cmcp-turn-foot .cmcp-btn:not(.cmcp-btn-primary) { background: var(--cmcp-hover); color: var(--cmcp-ink); }
+.cmcp-failed-run { display: grid; gap: 0.5rem; }
+.cmcp-failed-run .cmcp-card-head .pi { color: var(--cmcp-error); }
+.cmcp-failed-run ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.25rem; color: var(--cmcp-muted); }
+.cmcp-failed-run li { overflow-wrap: anywhere; }
 .cmcp-prelude { display: none; }
 .cmcp-activity { padding: 0; border: none; background: none; color: var(--cmcp-muted); }
 .cmcp-activity .cmcp-card-head { padding: 0.25rem 0; font-weight: 400; list-style: none; }
@@ -45276,13 +45285,131 @@ function buildPanel() {
     pruneRebootMarker();
     // 2) Render it immediately as an error widget in the chat, so the user sees it
     //    even before the agent reacts (no waiting on a check-errors call).
-    paintCard({
-      icon: "pi-exclamation-triangle",
-      text: `Run error — ${where || "execution failed"}`,
-      detail: msg,
-      error: true,
-    });
+    const node = nodeTitleById(nodeId) || nodeType;
+    paintFailedRun(
+      node
+        ? tr("failed_run.stopped_at", "The run stopped at {node}", { node })
+        : tr("failed_run.stopped", "The run stopped"),
+      [{ nodeId: nodeId || null, kind: "other", node: "", message: msg }],
+    );
   }
+
+  // ---- a failed run, with Fix it ----
+  let openFailedRun = null; // the newest card still offering Fix it
+
+  /** A node inside a subgraph is addressed "outer:inner"; the outer node is the one in view. */
+  const outerNodeId = (id) => String(id ?? "").split(":")[0];
+  function nodeTitleById(id) {
+    try {
+      const node = (app?.rootGraph ?? app?.graph)?.getNodeById?.(outerNodeId(id));
+      return coerceMessageText(node?.title || node?.type);
+    } catch {
+      return "";
+    }
+  }
+
+  function describeFailure(r) {
+    if (r.kind === "missing_value") return tr("failed_run.missing_value", "{node} needs “{input}”, but nothing is set.", r);
+    if (r.kind === "not_available") return tr("failed_run.not_available", "{node}: “{value}” isn't available for {input}.", r);
+    if (r.kind === "no_outputs") return tr("failed_run.no_outputs", "Nothing in this workflow saves or shows a result.");
+    if (r.kind === "missing_node" && r.node) return tr("failed_run.missing_node", "{node} isn't installed.", r);
+    return r.node ? `${r.node}: ${r.message}` : r.message;
+  }
+
+  // A run is going again, so the old failure is history.
+  const retireFailedRun = () => openFailedRun?.retire(false);
+
+  const FAILED_RUN_LINES = 4;
+  function paintFailedRun(title, reasons) {
+    openFailedRun?.retire(true); // pressing Run again repeats the failure; one card is enough
+    clearEmpty();
+    const card = document.createElement("div");
+    card.className = "cmcp-card cmcp-failed-run";
+    card.setAttribute("role", "alert");
+    const head = document.createElement("div");
+    head.className = "cmcp-card-head";
+    const icon = document.createElement("i");
+    icon.className = "pi pi-exclamation-triangle";
+    icon.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    text.className = "cmcp-card-text";
+    text.textContent = title;
+    head.append(icon, text);
+    const list = document.createElement("ul");
+    const lines = [...new Set(reasons.map(describeFailure).filter(Boolean))];
+    const fits = lines.length <= FAILED_RUN_LINES ? lines.length : FAILED_RUN_LINES - 1;
+    if (fits < lines.length) lines.splice(fits, Infinity, tr("turn_changes.more", "+{n} more", { n: lines.length - fits }));
+    for (const line of lines) {
+      const li = document.createElement("li");
+      li.textContent = line;
+      list.append(li);
+    }
+    const foot = document.createElement("div");
+    foot.className = "cmcp-turn-foot";
+    const button = (label, onClick, primary = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `cmcp-btn${primary ? " cmcp-btn-primary" : ""}`;
+      b.textContent = label;
+      b.addEventListener("click", onClick);
+      foot.append(b);
+    };
+    const handle = {
+      retire(replaced) {
+        openFailedRun = null;
+        if (replaced) card.remove();
+        else foot.remove();
+      },
+    };
+    const workflowRef = activeWorkflowRef();
+    button(tr("failed_run.fix_it", "Fix it"), () => {
+      if (workflowRef !== activeWorkflowRef()) {
+        appendSystem(tr("failed_run.other_workflow", "Open the workflow that failed, then press Fix it."));
+        return;
+      }
+      const connected = client.isConnected();
+      if (connected) queueHiddenAgentNote(fixRequestNote(title, reasons));
+      submitForUser(tr("failed_run.fix_request", "Fix this run"));
+      if (connected) handle.retire(false);
+    }, true);
+    const nodeIds = [...new Set(reasons.map((r) => r.nodeId).filter((id) => id != null).map(outerNodeId))];
+    if (nodeIds.some((id) => nodeTitleById(id))) {
+      button(tr("failed_run.show_node", "Show node"), () => {
+        if (workflowRef !== activeWorkflowRef()) return;
+        const rootGraph = app?.rootGraph ?? app?.graph;
+        if (app?.canvas?.graph !== rootGraph) app.canvas.setGraph(rootGraph);
+        focusNodesById(nodeIds);
+      });
+    }
+    card.append(head, list, foot);
+    log.appendChild(card);
+    openFailedRun = handle;
+    scrollLog();
+  }
+
+  /** Send a message on the user's behalf without losing what they were writing. */
+  function submitForUser(text) {
+    const draft = input.value;
+    const kept = [attachments, attachSeq];
+    attachments = [];
+    input.value = text;
+    form.requestSubmit(); // reads the box and the attachments before its first await
+    input.value = draft;
+    [attachments, attachSeq] = kept;
+    renderAttachmentChips();
+  }
+
+  if (!refusedRunsWatched) {
+    refusedRunsWatched = true;
+    watchRefusedRuns(api, (body) => onRunRefused?.(body));
+  }
+  const handleRunRefused = (body) => {
+    // The agent's own run hands it the refusal; it is already dealing with it.
+    if (agentWorking) return;
+    paintFailedRun(tr("failed_run.did_not_start", "The run didn't start"), refusalReasons(body, nodeTitleById));
+  };
+  onRunRefused = handleRunRefused;
+  api.addEventListener("execution_start", retireFailedRun);
   // Authoritative run-end: ComfyUI emits `execution_success` (carrying prompt_id)
   // when a prompt FULLY completes — this is the signal completion is keyed on, so
   // the flush carries the full output set for THAT prompt with the correct
@@ -49061,9 +49188,11 @@ function buildPanel() {
       void historyStore.flush().finally(() => historyStore.close());
       if (workflowAliasMutationSink === panelAliasMutationSink) workflowAliasMutationSink = null;
       try {
+        if (onRunRefused === handleRunRefused) onRunRefused = null;
         api.removeEventListener("executed", onExecuted);
         api.removeEventListener("execution_success", onExecutionSuccess);
         api.removeEventListener("execution_start", onExecutionStart);
+        api.removeEventListener("execution_start", retireFailedRun);
         api.removeEventListener("executing", onExecuting);
         api.removeEventListener("execution_error", onExecError);
         api.removeEventListener("reconnecting", onComfyReconnecting);

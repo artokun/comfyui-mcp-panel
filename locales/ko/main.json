@@ -1177,6 +1177,19 @@
       "better_model": "여기에 더 맞는 모델 찾아 줘",
       "placeholder": "무엇이든 요청하세요",
       "cloud": "클라우드"
+    },
+    "failed_run": {
+      "did_not_start": "실행이 시작되지 않았습니다",
+      "fix_it": "고치기",
+      "fix_request": "이 실행 고쳐 줘",
+      "missing_node": "{node}이(가) 설치되어 있지 않습니다.",
+      "missing_value": "{node}에 “{input}”이(가) 필요하지만 설정되지 않았습니다.",
+      "no_outputs": "이 워크플로우에는 결과를 저장하거나 보여 주는 것이 없습니다.",
+      "not_available": "{node}: {input}에 “{value}”을(를) 사용할 수 없습니다.",
+      "other_workflow": "실패한 워크플로우를 연 다음 고치기를 누르세요.",
+      "show_node": "노드 보기",
+      "stopped": "실행이 멈췄습니다",
+      "stopped_at": "{node}에서 실행이 멈췄습니다"
     }
   }
 }

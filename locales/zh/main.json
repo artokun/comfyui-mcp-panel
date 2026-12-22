@@ -1177,6 +1177,19 @@
       "better_model": "为此找一个更好的模型",
       "placeholder": "想做什么都可以说",
       "cloud": "云端"
+    },
+    "failed_run": {
+      "did_not_start": "运行未能开始",
+      "fix_it": "修复",
+      "fix_request": "修复这次运行",
+      "missing_node": "{node} 尚未安装。",
+      "missing_value": "{node} 需要“{input}”，但尚未设置。",
+      "no_outputs": "此工作流中没有保存或显示结果的节点。",
+      "not_available": "{node}：{input} 无法使用“{value}”。",
+      "other_workflow": "请打开失败的工作流，然后点击“修复”。",
+      "show_node": "显示节点",
+      "stopped": "运行已停止",
+      "stopped_at": "运行在 {node} 处停止"
     }
   }
 }
