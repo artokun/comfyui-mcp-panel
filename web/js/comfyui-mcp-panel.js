@@ -23971,6 +23971,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // on an observation of the restore itself, so it names the fields rather than
     // vouching for them.
     let openContentNormalized = null;
+    let openLinksReordered = false;
     // #1477 — a definitions-only mismatch on a proven binding. The open still
     // publishes workflow_uuid (so the session is not left fenced to the prior
     // workflow) and discloses rather than throwing.
@@ -24796,6 +24797,7 @@ const GRAPH_TOOL_EXECUTORS = {
                 !contentProof.presentationOnly &&
                 liveCanvasStillSource(rootGraph);
               const contentAdmitted = contentMatches && !leftoverPreviousCanvas;
+              if (contentAdmitted && contentProof.linksReordered) openLinksReordered = true;
               if (contentProof.proven && !contentProof.exact) {
                 openGeometryRewritten = contentProof.fields;
               }
@@ -24879,7 +24881,21 @@ const GRAPH_TOOL_EXECUTORS = {
                     // normalization retry one opportunity even when the outline was
                     // already readable. The final content proof below remains the gate,
                     // so a persistent or structurally different graph still refuses.
-                    shouldRetryNormalization: () => !leftoverPreviousCanvas && !contentMatches,
+                    shouldRetryNormalization: () => {
+                      if (leftoverPreviousCanvas || contentMatches) return false;
+                      if (!(contentDiff.surfaces ?? []).includes("links")) return true;
+                      // Dynamic slots can resolve during the existing active-workflow
+                      // wait. A second configure resets them to wildcard types. Skip
+                      // it only when the settled graph checks out. The caller still
+                      // rechecks the graph, instance, marker and UUID after settling.
+                      const { rootGraph: settledRoot } = getGraphCtx();
+                      const settledProof = graphRootReproducesStateContent({
+                        rootGraph: settledRoot,
+                        state: repaintState,
+                        loadRanToCompletion,
+                      });
+                      return !settledProof.exact && !settledProof.linksReordered;
+                    },
                     retryNormalization: async () => {
                       if (!beginWorkflowReloadStep(reloadGuardToken)) return false;
                       try {
@@ -24929,6 +24945,7 @@ const GRAPH_TOOL_EXECUTORS = {
                           activeWorkflowUuid: targetUuid,
                         });
                       if (recoveredBindingMatches && recoveredContentMatches) {
+                        openLinksReordered = recoveredContentProof.linksReordered === true;
                         verdict.status = OPEN_REBIND_STATUS.PROVEN;
                         verdict.unproven = [];
                       }
@@ -25605,6 +25622,13 @@ const GRAPH_TOOL_EXECUTORS = {
               `links, not on this surface alone. The session fence is published so a later graph ` +
               `read is not refused as the prior workflow. Compare the graph with panel_graph_outline ` +
               `if a subgraph value matters; a genuine wrong-graph still fails closed (#1477).`,
+          }
+        : {}),
+      ...(openLinksReordered
+        ? {
+            links_reordered: true,
+            links_reordered_note:
+              "ComfyUI reordered the link list. Every link ID, endpoint, slot and connection type still matches the opened workflow.",
           }
         : {}),
       ...(openContentNormalized?.length

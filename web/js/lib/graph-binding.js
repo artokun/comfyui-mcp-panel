@@ -1316,6 +1316,49 @@ export function openContentDifferenceIsCompletedLoadNormalization({
   return Array.isArray(nodeDifference.fields) && nodeDifference.fields.length > 0;
 }
 
+// comfyui-mcp#2501. A completed configure can rebuild the root link table in
+// insertion order and materialize the default LiteGraph slot directions. The
+// order of links on an output, the slots themselves and the tuple contents
+// still matter. Keep this comparison local to an observed workflow_open.
+function reorderedOpenShape(state) {
+  if (!Array.isArray(state?.links) || state.links.length < 2 || !Array.isArray(state.nodes)) return null;
+  const validIndex = value => Number.isSafeInteger(value) && value >= 0;
+  const byId = new Map();
+  for (const node of state.nodes) {
+    if (!validIndex(node?.id) || byId.has(node.id) || typeof node.type !== "string" || !node.type) return null;
+    byId.set(node.id, node);
+  }
+  const seen = new Set();
+  const outputLinks = new Map();
+  for (const link of state.links) {
+    if (!Array.isArray(link) || link.length !== 6) return null;
+    const [id, from, output, to, input, type] = link;
+    if (![id, from, output, to, input].every(validIndex) || seen.has(id)) return null;
+    if (typeof type !== "string" || !type) return null;
+    seen.add(id);
+    const inputs = byId.get(to)?.inputs;
+    const outputs = byId.get(from)?.outputs;
+    if (!Array.isArray(inputs) || inputs[input]?.link !== id || !Array.isArray(outputs)) return null;
+    const refs = outputs[output]?.links;
+    if (!Array.isArray(refs)) return null;
+    if (!outputLinks.has(refs)) outputLinks.set(refs, new Set(refs));
+    if (!outputLinks.get(refs).has(id)) return null;
+  }
+  const nodes = state.nodes.map(node => {
+    const copy = { ...node };
+    for (const [key, direction] of [["inputs", 3], ["outputs", 4]]) {
+      if (!Array.isArray(node[key])) continue;
+      copy[key] = node[key].map(slot => {
+        if (slot?.dir !== direction) return slot;
+        const { dir, ...rest } = slot;
+        return rest;
+      });
+    }
+    return copy;
+  });
+  return graphShape({ ...state, nodes, links: [...state.links].sort((a, b) => a[0] - b[0]) });
+}
+
 export function graphRootReproducesStateContent({ rootGraph, state, loadRanToCompletion } = {}) {
   const NOT_PROVEN = {
     proven: false,
@@ -1350,6 +1393,15 @@ export function graphRootReproducesStateContent({ rootGraph, state, loadRanToCom
     // Never inferred from an absent comparison: `comparable:false` means no
     // comparison happened, which is not evidence either way.
     if (diff?.comparable !== true) return NOT_PROVEN;
+    if (
+      loadRanToCompletion === true && diff.surfaces.includes("links") &&
+      diff.surfaces.every(key => key === "nodes" || key === "links")
+    ) {
+      const expected = reorderedOpenShape(state);
+      if (expected !== null && expected === reorderedOpenShape(actualState)) {
+        return { ...NOT_PROVEN, normalizedOnly: true, linksReordered: true };
+      }
+    }
     // panel#1283 family — the surfaces still UNEXPLAINED, which is what #1588's second
     // round established the reassurance's own predicate must read. `definitions` differs
     // on every open of a workflow containing subgraphs (#886: link ids are regenerated),
