@@ -1319,7 +1319,8 @@ export function openContentDifferenceIsCompletedLoadNormalization({
 // comfyui-mcp#2501. A completed configure can rebuild the root link table in
 // insertion order and materialize the default LiteGraph slot directions. The
 // order of links on an output, the slots themselves and the tuple contents
-// still matter. Keep this comparison local to an observed workflow_open.
+// still matter. Use this only for witnessed loads. An API import must
+// additionally match every surface other than the root table exactly.
 function reorderedOpenShape(state) {
   if (!Array.isArray(state?.links) || state.links.length < 2 || !Array.isArray(state.nodes)) return null;
   const validIndex = value => Number.isSafeInteger(value) && value >= 0;
@@ -3005,11 +3006,24 @@ export function apiImportProvesTarget({ rootGraph, state, before, apiData, other
     const snapshot = rootGraph.serialize();
     if (snapshot?.id != null && state.id != null && snapshot.id !== state.id) return false;
     const frozen = { serialize: () => snapshot };
-    if (!graphRootMatchesState({ rootGraph: frozen, state })) return false;
+    // The native API loader can reinsert a link after resetting the tracker
+    // (observed on SaveVideo). Compare validated tuples by id, then check
+    // everything else with the strict matcher, including output link order.
+    let reordered;
+    const sameLinksAndContent = candidate => {
+      if (!Array.isArray(candidate.links) || candidate.links.length < 2 ||
+          candidate.links.length !== snapshot.links?.length) return false;
+      if (reordered === undefined) reordered = reorderedOpenShape(snapshot);
+      return reordered != null && reordered === reorderedOpenShape(candidate);
+    };
+    if (!graphRootMatchesState({ rootGraph: frozen, state })) {
+      if (!sameLinksAndContent(state) ||
+          !graphRootMatchesState({ rootGraph: frozen, state: { ...state, links: snapshot.links } })) return false;
+    }
     for (const other of others) {
       const current = activeWorkflowCurrentState(other);
       if (!current || current !== before.otherStates.get(other)) return false;
-      if (graphRootAgreesWithActiveState(frozen, current)) return false;
+      if (graphRootAgreesWithActiveState(frozen, current) || sameLinksAndContent(current)) return false;
     }
     return true;
   } catch {

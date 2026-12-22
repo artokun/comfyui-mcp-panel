@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  apiImportProvesTarget,
   describeGraphStateDifference,
   graphRootMatchesState,
   graphRootReproducesStateContent,
@@ -21,6 +22,57 @@ function workflow() {
     groups: [],
   };
 }
+
+function imported(state, actual, sibling) {
+  const others = sibling ? [{ changeTracker: { activeState: sibling } }] : [];
+  return apiImportProvesTarget({
+    rootGraph: { _nodes: actual.nodes, serialize: () => actual },
+    state,
+    before: { nodes: new Set(), state: {}, otherStates: new Map(others.map(w => [w, sibling])) },
+    apiData: Object.fromEntries(state.nodes.map(n => [n.id, { class_type: n.type }])),
+    others,
+  });
+}
+
+test("an API import can reorder the root link table only", () => {
+  const state = workflow();
+  const actual = structuredClone(state);
+  actual.links.reverse();
+  const before = structuredClone(actual);
+  assert.equal(imported(state, actual), true);
+  assert.equal(imported(actual, state), true);
+  assert.deepEqual(actual, before);
+  assert.deepEqual(state, workflow());
+  // A sibling with the same graph in either order still blocks the proof.
+  assert.equal(imported(state, actual, structuredClone(state)), false);
+  assert.equal(imported(state, state, structuredClone(actual)), false);
+  // API imports get no workflow_open allowances for slot or widget changes.
+  actual.nodes[0].outputs[0].dir = 4;
+  assert.equal(imported(state, actual), false);
+});
+
+test("reordered API links cannot hide rewiring, changed content or invalid references", () => {
+  for (const modify of [
+    graph => { graph.links[0][4] = 0; },
+    graph => { graph.links[1][5] = "VIDEO"; },
+    graph => { graph.links[1][0] = graph.links[0][0]; },
+    graph => { graph.nodes[0].outputs[0].links.reverse(); },
+    graph => { graph.nodes[0].widgets_values[0] = 96; },
+    graph => { graph.nodes[1].inputs[1].link = null; },
+    graph => { graph.links.pop(); },
+  ]) {
+    const state = workflow();
+    const actual = structuredClone(state);
+    actual.links.reverse();
+    modify(actual);
+    assert.equal(imported(state, actual), false);
+  }
+  const broken = workflow();
+  broken.nodes[1].inputs[0].link = null;
+  const actual = structuredClone(broken);
+  actual.links.reverse();
+  assert.equal(imported(broken, actual), false);
+});
 
 const proof = (state, actual, watched) => graphRootReproducesStateContent({
   state, rootGraph: { serialize: () => actual }, loadRanToCompletion: watched,
