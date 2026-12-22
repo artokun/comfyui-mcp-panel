@@ -99,6 +99,7 @@ def _proxy_error(web, message, status, retryable=False):
 _API_ORIGIN = "civitai.red"
 _SEARCH_PATH = "/api/trpc/semanticImageSearch.search"
 _REACTION_PATH = "/api/trpc/reaction.toggle"
+_GENERATION_PATH = "/api/trpc/image.getGenerationData"
 
 
 def _search_scope_denied(text):
@@ -315,8 +316,19 @@ async def _resolves_public(host):
     return bool(ips) and all(_ip_public(ip) for ip in ips)
 
 
+def _grant_marker(header):
+    """Compare grants across requests without holding on to their credentials."""
+    return hashlib.sha256(header.encode("utf-8")).digest()
+
+
+def _saved_grant():
+    tok = _load_tokens()
+    access = tok.get("access") if isinstance(tok, dict) else None
+    return _grant_marker("Bearer " + access) if isinstance(access, str) and access else None
+
+
 async def _issuer_rejected_access(session, access):
-    """Check before a reaction. Retrying the actual toggle can undo it (#2377)."""
+    """An endpoint denial alone does not prove the grant was revoked (#2377)."""
     from aiohttp import ClientError, ClientTimeout
 
     try:
@@ -341,7 +353,7 @@ async def _issuer_rejected_access(session, access):
         return False
 
 
-async def _valid_access_token(session, *, verify_reaction=False):
+async def _valid_access_token(session, *, verify_access=False):
     """Called under the session lock. A rotating refresh token is single use."""
     from aiohttp import ClientError
 
@@ -351,7 +363,7 @@ async def _valid_access_token(session, *, verify_reaction=False):
     expires = tok.get("exp")
     if not isinstance(expires, (float, int)):
         return None
-    if verify_reaction and expires > time.time() and await _issuer_rejected_access(session, tok["access"]):
+    if verify_access and expires > time.time() and await _issuer_rejected_access(session, tok["access"]):
         # Keep this grant expired even if the one-use rotation loses its reply.
         expires = 0
         if not tok.get("refresh"):
@@ -577,17 +589,38 @@ def register(routes, web, app=None):
     if app is not None and not app.on_cleanup.frozen:
         app.on_cleanup.append(login_flow.shutdown)
 
+    last_media_rotation = None
+    rejected_reaction = None
+
+    async def _renew_metadata(session, denied):
+        """Retry only with a proven successor of the rejected grant."""
+        nonlocal last_media_rotation
+        old = _grant_marker(denied)
+        async with token_lock:
+            current = _saved_grant()
+            # Another metadata read may have rotated the grant. Never use
+            # a new login to finish an old account's request.
+            if not current or (current != old and last_media_rotation != (old, current)):
+                return None
+            access = await _valid_access_token(session, verify_access=current == old)
+            if not access or "Bearer " + access == denied:
+                return None
+            renewed = "Bearer " + access
+            last_media_rotation = (old, _grant_marker(renewed))
+            return renewed
+
     async def _authed_headers(session, want_auth, *, verify_reaction=False):
         headers = dict(_API_HEADERS)
         if want_auth:
             async with token_lock:
-                access = await _valid_access_token(session, verify_reaction=verify_reaction)
+                access = await _valid_access_token(session, verify_access=verify_reaction)
             if access:
                 headers["Authorization"] = "Bearer " + access
         return headers
 
     @routes.post("/comfyui_mcp_panel/civitai/api")
     async def _civitai_api(request):
+        nonlocal rejected_reaction
         # Body: {url, method?, headers?, body?, auth?}. `url` must be an allow-listed
         # CivitAI API URL. Only reads can be retried. A second toggle undoes the first.
         try:
@@ -617,11 +650,11 @@ def register(routes, web, app=None):
                 data = body if isinstance(body, str) else json.dumps(body)
                 headers.setdefault("content-type", "application/json")
             read = method == "GET"
-            public_fallback = False
-            # At most three normal read attempts plus a single signed-out
-            # semantic search (#2377). Never replay writes after an uncertain result.
+            final_read = False
+            # At most three normal reads plus one public search or renewed
+            # metadata read. Never replay writes after an uncertain result.
             for attempt in range(4):
-                retry = read and not public_fallback and attempt < 2
+                retry = read and not final_read and attempt < 2
                 try:
                     async with session.request(
                         method, url, data=data, headers=headers, allow_redirects=False
@@ -655,6 +688,17 @@ def register(routes, web, app=None):
                             # Upstream named a charset this Python doesn't know;
                             # decode permissively rather than 500 on the panel.
                             text = buf.decode("utf-8", errors="replace")
+                        if resp.status == 401 and "Authorization" in headers:
+                            if reaction:
+                                # Recheck on the next status request. A second
+                                # toggle here could undo a successful write.
+                                rejected_reaction = _grant_marker(headers["Authorization"])
+                            elif read and not final_read and urlparse(url).path == _GENERATION_PATH:
+                                renewed = await _renew_metadata(session, headers["Authorization"])
+                                if renewed:
+                                    headers["Authorization"] = renewed
+                                    final_read = True
+                                    continue
                         if (
                             read
                             and resp.status == 403
@@ -663,7 +707,7 @@ def register(routes, web, app=None):
                             and _search_scope_denied(text)
                         ):
                             del headers["Authorization"]
-                            public_fallback = True
+                            final_read = True
                             continue
                         # NOTE: the body is forwarded VERBATIM with the upstream
                         # status — the panel's client is what turns it into a
@@ -839,9 +883,12 @@ def register(routes, web, app=None):
 
     @routes.get("/comfyui_mcp_panel/civitai/oauth/status")
     async def _oauth_status(request):
+        nonlocal rejected_reaction
         async with _session() as session:
             async with token_lock:
-                access = await _valid_access_token(session)
+                denied, rejected_reaction = rejected_reaction, None
+                verify = denied is not None and denied == _saved_grant()
+                access = await _valid_access_token(session, verify_access=verify)
                 saved = _load_tokens() if access else None
         result = {"signed_in": bool(access), "refreshable": bool(saved and saved.get("refresh"))}
         if "attempt" in request.query:
@@ -851,10 +898,12 @@ def register(routes, web, app=None):
 
     @routes.post("/comfyui_mcp_panel/civitai/oauth/logout")
     async def _oauth_logout(request):
+        nonlocal last_media_rotation, rejected_reaction
         if not _local_login_request(request):
             return _proxy_error(web, "local sign-out required", 403)
         await login_flow.cancel()
         async with token_lock:
             if not _clear_tokens():
                 return _proxy_error(web, "could not clear the local CivitAI session", 500)
+            last_media_rotation = rejected_reaction = None
         return web.json_response({"ok": True})

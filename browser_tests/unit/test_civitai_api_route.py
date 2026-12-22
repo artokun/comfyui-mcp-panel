@@ -330,6 +330,7 @@ class SearchWithSession(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.close)
         self.token = AsyncMock(return_value="fixture")
         for mock in (patch.object(cp, "_host_ok", return_value=True),
+                     patch.object(cp, "_load_tokens", return_value=None),
                      patch.object(cp, "_valid_access_token", self.token)):
             mock.start()
             self.addCleanup(mock.stop)
