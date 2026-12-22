@@ -22021,8 +22021,8 @@ const GRAPH_TOOL_EXECUTORS = {
             `re-running anything: re-running the whole batch would queue the already-running ` +
             `prompt(s) again.`,
         };
-        // #1998 — attach control-repetition warning and observations to the result
-        attachControlRepetitionNote(result, controlDriveObservations, repeatingControls, batch, scopedBatchDriveNote, scopedBatchSeedNote);
+        // The frontend advances full-batch controls. A timeout tells us which
+        // prompts were accepted, but says nothing about repeated seeds (#1863).
         return downgradeUnstableRunResult(result, dispatchIdentityComparison);
       }
       // NOTHING CONFIRMED. `queued` is OMITTED rather than set false, and that holds even

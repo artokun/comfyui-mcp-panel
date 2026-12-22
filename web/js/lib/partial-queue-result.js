@@ -1,10 +1,7 @@
 /**
  * #1998 — assemble the repeating_controls_note and batch_controls_note fields
- * for a partially_queued result.
- *
- * Extracted so both early-return paths (lines 19237-19276 and 19342-19379 in
- * comfyui-mcp-panel.js) can reuse the same logic without duplication, and so the
- * attachment can be unit-tested directly.
+ * for a partially queued scoped batch. Full runs use the frontend's own
+ * control hooks and do not have these observations.
  */
 
 /**

@@ -713,7 +713,7 @@ test("#1565 P0: a run abandoned at its bound still FENCES its own late post, wit
  * milliseconds; the shipped VALUES are pinned separately below.
  */
 function realGraphRun({ app, apiTarget, budgetMs, serializeMs, dispatch, runCompletionRef, armRunReconcileSweepRef, runReceiptSender, runReceiptRouteRef, runReceiptSessionRef, panelRunOwnerRef, runDispatchIdentityRef, resolveRunToNodeTargetRef, refuseStaleBundleRun }) {
-  const seen = { dispatchArgs: null };
+  const seen = { dispatchArgs: null, controlScans: 0, partialControlNotes: 0 };
   const localRunToken = Symbol("test local graph run");
   const deps = {
     RUN_COMMAND_BUDGET_MS: budgetMs,
@@ -757,7 +757,10 @@ function realGraphRun({ app, apiTarget, budgetMs, serializeMs, dispatch, runComp
     reserveGraphToPromptSnapshot,
     releaseGraphToPromptSnapshot,
     collectAllGraphs,
-    findRepeatingControlWidgets,
+    findRepeatingControlWidgets(...args) {
+      seen.controlScans++;
+      return findRepeatingControlWidgets(...args);
+    },
     findRgthreeSeedNodes,
     repeatingRgthreeSeeds,
     scopedBatchSeedNote,
@@ -767,7 +770,10 @@ function realGraphRun({ app, apiTarget, budgetMs, serializeMs, dispatch, runComp
     driveControlHooksAcrossScopedBatch,
     scopedBatchDriveNote,
     // #1998 — helper to attach control-repetition notes to partial queue results
-    attachControlRepetitionNote,
+    attachControlRepetitionNote(...args) {
+      seen.partialControlNotes++;
+      return attachControlRepetitionNote(...args);
+    },
     rgthreeFixedSeedNote,
     summarizePromptRejection,
     buildQueueAcceptResult,
@@ -2072,8 +2078,6 @@ test("#1565 P1: prompts that DID queue before the budget expired are reported wi
     assert.deepEqual(res.queued_prompt_ids, ["srv-1"]);
     assert.equal(res.complete, false);
     assert.match(String(res.incomplete_reason), /command budget/);
-    // #1998 FIX: the harness can now resolve attachControlRepetitionNote, confirming
-    // the helper is properly injected and the extracted graph_run can call it without error
   } finally {
     stop();
   }
@@ -2842,8 +2846,7 @@ test("#1845 CONTROL: a batch that queued SOME prompts before the surface died ke
 //
 // SCENARIO: a scoped run with batch_count > 1 and a graph containing a
 // control_after_generate widget with an advancing mode (e.g., "randomize"). The run uses
-// postThenHang mode with a budget short enough to expire mid-batch, triggering one of
-// the two partially_queued early returns that call attachControlRepetitionNote.
+// postThenHang mode with a budget short enough to expire mid-batch.
 //
 // ASSERTION: the returned result carries repeating_controls_note when the conditions above
 // are met.
@@ -2921,6 +2924,27 @@ function makeScopedFrontendWithControlWidget({ apiTarget, mode, drainMs = 5, bat
   return app;
 }
 
+test("#1863: a partial full batch reports accepted prompt ids without predicting scoped seed reuse", async () => {
+  const stop = keepAlive();
+  try {
+    const apiTarget = { fetchApi: makeServer() };
+    const app = makeScopedFrontendWithControlWidget({ apiTarget, mode: "postThenHang" });
+    const built = realGraphRun({ app, apiTarget, budgetMs: 600, serializeMs: 400 });
+    const res = await built.graph_run({ batch_count: 4 });
+    assert.equal(res.partially_queued, true);
+    assert.equal(res.queued_count, 1);
+    assert.deepEqual(res.queued_prompt_ids, ["srv-1"]);
+    assert.match(res.incomplete_reason, /command budget/);
+    assert.match(res.retry_guidance, /check the ComfyUI queue/i);
+    assert.equal(built.seen.controlScans, 0);
+    assert.equal(built.seen.partialControlNotes, 0);
+    assert.equal(res.repeating_controls_note, undefined);
+    assert.equal(res.batch_controls_note, undefined);
+  } finally {
+    stop();
+  }
+});
+
 test("#1861: a scoped batch with repeating controls attaches the note to partially_queued result", async () => {
   const stop = keepAlive();
   try {
@@ -2953,6 +2977,7 @@ test("#1861: a scoped batch with repeating controls attaches the note to partial
     assert.equal(res.partially_queued, true, "batch is partial");
     assert.equal(res.complete, false, "run did not complete");
     assert.equal(res.queued_count, 2, "2 prompts were verified");
+    assert.equal(built.seen.partialControlNotes, 1);
 
     // The key assertion: repeating_controls_note should be present
     // because we have a scoped batch with batch > 1 and repeating controls
