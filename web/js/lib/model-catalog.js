@@ -116,7 +116,7 @@ export function normalizeModels(list) {
  *     alias and no pinned sibling) is left exactly as-is.
  *   • Fable, advertised only as a pinned `claude-fable-5[1m]` with no alias,
  *     survives as the family's newest (guards the #70 regression). */
-export function presentableModels(rows) {
+export function presentableModels(rows, pinnedId) {
   const noDefault = (Array.isArray(rows) ? rows : []).filter((r) => r.id !== "default");
   const ann = noDefault.map((r) => ({ row: r, c: parseClaudeModel(r.id, r.resolved) }));
 
@@ -137,6 +137,7 @@ export function presentableModels(rows) {
   }
 
   const kept = [];
+  let pinned;
   for (const a of ann) {
     const c = a.c;
     if (!c) {
@@ -152,10 +153,18 @@ export function presentableModels(rows) {
       kept.push(a.row);
       continue;
     }
-    if (cmpVersion(c.version, v) < 0) continue; // strictly older than the newest → drop
-    if (aliasAtNewest.has(c.family) && !c.alias) continue; // alias wins at newest → drop pinned dup
+    if (cmpVersion(c.version, v) < 0 || (aliasAtNewest.has(c.family) && !c.alias)) {
+      // Filtering the list must not turn a supported, explicitly selected
+      // version into Auto. Never resurrect a missing id or a stale alias.
+      if (a.row.id === pinnedId && !c.alias && parseClaudeModel(a.row.id)?.version) {
+        pinned = { ...a.row, small: a.row.id };
+      }
+      continue;
+    }
     kept.push(a.row);
   }
+  // A tie at the newest version should still default to the rolling alias.
+  if (pinned) kept.push(pinned);
 
   const out = kept.map((r) => {
     const c = parseClaudeModel(r.id, r.resolved);

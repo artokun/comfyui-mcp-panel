@@ -53,6 +53,39 @@ test('the model picker filters the live catalog and sends keyboard selections to
   await expect(picker).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('a model refresh keeps a selected Claude version until the provider stops listing it', async ({
+  panel, mockBridge
+}) => {
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  const messages: Record<string, unknown>[] = []
+  mockBridge.onFrame(frame => {
+    if (frame.type === 'set_options') messages.push(frame)
+  })
+  const pin = { value: 'claude-opus-5-5', displayName: 'Opus 5.5' }
+  const alias = { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' }
+  const picker = panel.root.locator('.cmcp-chip')
+  mockBridge.send({ type: 'models', backend: 'claude', models: [pin] })
+  await picker.click()
+  const labels = panel.root.locator('.cmcp-modelresults .cmcp-modelrow .lbl')
+  await labels.filter({ hasText: pin.displayName }).click()
+  await expect.poll(() => messages.at(-1)?.model).toBe(pin.value)
+
+  messages.length = 0
+  mockBridge.send({ type: 'models', backend: 'claude', models: [alias, pin], current: alias.value })
+  await expect.poll(() => messages.at(-1)?.model).toBe(pin.value)
+  await expect(picker).toContainText(pin.displayName)
+  await picker.click()
+  await expect(labels.filter({ hasText: alias.displayName })).toBeVisible()
+  await panel.root.locator('.cmcp-modelsearch-input').press('Escape')
+
+  mockBridge.send({ type: 'models', backend: 'claude', models: [alias], current: alias.value })
+  await expect.poll(() => messages.at(-1)?.model).toBeNull()
+  await expect(picker).toContainText('Auto')
+})
+
 test('a workflow snapshot opens without changing the graph, and command details stay readable', async ({
   panel, page, mockBridge
 }) => {

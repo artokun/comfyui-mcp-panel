@@ -36996,7 +36996,10 @@ function buildPanel() {
 
   /** Replace the catalog when the orchestrator reports the real model list. */
   function applyModelCatalog(list) {
-    const next = presentableModels(normalizeModels(list));
+    const pinnedId = (connectedBackend || selectedBackend) === "claude" && prefs.userSet && !prefs.modelAuto
+      ? prefs.model
+      : undefined;
+    const next = presentableModels(normalizeModels(list), pinnedId);
     if (!next.length) return;
     modelCatalog = next;
     // Cache this FETCHED catalog for the CONNECTED backend so the Settings dialog's
