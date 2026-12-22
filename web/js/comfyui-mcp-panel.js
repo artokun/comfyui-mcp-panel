@@ -6752,6 +6752,7 @@ const SETTING_AUTOSTART_MCP = "comfyui-mcp.autostartMcp";
 const AUTOSTART_MIGRATED_KEY = "comfyui-mcp.autostartMcpMigrated";
 const PROVIDER_CHOICE_CONFIRMED_KEY = "comfyui-mcp.providerChoiceConfirmed";
 const PROVIDER_CHOICE_MIGRATED_KEY = "comfyui-mcp.providerChoiceMigrated";
+const FOLLOWED_AGENT_PICK_KEY = "comfyui-mcp.followedAgentPick";
 // Panel language. "" means Detect, which defers to ComfyUI's own `Comfy.Locale` and only
 // then to the browser — so the default behaviour is to follow the language the user already
 // chose for ComfyUI rather than to compete with it. An explicit value overrides that.
@@ -7627,7 +7628,7 @@ function panelSettingsList() {
         btn.textContent = tr("panel.need_help_contact_me_on_discord", "🆘 Need help? Contact me on Discord");
         btn.style.cssText =
           "display:inline-flex;align-items:center;gap:0.4rem;padding:0.3rem 0.7rem;border-radius:6px;" +
-          "border:1px solid var(--p-primary-color,#8b5cf6);background:var(--p-primary-color,#8b5cf6);" +
+          "border:1px solid #0b78c9;background:#0b78c9;" +
           "color:#fff;font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.9846);white-space:nowrap;cursor:pointer;";
         btn.addEventListener("click", async () => {
           const diag = [
@@ -33597,17 +33598,13 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
 /* #1942 — pending-update badge + transcript card. Hidden on remote/mobile (#1944). */
 .cmcp-update-badge {
   display: inline-flex; align-items: center; flex: none;
-  margin-left: 0.35rem;
-  padding: 0.12rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--p-primary-color, #3b82f6);
+  padding: 0;
+  border: 0;
   background: transparent;
-  color: var(--p-primary-color, #3b82f6);
+  color: var(--cmcp-accent);
   font: inherit;
-  font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7138);
+  font-size: var(--cmcp-caption);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   cursor: pointer;
 }
 .cmcp-update-badge[hidden] { display: none !important; }
@@ -33617,8 +33614,8 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
   display: inline-flex; align-items: center;
   padding: 0.28rem 0.7rem;
   border-radius: 6px;
-  border: 1px solid var(--p-primary-color, #8b5cf6);
-  background: var(--p-primary-color, #8b5cf6);
+  border: 1px solid var(--cmcp-blue-solid);
+  background: var(--cmcp-blue-solid);
   color: #fff;
   font: inherit;
   font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.9231);
@@ -34779,9 +34776,21 @@ function buildPanel() {
   // ---- Header: logo + title + status dot ----
   const header = document.createElement("div");
   header.className = "cmcp-header";
+  const logo = document.createElement("img");
+  logo.className = "cmcp-logo";
+  logo.alt = "";
+  logo.src = new URL("../img/comfyui-mcp-wordmark.svg", import.meta.url).href;
   const brand = document.createElement("h1");
   brand.className = "cmcp-brand";
-  brand.textContent = tr("panel.agent", "Agent");
+  brand.textContent = "ComfyUI-MCP Agent"; // our name, the same in every language
+  // Which AI is connected, so nobody has to guess whether one was chosen.
+  const usingEl = document.createElement("span");
+  usingEl.className = "cmcp-using";
+  const titles = document.createElement("div");
+  titles.className = "cmcp-titles";
+  const under = document.createElement("div");
+  under.className = "cmcp-under";
+  titles.append(brand, under);
   // #1942 — unobtrusive "Update" chip. Hidden until a local host session is
   // behind a published cut (or the running bundle does not match disk).
   const updateBadge = document.createElement("button");
@@ -34811,7 +34820,8 @@ function buildPanel() {
   const gear = document.createElement("i");
   gear.className = "pi pi-cog";
   gear.setAttribute("aria-hidden", "true");
-  status.append(dot, statusText, gear);
+  status.append(dot, gear);
+  under.append(statusText, usingEl, updateBadge);
 
   function iconBtn(icon, titleText) {
     const b = document.createElement("button");
@@ -34889,7 +34899,7 @@ function buildPanel() {
   const histPop = document.createElement("div");
   histPop.className = "cmcp-popover cmcp-popover--down cmcp-history-pop";
   const showHistory = linkPopover(historyBtn, histPop, "history", historyBtn.title);
-  header.append(brand, updateBadge, actions, status, histPop);
+  header.append(logo, titles, actions, status, histPop);
   root.appendChild(header);
   root.dataset.connection = "disconnected";
 
@@ -35803,9 +35813,22 @@ function buildPanel() {
     if (switched) hasSavedProviderChoice = true;
   }
 
+  // The desktop app can pick the agent too. Each pick has a time; follow it once, so
+  // a later choice made here stands.
+  let followedPick = lsGet(FOLLOWED_AGENT_PICK_KEY);
+  function followAgentPick(data) {
+    const pick = data?.chosen_at ? String(data.chosen_at) : null;
+    if (!pick || pick === followedPick || !BACKEND_LABELS[data.chosen_backend]) return;
+    followedPick = pick;
+    lsSet(FOLLOWED_AGENT_PICK_KEY, pick);
+    providerDiscoveryHandled = true;
+    void applyDiscoveredProvider(data.chosen_backend);
+  }
+
   async function handleCompletedProviderDiscovery(data) {
     if (providerDiscoveryHandled || data?.discovery_complete !== true) return;
     providerDiscoveryHandled = true;
+    const current = connectedBackend || selectedBackend;
     const decision = providerDiscoveryDecision({
       backends: data.backends,
       selectedBackend,
@@ -35821,17 +35844,18 @@ function buildPanel() {
     const picked = await choiceModal({
       title: tr("panel.choose_agent_provider", "Choose an agent provider"),
       message: tr(
-        "panel.multiple_ready_providers_found",
-        "Multiple ready providers were found. Choose which one this panel should use.",
+        "panel.connected_no_sign_in_found",
+        "{name} is connected, but no sign-in for it was found on the agent's computer. Keep it, or use one that's ready.",
+        { name: BACKEND_LABELS[current] || current },
       ),
       choices: decision.candidates.map((entry) => ({
         value: entry.backend,
         label: backendDisplayLabel(entry.backend, entry),
-        description: BACKEND_HINTS[entry.backend] || "",
+        description: entry.backend === current
+          ? tr("panel.connected_now", "Connected now")
+          : BACKEND_HINTS[entry.backend] || "",
       })),
-      selected: decision.candidates.some((entry) => entry.backend === selectedBackend)
-        ? selectedBackend
-        : null,
+      selected: decision.candidates.some((entry) => entry.backend === current) ? current : null,
     });
     if (picked) await applyDiscoveredProvider(picked);
   }
@@ -36434,6 +36458,10 @@ function buildPanel() {
 
   function refreshModelChip() {
     const name = prefs.modelAuto ? tr("panel.auto", "Auto") : modelLabel(modelCatalog, prefs.model);
+    const agent = BACKEND_LABELS[connectedBackend] || connectedBackend;
+    // On Auto, name the model that is really running.
+    const model = prefs.modelAuto && orchestratorCurrentModel ? modelLabel(modelCatalog, orchestratorCurrentModel) : name;
+    usingEl.textContent = agent ? `${agent} · ${model}` : "";
     modelChipLabel.textContent = name;
     modelChipEffort.textContent = prefs.effort ? ` · ${effortMeta(prefs.effort).label}` : "";
     // The name ellipsises in a narrow panel, so the hover has to carry the full
@@ -43467,6 +43495,7 @@ function buildPanel() {
         }
         selectedBackend = backend;
         connectedBackend = backend; // authoritative: update from the handshake (fix #4)
+        refreshModelChip(); // the header names the connected agent
         setAskPlaceholder(backend); // authoritative placeholder per backend (fix #3)
         if (hasSavedProviderChoice) {
           try {
@@ -43587,6 +43616,7 @@ function buildPanel() {
       // entry with no way back that this whole issue is about.
       if (Array.isArray(data?.backends)) orchestratorBackends = data.backends;
       renderBackendChips(Array.isArray(data.backends) ? data.backends : knownBackends);
+      followAgentPick(data);
       void handleCompletedProviderDiscovery(data);
       // A sign-in/out that just landed pushes a fresh backends frame — nudge an
       // open credentials card to re-poll oauth_status (see cmcpOpenCredentialsFrame).

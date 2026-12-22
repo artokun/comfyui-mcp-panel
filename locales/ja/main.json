@@ -389,7 +389,6 @@
       "launcher_installed_but_unreachable": "自動起動はオンですが、コンパニオンランチャーが応答していません。再インストールするか MCP を手動で起動してください:",
       "launcher_ready_mcp_starts_with_panel": "コンパニオンランチャーの準備ができました。このパネルが必要とするときに MCP がターミナルで開きます。",
       "mcp_did_not_open_in_time": "MCP が 90 秒以内に開きませんでした。ターミナルの起動エラーを確認してから、もう一度「接続」を試してください。",
-      "multiple_ready_providers_found": "使用可能なプロバイダーが複数見つかりました。このパネルで使用するものを選んでください。",
       "not_now": "今はしない",
       "mask_editor_instance": "このインスタンスを開くと、MaskEditor で画像を編集できます。共有プレビューは変わりません。",
       "mask_editor_unconfirmed": "ComfyUI が {file} を保存しました。元のインスタンスの画像をパネルで確認できなかったため、実行前に確認してください。",
@@ -874,7 +873,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "メディアマネージャー — 出力と入力を閲覧し、失敗したレンダーを復元可能なゴミ箱へ移動します。",
       "execution_process": "実行の詳細",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} に接続中ですが、エージェントのコンピューターでサインインが見つかりませんでした。このまま使うか、準備済みのものを選んでください。",
+      "connected_now": "接続中"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "「ノードまで実行」の範囲が適用されず、キューには何も追加されませんでした"

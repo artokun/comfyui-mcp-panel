@@ -464,7 +464,6 @@
       "launcher_installed_but_unreachable": "التشغيل التلقائي مفعّل، لكن المشغّل المرافق لا يستجيب. أعد تثبيته أو شغّل MCP يدويًا:",
       "launcher_ready_mcp_starts_with_panel": "المشغّل المرافق جاهز. سيفتح MCP في طرفية عندما تحتاجه هذه اللوحة.",
       "mcp_did_not_open_in_time": "لم يفتح MCP خلال 90 ثانية. تحقّق من خطأ البدء في الطرفية ثم أعد محاولة الاتصال.",
-      "multiple_ready_providers_found": "عُثر على عدة مزوّدين جاهزين. اختر المزوّد الذي ستستخدمه هذه اللوحة.",
       "not_now": "ليس الآن",
       "mask_editor_instance": "افتح هذا المثيل لتعديل صورته في MaskEditor. ستبقى المعاينة المشتركة كما هي.",
       "mask_editor_unconfirmed": "حفظ ComfyUI الملف {file}. تحقّق من صورة المثيل الأصلي قبل التشغيل. تعذّر على اللوحة تأكيدها.",
@@ -1074,7 +1073,9 @@
       "server_download_started_detail": "{name} ← {where}",
       "media_manager_browse_and_clean_up_outputs": "مدير الوسائط — تصفح المخرجات والمدخلات، وانقل عمليات العرض الفاشلة إلى سلة قابلة للاستعادة.",
       "execution_process": "تفاصيل التنفيذ",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} متصل، لكن لم يُعثر على تسجيل دخول له على جهاز الوكيل. أبقِه أو استخدم مزوّدًا جاهزًا.",
+      "connected_now": "متصل الآن"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "لم يُطبَّق نطاق التشغيل حتى العقدة؛ ولم يُدرَج أي شيء في قائمة الانتظار"

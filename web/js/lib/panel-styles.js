@@ -36,17 +36,23 @@ export const PANEL_CONTROLS_CSS = `
 }
 
 /* Shell and tools */
-.cmcp-header, .cmcp-toolbar, .cmcp-header-actions, .cmcp-brand, .cmcp-status, .cmcp-toolbtn, .cmcp-iconbtn {
+.cmcp-header, .cmcp-toolbar, .cmcp-header-actions, .cmcp-status, .cmcp-toolbtn, .cmcp-iconbtn {
   display: flex; align-items: center;
 }
 .cmcp-header, .cmcp-toolbar {
   padding-inline: var(--cmcp-gutter); flex: none; gap: 0.25rem;
 }
 .cmcp-header { position: relative; height: 3rem; }
-/* Connected is the normal state: a dot says it. Anything else is spelled out. */
-.cmcp-root[data-connection="connected"] .cmcp-status { background: none; }
+/* Connected is the normal state, so the line under the name says which AI is
+   connected. Any other state is spelled out there instead. */
 .cmcp-root[data-connection="connected"] .cmcp-status-text { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
-.cmcp-brand { margin: 0; font-size: calc(var(--cmcp-fs) * 1.1538); font-weight: 600; }
+.cmcp-logo { flex: none; width: 1.5rem; height: 1.5rem; margin-inline-end: 0.375rem; object-fit: cover; object-position: left; }
+.cmcp-titles { min-width: 0; line-height: 1.25; }
+.cmcp-under { display: flex; gap: 0.5rem; font-size: var(--cmcp-caption); color: var(--cmcp-muted); }
+.cmcp-titles :is(.cmcp-brand, .cmcp-using, .cmcp-status-text) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmcp-brand { margin: 0; font-size: var(--cmcp-fs); font-weight: 600; }
+.cmcp-status-text::first-letter { text-transform: uppercase; }
+.cmcp-root .cmcp-using:empty, .cmcp-root:not([data-connection="connected"]) .cmcp-titles .cmcp-using { display: none; }
 .cmcp-header-actions { gap: 0.125rem; margin-inline-start: auto; }
 .cmcp-iconbtn, .cmcp-toolbtn, .cmcp-status {
   color: var(--cmcp-muted); cursor: pointer; background: transparent; border: 0;
@@ -65,10 +71,10 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-toolbtn.gate-on-deafen svg { animation: cmcp-pulse 1s ease-in-out infinite; }
 .cmcp-toolbtn.gate-on-blind { color: var(--cmcp-warn); }
 .cmcp-status {
-  padding-inline: 0.5rem; gap: 0.375rem; background: var(--cmcp-surface);
+  padding-inline: 0.5rem; gap: 0.375rem;
   min-width: 0; margin-inline-start: 0.25rem;
 }
-.cmcp-status-text, .cmcp-toolbtn span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.cmcp-toolbtn span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .cmcp-status .pi { font-size: var(--cmcp-fs); }
 .cmcp-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--cmcp-error); flex: none; }
 .cmcp-dot.connected { background: var(--cmcp-ok); }
@@ -341,7 +347,7 @@ export const PANEL_CONTROLS_CSS = `
   .cmcp-composer-input { min-height: 3.5rem; }
 }
 @container cmcp (max-width: 16rem) {
-  .cmcp-status-text, .cmcp-toolbar .cmcp-toolbtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .cmcp-toolbar .cmcp-toolbtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
   .cmcp-header { height: auto; }
   .cmcp-toolbar, .cmcp-header, .cmcp-composer-row { flex-wrap: wrap; }
   .cmcp-composer .cmcp-chip { flex: 1 0 55%; }

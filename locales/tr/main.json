@@ -404,7 +404,6 @@
       "launcher_installed_but_unreachable": "Otomatik başlatma açık, ancak yardımcı başlatıcı yanıt vermiyor. Yeniden kurun veya MCP'yi elle başlatın:",
       "launcher_ready_mcp_starts_with_panel": "Yardımcı başlatıcı hazır. Bu panel ihtiyaç duyduğunda MCP bir terminalde açılacak.",
       "mcp_did_not_open_in_time": "MCP 90 saniye içinde açılmadı. Terminaldeki başlatma hatasını kontrol edip Bağlan'ı yeniden deneyin.",
-      "multiple_ready_providers_found": "Birden fazla hazır sağlayıcı bulundu. Bu panelin hangisini kullanacağını seçin.",
       "not_now": "Şimdi değil",
       "mask_editor_instance": "Görseli MaskEditor ile düzenlemek için bu örneği açın. Paylaşılan önizleme değişmez.",
       "mask_editor_unconfirmed": "ComfyUI {file} dosyasını kaydetti. Panel, ilk örnekteki görseli doğrulayamadı. Çalıştırmadan önce kontrol edin.",
@@ -914,7 +913,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "Medya Yöneticisi — çıktılara ve girdilere göz atın, kötü render'ları geri yüklenebilir bir çöpe taşıyın.",
       "execution_process": "İşlem ayrıntıları",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} bağlı, ancak ajanın bilgisayarında oturumu bulunamadı. Bunu koruyun ya da hazır olan birini kullanın.",
+      "connected_now": "Şu anda bağlı"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "düğüme kadar çalıştırma kapsamı uygulanmadı; kuyruğa hiçbir şey eklenmedi"

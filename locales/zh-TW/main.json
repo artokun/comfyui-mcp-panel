@@ -389,7 +389,6 @@
       "launcher_installed_but_unreachable": "自動啟動已開啟，但配套啟動器沒有回應。請重新安裝或手動啟動 MCP:",
       "launcher_ready_mcp_starts_with_panel": "配套啟動器已就緒。此面板需要 MCP 時，會在終端機中開啟它。",
       "mcp_did_not_open_in_time": "MCP 未在 90 秒內開啟。請檢查終端機中的啟動錯誤，然後重試連線。",
-      "multiple_ready_providers_found": "偵測到多個可用供應商。請選擇此面板要使用的一個。",
       "not_now": "暫時不要",
       "mask_editor_instance": "進入此實例後，即可在 MaskEditor 中編輯其影像。共用預覽維持不變。",
       "mask_editor_unconfirmed": "ComfyUI 已儲存 {file}。面板無法確認原始實例使用的影像，請在執行前檢查。",
@@ -874,7 +873,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "媒體管理員 — 瀏覽輸出與輸入，將失敗的算圖移至可還原的垃圾桶。",
       "execution_process": "執行過程",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} 已連線，但在代理的電腦上找不到其登入資訊。請保留它，或改用已就緒的供應商。",
+      "connected_now": "目前已連線"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未套用「執行到指定節點」的範圍，因此沒有任何工作加入佇列"

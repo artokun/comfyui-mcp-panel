@@ -64,6 +64,27 @@ test("selects one candidate and asks for an explicit choice among several", () =
   assert.deepEqual(many.candidates.map((entry) => entry.backend), ["codex", "ollama"]);
 });
 
+test("does not ask when the connected provider works, chosen or not", () => {
+  const result = providerDiscoveryDecision({
+    backends: [provider("claude", true), provider("codex", true), provider("antigravity", true)],
+    selectedBackend: "claude",
+    hasSavedChoice: false,
+    discoveryComplete: true,
+  });
+  assert.equal(result.action, "keep");
+});
+
+test("lists the connected provider when it has to ask", () => {
+  const result = providerDiscoveryDecision({
+    backends: [provider("claude", false, { ready: true }), provider("codex", true), provider("antigravity", true)],
+    selectedBackend: "claude",
+    hasSavedChoice: false,
+    discoveryComplete: true,
+  });
+  assert.equal(result.action, "choose");
+  assert.deepEqual(result.candidates.map((entry) => entry.backend), ["claude", "codex", "antigravity"]);
+});
+
 test("excludes experimental, hidden, disabled, and stopped providers", () => {
   const result = providerDiscoveryDecision({
     backends: [

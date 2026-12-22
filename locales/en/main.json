@@ -711,7 +711,6 @@
       "moved_group_with": " with {carried}",
       "moved_node_to": "Moved node {node_id} to [{pos}]",
       "moved_rail_to": "Moved {rail} rail to [{pos}]",
-      "multiple_ready_providers_found": "Multiple ready providers were found. Choose which one this panel should use.",
       "n_carried_nested_groups_one": "{count} nested group",
       "n_carried_nested_groups_other": "{count} nested groups",
       "n_carried_nodes_one": "{count} node",
@@ -1061,7 +1060,9 @@
       "workflow_saved_as": "Saved as “{workflow}”",
       "workflow_snapshot": "Workflow snapshot",
       "working": "Working…",
-      "your_agent_inline": "your agent"
+      "your_agent_inline": "your agent",
+      "connected_no_sign_in_found": "{name} is connected, but no sign-in for it was found on the agent's computer. Keep it, or use one that's ready.",
+      "connected_now": "Connected now"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "run-to-node scope was not applied; nothing was queued"

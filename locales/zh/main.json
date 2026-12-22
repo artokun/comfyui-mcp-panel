@@ -389,7 +389,6 @@
       "launcher_installed_but_unreachable": "自动启动已开启，但配套启动器没有响应。请重新安装或手动启动 MCP:",
       "launcher_ready_mcp_starts_with_panel": "配套启动器已就绪。此面板需要 MCP 时，会在终端中打开它。",
       "mcp_did_not_open_in_time": "MCP 未在 90 秒内打开。请检查终端中的启动错误，然后重试连接。",
-      "multiple_ready_providers_found": "检测到多个可用服务商。请选择此面板要使用的一个。",
       "not_now": "暂不",
       "mask_editor_instance": "进入此实例后，即可在 MaskEditor 中编辑其图像。共享预览保持不变。",
       "mask_editor_unconfirmed": "ComfyUI 已保存 {file}。面板无法确认原实例使用的图像，请在运行前检查。",
@@ -874,7 +873,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "媒体管理器 — 浏览输出和输入，把失败的渲染移到可恢复的回收站。",
       "execution_process": "执行过程",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} 已连接，但在智能体所在的电脑上未找到其登录信息。请保留它，或改用已就绪的服务商。",
+      "connected_now": "当前已连接"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "未应用“运行到节点”的范围限制，因此没有任何任务入队"

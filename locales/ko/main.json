@@ -389,7 +389,6 @@
       "launcher_installed_but_unreachable": "자동 시작이 켜져 있지만 보조 런처가 응답하지 않습니다. 다시 설치하거나 MCP를 직접 시작하세요:",
       "launcher_ready_mcp_starts_with_panel": "보조 런처가 준비되었습니다. 이 패널에 필요할 때 MCP가 터미널에서 열립니다.",
       "mcp_did_not_open_in_time": "MCP가 90초 안에 열리지 않았습니다. 터미널의 시작 오류를 확인한 뒤 연결을 다시 시도하세요.",
-      "multiple_ready_providers_found": "사용 가능한 제공자가 여러 개 발견되었습니다. 이 패널에서 사용할 제공자를 선택하세요.",
       "not_now": "나중에",
       "mask_editor_instance": "이 인스턴스를 열어 MaskEditor에서 이미지를 편집하세요. 공유 미리보기는 그대로 유지됩니다.",
       "mask_editor_unconfirmed": "ComfyUI에서 {file} 파일을 저장했습니다. 패널에서 원래 인스턴스의 이미지를 확인할 수 없었습니다. 실행 전에 확인하세요.",
@@ -874,7 +873,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "미디어 관리자 — 출력과 입력을 둘러보고, 잘못된 렌더를 복원 가능한 휴지통으로 옮깁니다.",
       "execution_process": "실행 과정",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name}에 연결되어 있지만 에이전트 컴퓨터에서 로그인 정보를 찾지 못했습니다. 그대로 유지하거나 준비된 것을 사용하세요.",
+      "connected_now": "현재 연결됨"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "노드까지 실행 범위가 적용되지 않아 대기열에 아무것도 추가되지 않았습니다"

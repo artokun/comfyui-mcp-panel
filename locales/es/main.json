@@ -419,7 +419,6 @@
       "launcher_installed_but_unreachable": "El inicio automático está activado, pero el iniciador complementario no responde. Reinstálalo o inicia MCP manualmente:",
       "launcher_ready_mcp_starts_with_panel": "El iniciador complementario está listo. MCP se abrirá en un terminal cuando este panel lo necesite.",
       "mcp_did_not_open_in_time": "MCP no se abrió en 90 segundos. Revisa el error de inicio en el terminal y vuelve a intentar Conectar.",
-      "multiple_ready_providers_found": "Se encontraron varios proveedores listos. Elige cuál debe usar este panel.",
       "not_now": "Ahora no",
       "mask_editor_instance": "Abre esta instancia para editar su imagen en MaskEditor. La vista previa compartida se mantiene sin cambios.",
       "mask_editor_unconfirmed": "ComfyUI guardó {file}. Revisa la instancia original antes de ejecutar el flujo. El panel no pudo confirmar su imagen.",
@@ -954,7 +953,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "Gestor de medios — explora salidas y entradas, mueve los renders fallidos a una papelera restaurable.",
       "execution_process": "Detalles de ejecución",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} está conectado, pero no se encontró su inicio de sesión en el equipo del agente. Mantenlo o usa uno que esté listo.",
+      "connected_now": "Conectado ahora"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "no se aplicó el alcance de ejecución hasta el nodo; no se puso nada en cola"

@@ -419,7 +419,6 @@
       "launcher_installed_but_unreachable": "O início automático está ligado, mas o inicializador auxiliar não está respondendo. Reinstale-o ou inicie o MCP manualmente:",
       "launcher_ready_mcp_starts_with_panel": "O inicializador auxiliar está pronto. O MCP será aberto em um terminal quando este painel precisar.",
       "mcp_did_not_open_in_time": "O MCP não abriu em 90 segundos. Verifique o erro de inicialização no terminal e tente Conectar novamente.",
-      "multiple_ready_providers_found": "Vários provedores prontos foram encontrados. Escolha qual este painel deve usar.",
       "not_now": "Agora não",
       "mask_editor_instance": "Abra esta instância para editar a imagem no MaskEditor. A prévia compartilhada permanece inalterada.",
       "mask_editor_unconfirmed": "O ComfyUI salvou {file}. Verifique a instância original antes de executar. O painel não conseguiu confirmar a imagem.",
@@ -954,7 +953,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "Gerenciador de mídia — navegue por saídas e entradas, mova renders ruins para uma lixeira restaurável.",
       "execution_process": "Detalhes da execução",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} está conectado, mas nenhum login foi encontrado no computador do agente. Mantenha-o ou use um que esteja pronto.",
+      "connected_now": "Conectado agora"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "o escopo de executar até o nó não foi aplicado; nada foi enfileirado"

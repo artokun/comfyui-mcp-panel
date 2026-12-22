@@ -419,7 +419,6 @@
       "launcher_installed_but_unreachable": "Le démarrage automatique est activé, mais le lanceur compagnon ne répond pas. Réinstallez-le ou démarrez MCP manuellement :",
       "launcher_ready_mcp_starts_with_panel": "Le lanceur compagnon est prêt. MCP s'ouvrira dans un terminal lorsque ce panneau en aura besoin.",
       "mcp_did_not_open_in_time": "MCP ne s'est pas ouvert dans les 90 secondes. Consultez l'erreur de démarrage dans le terminal, puis réessayez Connecter.",
-      "multiple_ready_providers_found": "Plusieurs fournisseurs prêts ont été trouvés. Choisissez celui que ce panneau doit utiliser.",
       "not_now": "Pas maintenant",
       "mask_editor_instance": "Ouvrez cette instance pour modifier son image dans MaskEditor. L’aperçu partagé reste inchangé.",
       "mask_editor_unconfirmed": "ComfyUI a enregistré {file}. Vérifiez l’instance d’origine avant de lancer le workflow. Le panneau n’a pas pu confirmer son image.",
@@ -954,7 +953,9 @@
       "server_download_started_detail": "{name} → {where}",
       "media_manager_browse_and_clean_up_outputs": "Gestionnaire de médias — parcourez sorties et entrées, mettez les rendus ratés dans une corbeille restaurable.",
       "execution_process": "Détails du traitement",
-      "dsh": "DSH"
+      "dsh": "DSH",
+      "connected_no_sign_in_found": "{name} est connecté, mais aucune connexion à ce compte n'a été trouvée sur l'ordinateur de l'agent. Gardez-le ou utilisez-en un qui est prêt.",
+      "connected_now": "Connecté actuellement"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "la portée « exécuter jusqu'au nœud » n'a pas été appliquée ; rien n'a été mis en file d'attente"

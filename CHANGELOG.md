@@ -14,6 +14,9 @@ All notable changes to this project are documented here. This project adheres to
 - When a run fails or ComfyUI refuses to start it, the chat says why in plain words. **Fix it** has the agent repair the workflow and run it again, and **Show node** moves the canvas to the problem.
 
 ### Changed
+- The header shows the logo, the name ComfyUI-MCP Agent, and which AI is connected.
+- The panel no longer asks you to choose a provider when the connected one works. When it does ask, the connected one is listed and selected.
+- An agent picked in the desktop app is used here too.
 - Redesigned the panel. Media, CivitAI, Apps, Training and Cloud sit in a labelled rail beside the chat, or in a row above it when the panel is narrow.
 - The tools open in a drawer beside the panel, so the canvas and workflow tabs stay in view. A button in the drawer makes it wider.
 - Apps, Training and Cloud show by default. Hide them in Settings › Features.
