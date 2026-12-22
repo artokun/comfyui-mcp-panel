@@ -331,6 +331,12 @@ import {
   rebindLoadedPromotedMappings,
 } from "./lib/subgraph-instance-widgets.js";
 import {
+  preserveLegacyPromptInputs,
+  prepareLegacyPromptOpen,
+  legacyPromptInputsMatch,
+  legacyPromptInputReply,
+} from "./lib/legacy-prompt-inputs.js";
+import {
   snapshotExternalLinks,
   unpackWithIdentity,
   verifyExternalLinks,
@@ -18231,6 +18237,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // Recurse into subgraph DEFINITIONS — their inner nodes (e.g. KJNodes
     // Get/Set) carry the same malformed aux_id and would fail validation too.
     for (const sg of clone.definitions?.subgraphs ?? []) sanitizeNodes(sg.nodes);
+    const promptInputMap = preserveLegacyPromptInputs(clone, getPiniaStore, LG);
     // Snapshot the current graph FIRST so the load is undoable via the per-turn
     // revert (double-Esc / revert), like every other graph edit this turn.
     captureGraphSnapshot(null, "before graph_load");
@@ -18362,6 +18369,9 @@ const GRAPH_TOOL_EXECUTORS = {
     //
     // The UI loader keeps the instance with __cmcpKeepInstance (#570).
     // A blank canvas has no captured target, so the field stays absent.
+    if (promptInputMap.length && !legacyPromptInputsMatch(promptInputMap, app?.rootGraph ?? app?.graph)) {
+      throw new Error("The graph loaded but its separate prompt inputs did not match. Check the prompt nodes and connections before running or saving.");
+    }
     const loadedWorkflowUuid = loadLandedWorkflowUuid(app, activeWorkflow);
     // comfyui-mcp#2910 — the leftover canvas #1215 marked is gone: this load replaced
     // it in place on the still-active workflow, so later graph commands must not keep
@@ -18370,6 +18380,7 @@ const GRAPH_TOOL_EXECUTORS = {
     return {
       loaded: true,
       node_count: clone.nodes.length,
+      ...legacyPromptInputReply(promptInputMap),
       ...(auxSanitized ? { aux_id_sanitized: auxSanitized } : {}),
       ...(loadedWorkflowUuid ? { workflow_uuid: loadedWorkflowUuid } : {}),
       ...(retriedNodes.length ? { nodes_restored_on_retry: retriedNodes } : {}),
@@ -24096,6 +24107,7 @@ const GRAPH_TOOL_EXECUTORS = {
     // and the reply says which fields moved rather than quietly deciding it did not
     // happen: the caller is the one who knows whether stored node sizes matter to them.
     let openGeometryRewritten = null;
+    let promptInputMap = [];
     // #1623 — the per-node PRESENTATION that differs on a load where nothing authored
     // can have been lost. Distinct from `openGeometryRewritten`, which is the STRICT
     // proof's disclosure and whose note asserts a characterised height-only rewrite:
@@ -24753,6 +24765,9 @@ const GRAPH_TOOL_EXECUTORS = {
                 ? crypto.randomUUID()
                 : `open-${Date.now()}-${Math.random().toString(36).slice(2)}`;
             const repaintState = JSON.parse(JSON.stringify(st));
+            if (!wasOpen && !sourceForeign) {
+              promptInputMap = prepareLegacyPromptOpen(repaintState, getPiniaStore, liteGraphGlobal());
+            }
             const repaintExtra =
               repaintState.extra && typeof repaintState.extra === "object" && !Array.isArray(repaintState.extra)
                 ? repaintState.extra
@@ -25237,7 +25252,9 @@ const GRAPH_TOOL_EXECUTORS = {
             break workflowOpenSteps;
           }
           try {
-            await clearSpuriousOpenModified(target, {
+            // The new text inputs are real, unsaved nodes.
+            if (promptInputMap.length) target.isModified = true;
+            else await clearSpuriousOpenModified(target, {
               stillOwns: () => ownsWorkflowReloadGuard(reloadGuardToken),
             });
           } finally {
@@ -25354,6 +25371,7 @@ const GRAPH_TOOL_EXECUTORS = {
             "overwriting work done in the meantime";
         } else if (staleInfo.reload && !dirtyNow && !wasDirty) {
           const diskGraph = JSON.parse(onDiskContent);
+          const diskPrompts = prepareLegacyPromptOpen(diskGraph, getPiniaStore, liteGraphGlobal());
           // 4th arg associates the load with THIS tab (same as the repaint above), so the
           // on-disk graph replaces the tab's buffer in place instead of spawning a new
           // "Unsaved Workflow" tab.
@@ -25395,6 +25413,7 @@ const GRAPH_TOOL_EXECUTORS = {
           // The reload HAPPENED — record that before anything else can fail. Understating a
           // completed destructive act would be its own lie.
           reloaded = true;
+          promptInputMap = diskPrompts;
           if (ownsWorkflowReloadGuard(reloadGuardToken)) {
             // The tab now holds exactly the on-disk bytes — re-baseline so this same change
             // isn't re-reported as stale forever. Best-effort: `originalContent` is a plain
@@ -25414,7 +25433,8 @@ const GRAPH_TOOL_EXECUTORS = {
               break workflowOpenSteps;
             }
             try {
-              await clearSpuriousOpenModified(target, {
+              if (promptInputMap.length) target.isModified = true;
+              else await clearSpuriousOpenModified(target, {
                 stillOwns: () => ownsWorkflowReloadGuard(reloadGuardToken),
               });
             } finally {
@@ -25490,6 +25510,9 @@ const GRAPH_TOOL_EXECUTORS = {
         // #2022 — an applied tmp: open that is still racing its routing-key proof
         // DID re-point `active`, so the list's `active_confirmed` window may close.
         // The mutation gate stays closed until the binding is actually proven.
+        if (!rebindFailed && promptInputMap.length && !legacyPromptInputsMatch(promptInputMap, app?.rootGraph ?? app?.graph)) {
+          rebindFailed = new Error("The workflow opened but its separate prompt inputs did not match. Check the prompt nodes and connections before running or saving.");
+        }
         if (!rebindFailed && backendReconnectEpoch === openedForEpoch) {
           activeWorkflowResyncEpoch = openedForEpoch;
           if (!tmpOpenAppliedUnproven) postReconnectBindingProofEpoch = openedForEpoch;
@@ -25668,6 +25691,7 @@ const GRAPH_TOOL_EXECUTORS = {
       },
       routing_key: targetRoutingKeyAtReply,
       ...openActiveBinding,
+      ...legacyPromptInputReply(promptInputMap),
       // #1325 — `panel_set_workflow_target({mode:"current"})` lands here and
       // used to report bound/already_current while mutations stayed refused.
       // Canvas identity and backend socket are different facts.

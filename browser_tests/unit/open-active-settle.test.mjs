@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as promptInputs from "../../web/js/lib/legacy-prompt-inputs.js";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -152,6 +153,7 @@ function productionExecutor(methodName, environment) {
   // Shipped #1911 helpers are the default so a production open eval drives the
   // same gate the panel imports. A test may still override them.
   const sandbox = {
+    ...promptInputs,
     decideLiveCanvasCapture,
     installActivePointerWatch,
     POINTER_WATCH_UNAVAILABLE_NOTICE,

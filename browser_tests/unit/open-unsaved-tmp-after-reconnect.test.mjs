@@ -11,6 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as promptInputs from "../../web/js/lib/legacy-prompt-inputs.js";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -193,6 +194,7 @@ function productionOpen(environment) {
       `return { method: workflow_open, proofs: () => ({ active: activeWorkflowResyncEpoch, post: postReconnectBindingProofEpoch }) };\n}`,
   );
   const sandbox = {
+    ...promptInputs,
     decideLiveCanvasCapture,
     installActivePointerWatch,
     POINTER_WATCH_UNAVAILABLE_NOTICE,
