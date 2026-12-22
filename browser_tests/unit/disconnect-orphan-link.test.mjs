@@ -191,6 +191,33 @@ function addLink(graph, id, origin, originSlot, target, targetSlot) {
   });
 }
 
+test("disconnecting an ImpactSwitch branch leaves the other choices in place", () => {
+  const graph = mkGraph();
+  const src = addNode(graph, 12, [], [{ name: "IMAGE", links: [15, 16] }]);
+  const node = addNode(graph, 14, [
+    { name: "input1", type: "*", link: 15 },
+    { name: "select", type: "INT", link: null },
+    { name: "sel_mode", type: "BOOLEAN", link: null },
+    { name: "input2", type: "IMAGE", link: 16 },
+  ]);
+  node.comfyClass = "ImpactSwitch";
+  addLink(graph, 15, src.id, 0, node.id, 0);
+  addLink(graph, 16, src.id, 0, node.id, 3);
+  const hook = () => { throw new TypeError("t.findInputSlot is not a function"); };
+  node.onConnectionsChange = hook;
+  node.disconnectInput = (slot) => {
+    const old = graph._links.get(node.inputs[slot].link);
+    graph._links.delete(old.id);
+    src.outputs[0].links = [16];
+    node.inputs[slot].link = null;
+    node.onConnectionsChange(1, slot, false, old);
+  };
+  const res = buildDisconnect(graph)({ node_id: node.id, input: "input1" });
+  assert.equal(res.disconnected.input, "input1");
+  assert.deepEqual(node.inputs.map(i => i.link), [null, null, null, 16]);
+  assert.equal(node.onConnectionsChange, hook);
+});
+
 /**
  * The #1750 shape, reduced from the bundled krea2-identity-edit workflow: node 79
  * Krea2EditModelPatch with `source_latent` (link 15, live) and `source_latent_b`
