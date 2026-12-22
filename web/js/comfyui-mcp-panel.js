@@ -12920,6 +12920,52 @@ function collectMissingAssets(trustComboOverride) {
 }
 
 /**
+ * #1649. An explicit refresh can resolve a model without editing its widget,
+ * leaving LiteGraph's old red outline in place. Only revisit the exact loaders
+ * that were red before this request and received a new choice list.
+ */
+function watchMissingModelOutlines() {
+  const { rootGraph } = getGraphCtx();
+  const pending = [];
+  for (const { node_id: id, widget: name, file } of collectMissingAssets(false).models) {
+    if (!name || !file) continue;
+    const node = findNodeByScopedId(rootGraph, id);
+    if (!node?.has_errors || node.subgraph) continue;
+    const widget = node.widgets?.find((w) => w.name === name);
+    if (widget?.value !== file) continue;
+    const choices = widget.options?.values;
+    if (!Array.isArray(choices) || choices.includes(file)) continue;
+    pending.push({ id, node, widget, name, file, choices });
+  }
+  if (!pending.length) return null;
+  return () => {
+    if (!nodeDefsRefreshConfirmed || nodeDefRefreshInFlight || comfyBackendSocketDown) return;
+    if (getGraphCtx().rootGraph !== rootGraph) return;
+    const store = getPiniaStore("executi" + "on" + "Error");
+    if (!store || !getPiniaStore("missingModel")) return;
+    const scoped = store.rootScopedDiagnostics;
+    if (store["lastExecuti" + "on" + "Error"] || (!scoped && lastExecFailure)) return;
+    const maps = scoped ? [store.lastNodeErrors] : [app?.lastNodeErrors, store.lastNodeErrors];
+    if (maps.some((map) => map && Object.keys(map).length)) return;
+    const remaining = collectMissingAssets(true);
+    if (remaining.nodeCount || remaining.nodeTypes.length) return;
+    const missingItems = [...remaining.models, ...remaining.media];
+    for (const { id, node, widget, name, file, choices } of pending) {
+      if (findNodeByScopedId(rootGraph, id) !== node || !node.has_errors || node.subgraph) continue;
+      if (!node.widgets?.includes(widget) || widget.name !== name || widget.value !== file) continue;
+      const current = widget.options?.values;
+      if (current === choices || !Array.isArray(current) || !current.includes(file)) continue;
+      if (!nodeRedFlagIsStale(node.id, {
+        missingItems,
+        resolvesToNode: (other) => findNodeByScopedId(rootGraph, other) === node,
+      })) continue;
+      node.has_errors = false;
+      node.graph?.setDirtyCanvas?.(true, true);
+    }
+  };
+}
+
+/**
  * LiteGraph's `has_errors` bit is sticky: a node can retain a red outline after
  * its cause is gone. Clear it only when the same conservative #418
  * missing-asset and validation-map adjudication says no source still blames the
@@ -14998,6 +15044,12 @@ const GRAPH_TOOL_EXECUTORS = {
       ? { ...liveViewing, workflow_uuid: boundUuid }
       : liveViewing;
     await awaitActiveRouteRegistration(boundUuid);
+    let clearResolvedOutlines;
+    try {
+      clearResolvedOutlines = watchMissingModelOutlines();
+    } catch {
+      // Optional diagnostics must never block a catalog refresh.
+    }
     const verdict = await refreshComfyNodeDefs(undefined, {
       force: true,
       joinInFlight: true,
@@ -15074,6 +15126,11 @@ const GRAPH_TOOL_EXECUTORS = {
     }
     const refreshed = verdict === true || (verdict != null && typeof verdict === "object" && verdict.refreshed === true);
     if (refreshed) {
+      try {
+        clearResolvedOutlines?.();
+      } catch {
+        // Keep the outline if the live diagnostics cannot be read.
+      }
       try {
         rebindLoadedPromotedMappings(app?.graph);
       } catch {
