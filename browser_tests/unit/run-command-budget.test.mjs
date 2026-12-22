@@ -3079,3 +3079,58 @@ test("#2252 SHIPPED: a current / unknown probe still reaches dispatch (fail-open
     stop();
   }
 });
+
+test("full graph_run claims only its own batch when a manual post of the same graph wins", async () => {
+  const server = makeServer();
+  const apiTarget = {
+    fetchApi: server,
+    queuePrompt(number) {
+      return this.fetchApi("/prompt", {
+        method: "POST",
+        body: JSON.stringify({ prompt: OUR_OUTPUT, ...(number ? { number } : {}) }),
+      });
+    },
+  };
+  const app = makeUnscopedFrontend({ apiTarget, mode: "late" });
+  app.queuePrompt = async (number, batch) => {
+    await apiTarget.queuePrompt(0);
+    for (let i = 0; i < batch; i++) await apiTarget.queuePrompt(number);
+    return true;
+  };
+  const built = realGraphRun({ app, apiTarget, budgetMs: 5000, serializeMs: 500 });
+  const result = await built.graph_run({ batch_count: 2 });
+  assert.deepEqual(result.prompt_ids, ["srv-2", "srv-3"]);
+  const posts = server.calls.filter(c => isPromptPostCall(c.route, c.options)).map(c => JSON.parse(c.options.body));
+  assert.equal(posts.length, 3);
+  assert.deepEqual(posts[0], { prompt: OUR_OUTPUT }, "the user's request is unchanged");
+  assert.ok(posts.every(post => !("number" in post)), "the backend chooses FIFO order");
+  assert.equal(new Set(posts.slice(1).map(p => p.extra_data.cmcp_dispatch_id)).size, 2);
+});
+
+for (const modern of [false, true]) {
+  test(`a busy ${modern ? "1.61" : "1.49"} queue delivers a deferred full run receipt`, async () => {
+    const server = makeServer();
+    const apiTarget = {
+      fetchApi: server,
+      queuePrompt(number) {
+        return this.fetchApi("/prompt", { method: "POST", body: JSON.stringify({ prompt: OUR_OUTPUT, number }) });
+      },
+    };
+    const app = makeUnscopedFrontend({ apiTarget, mode: "late" });
+    const queue = modern ? (app.queueSubmission = { queueItems: [] }) : app;
+    if (modern) delete app.queueItems;
+    let drain;
+    app.queuePrompt = async number => {
+      queue.queueItems.push({ number, requestId: 8 });
+      drain = () => apiTarget.queuePrompt(queue.queueItems.pop().number);
+      return false;
+    };
+    const built = realGraphRun({ app, apiTarget, budgetMs: 5000, serializeMs: 500 });
+    let done = false;
+    const run = built.graph_run({}).then(value => { done = true; return value; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false);
+    await drain();
+    assert.deepEqual(await run, { queued: true, batch_count: 1, prompt_id: "srv-1" });
+  });
+}

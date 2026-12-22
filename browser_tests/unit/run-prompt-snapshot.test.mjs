@@ -74,3 +74,47 @@ test("a real live encoding change between reservation and dequeue is restored af
   assert.deepEqual((await app.graphToPrompt(app.rootGraph)).output, ["mp4", "h264", "auto"]);
   assert.deepEqual(read(), ["mp4", "h264", "manual"]);
 });
+
+function nativeQueue() {
+  const seen = [];
+  const widget = { name: "width", value: 112, beforeQueued() { seen.push(this.value); } };
+  const graph = { _nodes: [{ id: 3, widgets: [widget] }] };
+  const items = [];
+  const app = {
+    rootGraph: graph,
+    queueItems: [], // stale adapter on the app must not shadow the native queue
+    queueSubmission: { queueItems: items },
+    queuePrompt(number) {
+      items.push({ number, queueingGraph: graph });
+      items.push({ number: 0, queueingGraph: graph }); // independent extension
+    },
+    async graphToPrompt() { return { output: { width: widget.value } }; },
+  };
+  const state = installGraphToPromptSnapshotBarrier(app);
+  const entry = reserveGraphToPromptSnapshot(app, { output: { width: 112 } }, graph);
+  queuePromptWithGraphToPromptSnapshot(app, entry, () => app.queuePrompt(421));
+  widget.value = 320;
+  return { app, items, widget, state, seen };
+}
+
+test("frontend 1.61 keeps the submitted value for the marked item and restores the newer edit", async () => {
+  const { app, items, widget, seen } = nativeQueue();
+  assert.equal(items.pop().number, 0);
+  widget.beforeQueued();
+  assert.equal((await app.graphToPrompt(app.rootGraph)).output.width, 320);
+  assert.equal(items.pop().number, 421);
+  widget.beforeQueued();
+  assert.equal((await app.graphToPrompt(app.rootGraph)).output.width, 112);
+  assert.deepEqual(seen, [320, 112]);
+  assert.equal(widget.value, 320);
+});
+
+test("when frontend 1.61 discards an item before serialization it cannot change the canvas", async () => {
+  const { app, items, widget, state } = nativeQueue();
+  items.pop();
+  items.pop();
+  assert.equal(widget.value, 320);
+  await Promise.resolve();
+  assert.equal(state.entries.length, 0);
+  assert.equal((await app.graphToPrompt(app.rootGraph)).output.width, 320);
+});

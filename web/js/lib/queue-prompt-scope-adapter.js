@@ -35,6 +35,15 @@ function readProp(obj, name) {
   }
 }
 
+// Frontend 1.61 moved the same queue behind app.queueSubmission.
+// A receipt, a snapshot and a cancellation must address the same array.
+export function queueItemsOf(app) {
+  const nested = readProp(readProp(app, "queueSubmission"), "queueItems");
+  if (Array.isArray(nested)) return nested;
+  const items = readProp(app, "queueItems");
+  return Array.isArray(items) ? items : null;
+}
+
 function isUsableProto(proto) {
   return !!proto && proto !== Object.prototype && proto !== Function.prototype && proto !== Array.prototype;
 }
@@ -132,13 +141,8 @@ function wrapOwnOrProto(obj, name, adapt) {
 }
 
 function wrapQueueItemsPop(app, targets, opts, restores, seen) {
-  let items;
-  try {
-    items = app?.queueItems;
-  } catch {
-    return;
-  }
-  if (!Array.isArray(items) || seen.has(items)) return;
+  const items = queueItemsOf(app);
+  if (!items || seen.has(items)) return;
   if (readProp(items, QUEUE_ITEMS_ADAPTER)) {
     seen.add(items);
     return;

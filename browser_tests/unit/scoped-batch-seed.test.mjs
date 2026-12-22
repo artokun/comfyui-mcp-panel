@@ -156,10 +156,10 @@ test("#988 (codex) source guard: the scan runs BEFORE dispatch, not after", () =
   // #1565 — the unscoped dispatch is BOUNDED by the command budget now, so the literal is
   // no longer a bare `await`. #248 routes the queue call through the browser-stack
   // decorator; anchor the production invocation instead of reaching into that helper.
-  const dispatch = src.indexOf("invokeQueuePromptWithBrowserStack(app, 0, batch, undefined)");
+  const dispatch = src.indexOf("invokeQueuePromptWithBrowserStack(app, number, batch, undefined)");
   assert.match(
     src.slice(Math.max(0, dispatch - 200), dispatch + 200),
-    /Promise\.resolve\(\s*queuePromptWithGraphToPromptSnapshot\([\s\S]*?invokeQueuePromptWithBrowserStack\(app, 0, batch, undefined\)/,
+    /Promise\.resolve\(\s*queuePromptWithGraphToPromptSnapshot\([\s\S]*?invokeQueuePromptWithBrowserStack\(app, number, batch, undefined\)/,
     "the unscoped dispatch must stay bounded — an unbounded one hangs past the relay window",
   );
   const scopedDispatch = src.indexOf("runScopeResult = await dispatchScopedRun({");
@@ -788,7 +788,7 @@ test("#1998 CALL SITE: the drive is installed on the SCOPED path, and restored i
   );
   const install = src.indexOf("driveControlHooksAcrossScopedBatch(");
   const scopedDispatch = src.indexOf("runScopeResult = await dispatchScopedRun({");
-  const unscopedDispatch = src.indexOf("await app.queuePrompt(0, batch, undefined)");
+  const unscopedDispatch = src.indexOf("invokeQueuePromptWithBrowserStack(app, number, batch, undefined)");
   assert.ok(install > 0, "the drive is never installed - the fix is not wired in");
   assert.ok(install < scopedDispatch, "it must be armed BEFORE the scoped dispatch it wraps");
   assert.ok(

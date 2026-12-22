@@ -1,3 +1,4 @@
+import { queueItemsOf } from "./queue-prompt-scope-adapter.js";
 import { wrapGraphDynamicComboSetters } from "./dynamic-widget-reconcile.js";
 
 // #1854 — the intrinsic captured ONCE at module load. Invoking through a
@@ -223,14 +224,6 @@ function finishEntry(state, entry) {
   removeEntryFromState(state, entry);
 }
 
-function queueItemsOf(app) {
-  try {
-    return Array.isArray(app?.queueItems) ? app.queueItems : null;
-  } catch {
-    return null;
-  }
-}
-
 function installQueuePopObserver(app, state) {
   const queueItems = queueItemsOf(app);
   if (!queueItems || queueItems[SNAPSHOT_QUEUE_POP]) return queueItems;
@@ -241,8 +234,22 @@ function installQueuePopObserver(app, state) {
     const entry = item && state.itemEntries.get(item);
     state.active = entry ?? null;
     if (entry) {
-      installHookObservers(app, state, app.rootGraph ?? app.graph);
-      prepareEntry(state, entry);
+      const graph = app.rootGraph ?? app.graph;
+      if (item.queueingGraph && item.queueingGraph !== graph) {
+        removeEntryFromState(state, entry);
+        return item;
+      }
+      installHookObservers(app, state, graph);
+      if (item.queueingGraph) {
+        // 1.61 can discard an item immediately after popping it when the
+        // workflow changed. Wait for its first hook or serializer before
+        // writing anything. Both start in the same turn on this queue.
+        queueMicrotask(() => {
+          if (!entry.prepared && !entry.consumed) removeEntryFromState(state, entry);
+        });
+      } else {
+        prepareEntry(state, entry);
+      }
     }
     return item;
   };
@@ -274,6 +281,7 @@ function installHookObservers(app, state, rootGraph) {
           if (!entry || entry.cancelled) return original.apply(this, args);
           entry.inHook = true;
           try {
+            prepareEntry(state, entry);
             return original.apply(this, args);
           } finally {
             entry.inHook = false;
@@ -315,14 +323,16 @@ function isQueueLoopSerializerCall(state, graph, argumentCount) {
   }
 }
 
-function associateQueueItem(state, entry, beforeLength) {
-  const queueItems = state.queueItems ?? queueItemsOf(state.app);
+function associateQueueItem(state, entry, beforeLength, number) {
+  const queueItems = queueItemsOf(state.app);
   if (!queueItems) return false;
   // ComfyUI pushes exactly one item synchronously at the start of queuePrompt,
   // before its first await. Restrict the association to items added by this
   // invocation; a later global reservation cannot be stolen by another caller.
   const added = queueItems.slice(Math.max(0, beforeLength));
-  const item = added.length ? added[added.length - 1] : null;
+  // An extension can enqueue another render inside the same call.
+  const matches = number > 0 ? added.filter(item => item?.number === number) : added;
+  const item = matches.length === 1 ? matches[0] : null;
   if (!item || typeof item !== "object") return false;
   entry.item = item;
   state.itemEntries.set(item, entry);
@@ -349,7 +359,7 @@ function installQueuePromptObserver(app, state) {
     let result;
     try {
       result = original(...args);
-      if (entry) associateQueueItem(state, entry, beforeLength);
+      if (entry) associateQueueItem(state, entry, beforeLength, args[0]);
     } catch (error) {
       if (entry) abortEntry(state, entry);
       throw error;
@@ -411,6 +421,7 @@ export function installGraphToPromptSnapshotBarrier(app) {
 
     entry.consumed = true;
     state.active = null;
+    prepareEntry(state, entry);
     if (entry.cancelled) {
       finishEntry(state, entry);
       throw new Error("graph_run queue item was cancelled after queuePrompt failed");

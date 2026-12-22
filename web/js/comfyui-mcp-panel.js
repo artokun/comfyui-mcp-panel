@@ -21581,22 +21581,21 @@ const GRAPH_TOOL_EXECUTORS = {
     // Mark the dispatch before queuePrompt can produce a fast execution_success.
     dispatchPanelRunToken = dispatchRunCompletion?.beginPanelRun?.() ?? null;
     if (!partialTargets) {
-      // UNSCOPED full run — the historical single-shot path: capture wrap for
-      // exactly the duration of the queuePrompt call, then restore.
+      // Full run. Native queues identify our submissions with a local mark.
+      // Direct-fetch adapters have no queuePrompt API and use the legacy wrap.
       if (batch === 1 && preflightPrompt != null) {
         promptSnapshotReservation = reserveGraphToPromptSnapshot(app, preflightPrompt, rootGraph);
       }
       if (origFetchApi) {
         runInterceptor = createRunFetchInterceptor({
+          apiTarget: api,
+          batch,
           origFetchApi,
           onRejection: captureRejection,
           onPromptId: capturePromptId,
           onAcceptedNodeErrors: captureAcceptedNodeErrors,
-          // #985 — keep each prompt AS SUBMITTED AND ACCEPTED. Re-deriving one
-          // afterwards with a second app.graphToPrompt() would describe a different
-          // compilation than the one ComfyUI accepted, and that call is not read-only.
         });
-        api.fetchApi = runInterceptor;
+        if (!runInterceptor.queueMark) api.fetchApi = runInterceptor;
       }
       try {
         // #1565 — BOUNDED, on the SAME command budget the scoped path draws from, so
@@ -21624,15 +21623,17 @@ const GRAPH_TOOL_EXECUTORS = {
         //
         // The whole remainder of the budget, not a slice: unlike the scoped path there is
         // one queue call here, so nothing is owed to a later attempt.
-        const queued = await withTimeout(
-          Promise.resolve(
-            queuePromptWithGraphToPromptSnapshot(app, promptSnapshotReservation, () =>
-              invokeQueuePromptWithBrowserStack(app, 0, batch, undefined),
-            ),
-          ).then(
-            (value) => ({ value }),
-            (error) => ({ error }),
+        const number = runInterceptor?.queueMark ?? 0;
+        const submission = Promise.resolve(
+          queuePromptWithGraphToPromptSnapshot(app, promptSnapshotReservation, () =>
+            invokeQueuePromptWithBrowserStack(app, number, batch, undefined),
           ),
+        ).then(
+          (value) => ({ value }),
+          (error) => ({ error }),
+        );
+        const queued = await withTimeout(
+          runInterceptor?.waitForQueue ? runInterceptor.waitForQueue(submission, app) : submission,
           budget.bounded(),
           () => null,
         );
@@ -21647,7 +21648,8 @@ const GRAPH_TOOL_EXECUTORS = {
         releaseUnqueuedRunDispatch();
         throw error;
       } finally {
-        if (origFetchApi) api.fetchApi = prevFetchApi;
+        if (runInterceptor?.release) runInterceptor.release(app);
+        else if (origFetchApi) api.fetchApi = prevFetchApi;
       }
     } else {
       // SCOPED run — the whole dispatch (guard install, arg-shape retry,
