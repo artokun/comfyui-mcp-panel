@@ -40892,7 +40892,7 @@ function buildPanel() {
         return;
       }
 
-      const res = await fetch('/extensions/comfyui-mcp-panel/changelog.json', { cache: 'no-cache' });
+      const res = await fetch(new URL('../changelog.json', import.meta.url), { cache: 'no-cache' });
       if (!res.ok) return; // offline / 404: say nothing, record nothing, try again next mount
       const data = await res.json();
       const picked = releasesSince(data?.releases, { lastSeen, current: PANEL_VERSION });
