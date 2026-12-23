@@ -3,7 +3,8 @@
  * downloads the app when nothing answers. Headless Chromium ignores the link, so a
  * test that needs the app dispatches the blur the real one causes.
  */
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import { MockBridge } from './fixtures/MockBridge'
 import { expect, test } from './fixtures/panelTest'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
@@ -81,6 +82,113 @@ test('app opened: the chat connects by itself once its agent answers', async ({ 
   up = true
   await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
   await expect(panel.root).not.toContainText('Finish in the ComfyUI MCP app')
+})
+
+/** ComfyUI keeps handing out an agent's address after that agent has ended. */
+test.describe('the agent ended, ComfyUI kept running', () => {
+  const GONE = 'ws://127.0.0.1:9199'
+  async function comfySays(page: Page, state: { local: string | null; status: object }) {
+    await page.route('**/comfyui_mcp_panel/bridge_url*', (route) =>
+      route.fulfill({ json: { url: null, local_url: state.local } })
+    )
+    await page.route('**/comfyui_mcp_panel/status*', (route) => route.fulfill({ json: state.status }))
+  }
+  const notRunning = (panel: { root: Locator }) => panel.root.getByText("The agent isn't running.")
+
+  test('one press on the sign-in card opens the app', async ({ page, panel }) => {
+    await fakeDesktop(page, { app: true })
+    await comfySays(page, { local: GONE, status: { running: false } })
+    await page.route('**/comfyui_mcp_panel/backends*', (route) =>
+      route.fulfill({ json: { any_ready: false, backends: [{ backend: 'claude', running: false, ready: false, cli: false }] } })
+    )
+    await panel.goto()
+    await panel.openSidebar()
+    await panel.root.locator('.cmcp-onboard').getByRole('button', { name: 'Connect', exact: true }).click()
+    await expect(panel.root.getByText('Finish in the ComfyUI MCP app')).toBeInViewport({ timeout: 6000 })
+    expect((await seen(page)).links).toHaveLength(1)
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+  })
+
+  test('one press without the app downloads it', async ({ page, panel }) => {
+    await fakeDesktop(page)
+    await comfySays(page, { local: GONE, status: { running: false } })
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect(panel.root).toContainText('Downloading the ComfyUI MCP app', { timeout: 8000 })
+    expect((await seen(page)).opened).toHaveLength(1)
+  })
+
+  test('the app closes while the page stays open, and comes back on another port', async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page, { app: true })
+    const state = { local: mockBridge.url as string | null, status: { running: true, bridge_url: mockBridge.url } as object }
+    await comfySays(page, state)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+
+    state.status = { running: false }
+    await mockBridge.close()
+    await expect(notRunning(panel)).toBeVisible({ timeout: 10_000 })
+    expect((await seen(page)).links).toEqual([])
+    await panel.root.getByRole('button', { name: 'Connect', exact: true }).last().click()
+    await expect(panel.root).toContainText('Finish in the ComfyUI MCP app', { timeout: 6000 })
+    expect((await seen(page)).links).toHaveLength(1)
+
+    const next = new MockBridge()
+    await next.start()
+    try {
+      // The old address stays in ComfyUI until the new agent has told it the new one.
+      state.status = { running: true, bridge_url: next.url }
+      await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+      await expect(notRunning(panel)).toHaveCount(0)
+    } finally {
+      await next.close()
+    }
+  })
+
+  test('a running agent on another port than the old address is used, with no app', async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page, { app: true })
+    await comfySays(page, { local: GONE, status: { running: true, bridge_url: mockBridge.url } })
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 8000 }).toBe('connected')
+    expect((await seen(page)).links).toEqual([])
+  })
+
+  test("an agent that ComfyUI can't see is used, with no app", async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page, { app: true })
+    await comfySays(page, { local: mockBridge.url, status: { running: false } })
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 8000 }).toBe('connected')
+    await page.waitForTimeout(3000)
+    expect((await seen(page)).links).toEqual([])
+  })
+
+  test.describe('with autostart', () => {
+    test.use({ panelAutostartMcp: true })
+    test('a page opened after that says so by itself, and opens nothing', async ({ page, panel }) => {
+      await fakeDesktop(page, { app: true })
+      await comfySays(page, { local: GONE, status: { running: false } })
+      await panel.goto()
+      await panel.openSidebar()
+      await expect(notRunning(panel)).toBeVisible({ timeout: 6000 })
+      expect((await seen(page)).links).toEqual([])
+    })
+
+    test('another program on the port does not swallow the press', async ({ page, panel }) => {
+      await fakeDesktop(page, { app: true })
+      let opened = 0
+      await page.routeWebSocket(/:(9199|9180)\b/, () => void opened++) // accepts, never answers
+      await comfySays(page, { local: null, status: { running: false, port_held_by_other_process: true } })
+      await panel.goto()
+      await panel.openSidebar()
+      await expect.poll(() => opened).toBeGreaterThan(0)
+      await expect(notRunning(panel)).toBeVisible({ timeout: 6000 })
+      await panel.root.getByRole('button', { name: 'Connect', exact: true }).last().click()
+      await expect(panel.root).toContainText('Finish in the ComfyUI MCP app', { timeout: 6000 })
+    })
+  })
 })
 
 test.describe('on a phone', () => {

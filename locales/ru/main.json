@@ -1090,6 +1090,7 @@
       "start_it_on_runpod_yourself": "Запустить самостоятельно на RunPod ↗",
       "status": "Статус",
       "stop": "Стоп",
+      "stop_it_on_runpod": "Остановить на RunPod ↗",
       "stopping_pod": "Остановка {id}",
       "switching_to_local_comfyui": "Переключение на локальный ComfyUI",
       "the_action_failed": "Действие не выполнено.",

@@ -87,7 +87,7 @@ test("#1596 WIRING: startMcpThenConnect consults connectEntryPlan before launche
   assert.ok(planAt > -1, "Connect entry must try what the plan found");
   assert.ok(startAt > -1, "launcher/start still exists for a true empty-machine autostart");
   assert.ok(planAt < startAt, "skipping the 9180 try before startMcp must go red");
-  assert.match(helpers, /if \(plan\.spawn\) return false/);
+  assert.match(helpers, /if \(plan\.spawn\) return null/);
   assert.doesNotMatch(fn, /taskkill/i);
 });
 

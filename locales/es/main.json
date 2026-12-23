@@ -1045,6 +1045,7 @@
       "start_it_on_runpod_yourself": "Iniciarlo tú en RunPod ↗",
       "status": "Estado",
       "stop": "Detener",
+      "stop_it_on_runpod": "Detenerlo en RunPod ↗",
       "stopping_pod": "Deteniendo {id}",
       "switching_to_local_comfyui": "Cambiando al ComfyUI local",
       "the_action_failed": "La acción falló.",

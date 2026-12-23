@@ -52,3 +52,19 @@ test('Start and Deploy send one message each, as the person, and never act by th
   expect(calls.filter((args) => args?.action !== 'list')).toEqual([])
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
 })
+
+test('without a RunPod key, a pod left running can still be stopped on RunPod itself', async ({ page, panel, mockBridge }) => {
+  await page.addInitScript(() => localStorage.setItem('comfyui-mcp.runpod.leftPods', JSON.stringify(['abc123'])))
+  mockBridge.onFrame((frame: any) => {
+    if (frame.type === 'call_tool') mockBridge.send({ type: 'tool_result', cid: frame.cid, ok: false, result: [{ type: 'text', text: 'No RunPod API key' }] })
+  })
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await panel.root.getByRole('button', { name: 'Cloud' }).click()
+  const link = page.getByRole('link', { name: 'Stop it on RunPod' })
+  await expect(link).toBeVisible()
+  await expect(link).toHaveAttribute('href', 'https://console.runpod.io/pods')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+})

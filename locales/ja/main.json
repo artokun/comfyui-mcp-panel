@@ -955,6 +955,7 @@
       "start_it_on_runpod_yourself": "RunPod で自分で起動する ↗",
       "status": "ステータス",
       "stop": "停止",
+      "stop_it_on_runpod": "RunPod で停止する ↗",
       "stopping_pod": "{id} を停止中",
       "switching_to_local_comfyui": "ローカルの ComfyUI に切り替え中",
       "the_action_failed": "操作に失敗しました。",

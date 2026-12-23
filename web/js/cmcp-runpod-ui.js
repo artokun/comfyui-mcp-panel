@@ -32,6 +32,7 @@ import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 
 const GPU_CLI_URL = "https://gpu-cli.sh";
+const RUNPOD_PODS_URL = "https://console.runpod.io/pods";
 
 let styleInjected = false;
 function injectStyle() {
@@ -265,6 +266,14 @@ export function createLocalContent(ctx, shell, opts = {}) {
   billing.className = "cmcp-rp-warn";
   billing.setAttribute("role", "status");
   billing.hidden = true;
+  // Stop needs an agent and a RunPod key. This needs neither.
+  const stopYourself = document.createElement("a");
+  stopYourself.href = RUNPOD_PODS_URL;
+  stopYourself.target = "_blank";
+  stopYourself.rel = "noopener noreferrer";
+  stopYourself.textContent = tr("runpod_ui.stop_it_on_runpod", "Stop it on RunPod ↗");
+  stopYourself.style.textDecoration = "underline";
+  stopYourself.hidden = true;
 
   const linkNote = document.createElement("div");
   linkNote.className = "cmcp-rp-muted";
@@ -295,7 +304,7 @@ export function createLocalContent(ctx, shell, opts = {}) {
   // rather than silently losing the attribution.
   credit.append(creditParts[0], creditLink, ...creditParts.slice(1));
 
-  body.append(title, host, card, connectRow, manualRow, billing, actions, log, linkNote, credit);
+  body.append(title, host, card, connectRow, manualRow, billing, stopYourself, actions, log, linkNote, credit);
 
   // ── state + rendering ──────────────────────────────────────────────────────
   let busy = false;
@@ -466,6 +475,7 @@ export function createLocalContent(ctx, shell, opts = {}) {
     // On a server of the user's own, a pod left running still costs money.
     const onRunPod = onPod && (!t.url || !!podInAddress(t));
     billing.hidden = onRunPod || !(watchedRuns || (listed && stoppablePodId()));
+    stopYourself.hidden = billing.hidden;
     billing.textContent = watchedRuns || knownRunning.has(stoppablePodId())
       ? tr("runpod_ui.pod_still_running_and_billing", "Your pod is still running and still costs money.")
       : tr("runpod_ui.pod_was_running_unchecked", "Your pod was running when you left it. RunPod couldn't be asked just now, so it may still cost money.");

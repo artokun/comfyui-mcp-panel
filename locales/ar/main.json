@@ -1180,6 +1180,7 @@
       "start_it_on_runpod_yourself": "شغّله بنفسك على RunPod ↗",
       "status": "الحالة",
       "stop": "إيقاف",
+      "stop_it_on_runpod": "أوقفه على RunPod ↗",
       "stopping_pod": "جارٍ إيقاف {id}",
       "switching_to_local_comfyui": "التبديل إلى ComfyUI المحلي",
       "the_action_failed": "فشل الإجراء.",

@@ -955,6 +955,7 @@
       "start_it_on_runpod_yourself": "自己在 RunPod 上啟動 ↗",
       "status": "狀態",
       "stop": "停止",
+      "stop_it_on_runpod": "在 RunPod 上停止 ↗",
       "stopping_pod": "正在停止 {id}",
       "switching_to_local_comfyui": "正在切換到本機 ComfyUI",
       "the_action_failed": "這個操作失敗了。",

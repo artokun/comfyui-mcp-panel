@@ -1000,6 +1000,7 @@
       "start_it_on_runpod_yourself": "خودتان آن را در RunPod روشن کنید ↗",
       "status": "وضعیت",
       "stop": "توقف",
+      "stop_it_on_runpod": "آن را در RunPod متوقف کنید ↗",
       "stopping_pod": "در حال توقف {id}",
       "switching_to_local_comfyui": "در حال تعویض به ComfyUI محلی",
       "the_action_failed": "این کار انجام نشد.",

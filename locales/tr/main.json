@@ -1000,6 +1000,7 @@
       "start_it_on_runpod_yourself": "RunPod'da kendiniz başlatın ↗",
       "status": "Durum",
       "stop": "Durdur",
+      "stop_it_on_runpod": "RunPod'da durdurun ↗",
       "stopping_pod": "Durduruluyor: {id}",
       "switching_to_local_comfyui": "Yerel ComfyUI'ye geçiliyor",
       "the_action_failed": "İşlem başarısız oldu.",

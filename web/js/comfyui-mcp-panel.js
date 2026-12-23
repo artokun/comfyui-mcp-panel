@@ -42844,6 +42844,7 @@ function buildPanel() {
       // unknown status falls back to the raw token, which is the current behaviour anyway.
       // Described, not illustrated: writing the rejected form here would trip the guard.
       statusText.textContent = STATUS_LABEL[state]?.() ?? state;
+      if (liveStatus === "connected" && state === "connecting") void noteAgentLeft();
       liveStatus = state;
       root.dataset.connection = state;
       // Once the agent is up, a provider demonstrably works, so the setup card is moot
@@ -46268,8 +46269,8 @@ function buildPanel() {
     return launcherNote;
   }
 
-  function showNotRunning() {
-    if (client.isConnected()) return;
+  function showNotRunning(foreign = false) {
+    if (answers(foreign)) return;
     if (appGeneration === launcherStartGeneration) return; // the app is on its way
     note(tr("app.not_running", "The agent isn't running."))
       ?.append(makeStartAgentBlock(() => void startMcpThenConnect(true), connectCommand()));
@@ -46284,23 +46285,38 @@ function buildPanel() {
     note(text)?.append(more);
   }
 
-  /** Whether the address just dialled answers. On another computer's page nothing else
-   *  can tell that an agent is already running here. */
-  async function answersSoon() {
-    for (let i = 0; i < 15 && !client.isConnected(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    return client.isConnected();
+  /** Whether an agent is there. `foreign`: ComfyUI found another program on the port, so
+   *  an open socket alone proves nothing. */
+  const answers = (foreign) => liveStatus === "connected" || (client.isConnected() && !foreign);
+
+  /** Whether the address just dialled answers. ComfyUI can't always tell: it may run on
+   *  another computer or in a container. The tunnel of an https page takes longer. */
+  async function answersSoon(foreign = false) {
+    const tries = location.protocol === "https:" ? 25 : 15;
+    for (let i = 0; i < tries && !answers(foreign); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return answers(foreign);
+  }
+
+  /** The agent went away while this page was open. Says so if it doesn't come back. */
+  async function noteAgentLeft() {
+    if (!isLoopbackHostname(location.hostname)) return; // ComfyUI can't tell from there
+    await new Promise((resolve) => setTimeout(resolve, 5000)); // a restart takes a moment
+    if (liveStatus !== "connecting" || softReloadInFlight) return;
+    const plan = await planConnection();
+    if (liveStatus === "connecting" && !plan.running) showNotRunning(plan.foreign);
   }
 
   /** Opens the app, or downloads it, then connects once its agent answers. The
    *  caller also dials, because on another computer's page only that can find an
-   *  agent already running here: ComfyUI reports on its own computer. */
-  async function startWithApp(generation) {
+   *  agent already running here: ComfyUI reports on its own computer. `waited`: it
+   *  dialled and nothing answered. */
+  async function startWithApp(generation, { foreign = false, waited = false } = {}) {
     appGeneration = generation;
     const local = isLoopbackHostname(location.hostname);
     unanswered = local;
-    if (!local) await answersSoon();
+    if (!local && !waited) await answersSoon(foreign);
     if (generation !== launcherStartGeneration) return;
-    if (client.isConnected()) {
+    if (answers(foreign)) {
       appGeneration = -1;
       return;
     }
@@ -46349,8 +46365,9 @@ function buildPanel() {
     const deadline = Date.now() + 30 * 60_000; // time to download, install and sign in
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      if (generation !== launcherStartGeneration || client.isConnected()) break;
+      if (generation !== launcherStartGeneration || answers(foreign)) break;
       const plan = await planConnection();
+      foreign = plan.foreign;
       // Keep trying until it connects: an advertised address can be a dead agent's.
       if (plan.hint && !connecting && !connectToRunning(plan)) void connectAgent();
     }
@@ -46377,12 +46394,13 @@ function buildPanel() {
     // ComfyUI reports on its own computer. From another one, that agent can't be reached.
     const running = status?.running === true && isLoopbackHostname(location.hostname);
     const elsewhere = status?.running === true && !running && !advertised.local && (!pinned || isDefaultBridgeUrl(pinned));
-    return { ...plan, running, elsewhere, hint: running || !!advertised.local || !!advertised.secure };
+    const foreign = !running && status?.port_held_by_other_process === true;
+    return { ...plan, running, elsewhere, foreign, hint: running || !!advertised.local || !!advertised.secure };
   }
 
-  /** Connects if the plan found an agent, and says whether it did. */
+  /** Dials the agent the plan found and returns that dial, or null if it found none. */
   function connectToRunning(plan) {
-    if (plan.spawn) return false;
+    if (plan.spawn) return null;
     // connectAgent persists a manual pin. Marking it as automatic here
     // would let a later advertisement replace it during a reconnect.
     const wanted = urlInput.value.trim();
@@ -46394,8 +46412,7 @@ function buildPanel() {
       client.setUrl(plan.url, { persist: false });
       lastAutoUrl = plan.url;
     }
-    void connectAgent();
-    return true;
+    return connectAgent();
   }
 
   function takePress() {
@@ -46408,21 +46425,40 @@ function buildPanel() {
   async function startMcpThenConnect(byPerson = false) {
     const generation = ++launcherStartGeneration;
     connectPressed ||= byPerson;
-    const tried = launcherNote?.isConnected === true;
     // The decision to start a launcher must see the same pin as the handshake.
     await settingsHydrated;
     if (generation !== launcherStartGeneration) return;
     const plan = await planConnection();
     if (generation !== launcherStartGeneration) return;
-    if (connectToRunning(plan)) {
-      // A saved or advertised address that has already gone unanswered needs the app, and
-      // so does an agent that runs only on ComfyUI's own computer.
-      if (takePress() && (plan.elsewhere || (tried && !plan.running))) void startWithApp(generation);
+    const dial = connectToRunning(plan);
+    if (dial) {
+      // An agent that runs only on ComfyUI's own computer can't be used from here.
+      if (plan.elsewhere) {
+        if (takePress()) void startWithApp(generation);
+        return;
+      }
+      // ComfyUI keeps the last address after that agent has ended, and a saved one can be
+      // older still. So the press isn't done until something answers.
+      await dial;
+      let found = await answersSoon(plan.foreign);
+      if (generation !== launcherStartGeneration) return;
+      const pinned = urlInput.value.trim();
+      if (!found && plan.running && (!pinned || isDefaultBridgeUrl(pinned))) {
+        unanswered = true; // the agent ComfyUI sees wins over the old address
+        await connectToRunning(await planConnection());
+        found = await answersSoon();
+        unanswered = appGeneration === launcherStartGeneration; // a newer start may need it
+        if (generation !== launcherStartGeneration) return;
+      }
+      const pressed = takePress();
+      if (found) return;
+      if (pressed) void startWithApp(generation, { foreign: plan.foreign, waited: true });
+      else if (!plan.running && isLoopbackHostname(location.hostname)) showNotRunning(plan.foreign);
       return;
     }
     if (getSetting(SETTING_AUTOSTART_MCP) === false) {
       // Autostart off means nothing starts by itself. Pressing Connect still may.
-      if (takePress()) void startWithApp(generation);
+      if (takePress()) void startWithApp(generation, plan);
       void connectAgent();
       return;
     }
@@ -46445,8 +46481,8 @@ function buildPanel() {
     if (!start?.ok) {
       connectBtn.disabled = false;
       connectBtn.textContent = tr("panel.connect", "Connect");
-      if (takePress()) void startWithApp(generation);
-      else void answersSoon().then(() => { if (generation === launcherStartGeneration) showNotRunning(); });
+      if (takePress()) void startWithApp(generation, plan);
+      else void answersSoon(plan.foreign).then(() => { if (generation === launcherStartGeneration) showNotRunning(plan.foreign); });
       // Still dial advertised / [9199, 9180]. Returning here is what stranded a
       // live 9180 session when the companion launcher was not installed.
       void connectAgent();

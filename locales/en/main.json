@@ -1146,6 +1146,7 @@
       "start_it_on_runpod_yourself": "Start it on RunPod yourself ↗",
       "status": "Status",
       "stop": "Stop",
+      "stop_it_on_runpod": "Stop it on RunPod ↗",
       "stopping_pod": "Stopping {id}",
       "switching_to_local_comfyui": "Switching to local ComfyUI",
       "the_action_failed": "The action failed.",

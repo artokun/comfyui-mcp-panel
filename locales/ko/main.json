@@ -955,6 +955,7 @@
       "start_it_on_runpod_yourself": "RunPod에서 직접 시작 ↗",
       "status": "상태",
       "stop": "중지",
+      "stop_it_on_runpod": "RunPod에서 중지 ↗",
       "stopping_pod": "{id} 중지하는 중",
       "switching_to_local_comfyui": "로컬 ComfyUI로 전환하는 중",
       "the_action_failed": "작업에 실패했습니다.",

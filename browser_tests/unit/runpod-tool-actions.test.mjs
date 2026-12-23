@@ -80,10 +80,10 @@ function installDom() {
 
 // The module builds its elements in a fixed order; grab them off the mounted tree.
 function handles(mountEl) {
-  const [, , , connectRow, , billing, actions, log] = mountEl.children;
+  const [, , , connectRow, , billing, stopYourself, actions, log] = mountEl.children;
   const [podSelect, refreshBtn, connectBtn] = connectRow.children;
   const [startBtn, stopBtn, localBtn, deployBtn, linkBtn] = actions.children;
-  return { podSelect, refreshBtn, connectBtn, startBtn, stopBtn, localBtn, deployBtn, linkBtn, billing, log };
+  return { podSelect, refreshBtn, connectBtn, startBtn, stopBtn, localBtn, deployBtn, linkBtn, billing, stopYourself, log };
 }
 
 let pages = 0;
@@ -259,6 +259,7 @@ async function leavePod(t, list, opts) {
   m.view.onActivate();
   await flush();
   assert.equal(m.el.billing.hidden, true, "nothing to say while rendering on the pod");
+  assert.equal(m.el.stopYourself.hidden, true);
   if (list) m.state.list = list;
   m.produced = await gesture(m.calls, () => {
     m.el.localBtn.click();
@@ -281,6 +282,7 @@ test("Use Local says that the pod still runs and costs money, with Stop beside i
   const stop = await gesture(calls, () => el.stopBtn.click());
   assert.deepEqual(stop.map((c) => c.args), [{ action: "stop", pod_id: "abc123" }, { action: "list" }]);
   assert.equal(el.billing.hidden, true);
+  assert.equal(el.stopYourself.hidden, true);
   assert.equal(el.stopBtn.disabled, true);
 });
 
@@ -298,6 +300,9 @@ test("when RunPod can't be asked, the pod may still cost money, and Stop stays",
     assert.equal(el.billing.hidden, false, String(list));
     assert.match(el.billing.textContent, /was running when you left it/);
     assert.doesNotMatch(el.billing.textContent, /is still running/);
+    // Without a key Stop can't work either, so RunPod's own page is one click away.
+    assert.equal(el.stopYourself.hidden, false);
+    assert.equal(el.stopYourself.href, "https://console.runpod.io/pods");
     assert.equal(el.stopBtn.disabled, false);
     const stop = await gesture(calls, () => el.stopBtn.click());
     assert.deepEqual(stop[0].args, { action: "stop", pod_id: "abc123" });
