@@ -524,6 +524,8 @@
       "connect_to_backend_to_load_models": "Connect to {backend} to load its models",
       "connected_auto_matched": " (auto-matched)",
       "connected_lowercase": "connected",
+      "connected_no_sign_in_found": "{name} is connected, but no sign-in for it was found on the agent's computer. Keep it, or use one that's ready.",
+      "connected_now": "Connected now",
       "connected_slots": "Connected {from} → {to}",
       "connecting_button": "Connecting…",
       "connection": "Connection",
@@ -1060,9 +1062,7 @@
       "workflow_saved_as": "Saved as “{workflow}”",
       "workflow_snapshot": "Workflow snapshot",
       "working": "Working…",
-      "your_agent_inline": "your agent",
-      "connected_no_sign_in_found": "{name} is connected, but no sign-in for it was found on the agent's computer. Keep it, or use one that's ready.",
-      "connected_now": "Connected now"
+      "your_agent_inline": "your agent"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "run-to-node scope was not applied; nothing was queued"
