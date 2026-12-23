@@ -2,9 +2,10 @@
 //
 // Renders the live pod status (broadcast by the orchestrator's runpod-watch as
 // `runpod_status` frames) and the honest host indicator (`comfyui_target`), and
-// drives the pod lifecycle + the local⇄pod switch through the whitelisted
-// `runpod` tool over the bridge's callTool, with no agent turn needed:
-//   deploy → connect → render on the pod → stop → back to local → reconnect.
+// drives connect, stop and the local⇄pod switch through the whitelisted `runpod`
+// tool over the bridge's callTool, with no agent turn needed. Starting or creating a
+// pod spends money, and the bridge refuses both from a page: those two buttons ask the
+// agent in the chat, which asks the user before it spends anything.
 //
 // 0.50.0 slice 8 folded eleven runpod_* tools into two action-parameterized
 // names: `runpod` (create/start/stop/status/list/connect/use_local/deploy_link)
@@ -21,6 +22,8 @@
 //   getStatus   — () => last runpod_status frame (or null)
 //   getTarget   — () => last comfyui_target frame (or null)
 //   openUrl     — (url) => void  (open a link in a new tab)
+//   askAgent    — (text) => void  (send text in the chat as the user's message)
+//   agentState  — () => "ready" | "busy" | "offline"
 //
 // Pod control inspired by gpu-cli.sh (https://gpu-cli.sh) — a cloud-GPU CLI
 // worth checking out; this backend is our own (runs the user's real canvas).
@@ -137,11 +140,54 @@ function fmtCost(perHr) {
   return tr("runpod_ui.cost_per_hour", "${cost}/hr", { cost: Number(perHr).toFixed(3) });
 }
 
+// Pods this browser has seen running. Each costs money until someone stops it, so it stays
+// here until RunPod says that it is stopped or gone: closing the drawer, reloading the page
+// or moving to another pod must not lose one.
+const LEFT_PODS_KEY = "comfyui-mcp.runpod.leftPods";
+let leftHere = null; // used instead once the browser refuses to store them
+function leftPods() {
+  if (leftHere) return leftHere;
+  try {
+    const ids = JSON.parse(localStorage.getItem(LEFT_PODS_KEY) || "[]");
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function setLeftPods(ids) {
+  if (!leftHere) {
+    try {
+      if (ids.length) localStorage.setItem(LEFT_PODS_KEY, JSON.stringify(ids));
+      else localStorage.removeItem(LEFT_PODS_KEY);
+      return;
+    } catch {
+      // full or blocked: keep them for this page
+    }
+  }
+  leftHere = ids;
+}
+const forgetPod = (id) => setLeftPods(leftPods().filter((other) => other !== id));
+const NOT_RUNNING = /^(EXITED|TERMINATED|DEAD|PAUSED|CREATED)$/;
+
+/** Remember the pods in these two frames: the watched one, and the one it renders on. */
+export function notePods(status, target) {
+  const seen = leftPods();
+  let ids = [...seen];
+  const add = (id) => { if (!ids.includes(id)) ids.push(id); };
+  const rendersOn = String((!target?.is_local && target?.url) || "").match(/^https:\/\/([a-z0-9]+)-\d+\.proxy\.runpod\.net\b/i)?.[1];
+  if (rendersOn) add(rendersOn);
+  if (status?.watching && status.pod_id) {
+    if (status.status === "RUNNING") add(status.pod_id);
+    else if (NOT_RUNNING.test(status.status)) ids = ids.filter((id) => id !== status.pod_id);
+  }
+  if (ids.join() !== seen.join()) setLeftPods(ids);
+}
+
 /** Content-provider factory for the Local/RunPod tab of the unified side panel.
  *  The shell owns the overlay/dock/close; this builds the centered control body.
  *  hasSearch:false, drive:null; update() re-renders on runpod_status frames. */
 export function createLocalContent(ctx, shell, opts = {}) {
-  const { callTool, getStatus, getTarget, openUrl } = ctx;
+  const { callTool, getStatus, getTarget, openUrl, askAgent, agentState } = ctx;
   injectStyle();
 
   const body = document.createElement("div");
@@ -208,15 +254,18 @@ export function createLocalContent(ctx, shell, opts = {}) {
   const stopBtn = mkBtn(tr("runpod_ui.stop", "Stop"));
   const localBtn = mkBtn(tr("runpod_ui.use_local", "Use Local"));
   const deployBtn = mkBtn(tr("runpod_ui.deploy_new_pod", "Deploy new pod"), "primary");
-  actions.append(startBtn, stopBtn, localBtn, deployBtn);
+  const linkBtn = mkBtn(tr("runpod_ui.start_it_on_runpod_yourself", "Start it on RunPod yourself ↗"));
+  actions.append(startBtn, stopBtn, localBtn, deployBtn, linkBtn);
 
-  const linkRow = document.createElement("div");
-  linkRow.className = "cmcp-rp-muted";
-  const linkBtn = document.createElement("a");
-  linkBtn.href = "#";
-  linkBtn.textContent = tr("runpod_ui.new_runpod_user_open_the_deploy_link", "New RunPod user? Open the deploy link (supports the project via referral) ↗");
-  linkBtn.style.color = "inherit";
-  linkRow.append(linkBtn);
+  // Shown above the buttons, so Stop is right below it.
+  const billing = document.createElement("div");
+  billing.className = "cmcp-rp-warn";
+  billing.setAttribute("role", "status");
+  billing.hidden = true;
+
+  const linkNote = document.createElement("div");
+  linkNote.className = "cmcp-rp-muted";
+  linkNote.textContent = tr("runpod_ui.runpod_link_supports_the_project", "The RunPod link supports the project via referral.");
 
   const log = document.createElement("div");
   log.className = "cmcp-rp-log";
@@ -243,12 +292,15 @@ export function createLocalContent(ctx, shell, opts = {}) {
   // rather than silently losing the attribution.
   credit.append(creditParts[0], creditLink, ...creditParts.slice(1));
 
-  body.append(title, host, card, connectRow, manualRow, actions, linkRow, log, credit);
+  body.append(title, host, card, connectRow, manualRow, billing, actions, log, linkNote, credit);
 
   // ── state + rendering ──────────────────────────────────────────────────────
   let busy = false;
   let closed = false;
   let tick = null;
+  let asked = null; // a request just went out; a second click must not send another
+  let knownRunning = new Set(); // the left pods that RunPod's last answer calls running
+  let listed = false; // the list was asked for at least once
 
   function setLog(text, kind) {
     log.textContent = text || "";
@@ -265,16 +317,19 @@ export function createLocalContent(ctx, shell, opts = {}) {
     const s = getStatus?.();
     return (s && s.watching && s.pod_id) || selectedPodId();
   }
-  // The pod currently being watched (connected), or null. Stop targets ONLY this
-  // one: Stop is enabled solely for a watched RUNNING pod, so it must never fall
-  // back to a different pod the user merely typed/selected in the dropdown.
-  function watchedPodId() {
+  // The pod Stop acts on: the watched one while it runs, else the one "Use Local" left
+  // running. Never a pod the user merely typed or selected in the dropdown.
+  function stoppablePodId() {
     const s = getStatus?.();
-    return (s && s.watching && s.pod_id) || null;
+    if (s && s.watching && s.pod_id && s.status === "RUNNING") return s.pod_id;
+    // The watched pod isn't running, whatever was remembered about it.
+    const left = leftPods().filter((id) => !(s && s.watching && s.pod_id === id));
+    return left.find((id) => knownRunning.has(id)) ?? left[0] ?? null;
   }
 
   // Populate the dropdown from `runpod` action:"list" (humans pick by name, not id).
   async function loadPods(preselect) {
+    knownRunning = new Set();
     try {
       const res = await callTool("runpod", { action: "list" });
       const txt = toolText(res);
@@ -284,6 +339,13 @@ export function createLocalContent(ctx, shell, opts = {}) {
       while ((m = re.exec(txt))) {
         const gpu = (m[4].match(/·\s*([^·$]+?)(?:\s*·|\s*$)/) || [])[1];
         rows.push({ name: m[1].trim(), id: m[2], status: m[3], gpu: gpu ? gpu.trim() : "" });
+      }
+      if (res?.ok !== false && (rows.length || /^No pods\b/.test(txt))) {
+        for (const id of leftPods()) {
+          const status = rows.find((r) => r.id === id)?.status;
+          if (!status || NOT_RUNNING.test(status)) forgetPod(id);
+          else knownRunning.add(id);
+        }
       }
       const want = preselect || selectedPodId();
       podSelect.innerHTML = "";
@@ -309,6 +371,8 @@ export function createLocalContent(ctx, shell, opts = {}) {
       podSelect.append(new Option(tr("runpod_ui.paste_a_pod_id", "＋ paste a pod ID…"), "__manual__"));
     }
     manualRow.style.display = podSelect.value === "__manual__" ? "flex" : "none";
+    listed = true;
+    render();
   }
   refreshBtn.addEventListener("click", () => loadPods());
 
@@ -390,10 +454,15 @@ export function createLocalContent(ctx, shell, opts = {}) {
     // Button enablement.
     const running = !!(s && s.watching && s.status === "RUNNING");
     const haveWatched = !!(s && s.watching && s.pod_id);
-    startBtn.disabled = busy || (haveWatched && running);
-    stopBtn.disabled = busy || !running;
+    startBtn.disabled = busy || !!asked || (haveWatched && running);
+    stopBtn.disabled = busy || !stoppablePodId();
     localBtn.disabled = busy || !onPod;
-    deployBtn.disabled = busy;
+    deployBtn.disabled = busy || !!asked;
+    const watchedRuns = running && haveWatched;
+    billing.hidden = onPod || !(watchedRuns || (listed && stoppablePodId()));
+    billing.textContent = watchedRuns || knownRunning.has(stoppablePodId())
+      ? tr("runpod_ui.pod_still_running_and_billing", "Your pod is still running and still costs money.")
+      : tr("runpod_ui.pod_was_running_unchecked", "Your pod was running when you left it. RunPod couldn't be asked just now, so it may still cost money.");
     connectBtn.disabled = busy;
   }
 
@@ -417,10 +486,8 @@ export function createLocalContent(ctx, shell, opts = {}) {
     let ok = false;
     try {
       const res = await fn();
-      if (closed) return false;
-      const txt = toolText(res);
       ok = !(res && res.ok === false);
-      setLog(txt, ok ? "" : "err");
+      if (!closed) setLog(toolText(res), ok ? "" : "err");
     } catch (err) {
       if (!closed) setLog((err && err.message) || String(err), "err");
     } finally {
@@ -436,98 +503,71 @@ export function createLocalContent(ctx, shell, opts = {}) {
       setLog(tr("runpod_ui.pick_a_pod_from_the_list_first", "Pick a pod from the list first (or deploy a new one)."), "err");
       return;
     }
+    notePods(getStatus?.(), getTarget?.()); // the pod this leaves keeps running
     // The pod id is a var, not concatenation: a language that puts the object first
     // needs to move it, which "prefix + id" would not allow.
     run(tr("runpod_ui.connecting_to_pod", "Connecting to {id}", { id }), () =>
       callTool("runpod", { action: "connect", pod_id: id }),
     );
   });
+  // Sends the request once, or says why not. Nothing is queued for a busy or missing
+  // agent, because it would spend money at a moment the user no longer expects.
+  function ask(text) {
+    if (asked) return;
+    const state = agentState?.() ?? "offline";
+    if (state !== "ready") {
+      setLog(
+        state === "busy"
+          ? tr("runpod_ui.agent_is_busy", "The agent is busy. Try again when it's done.")
+          : tr("runpod_ui.no_agent_connected", "No agent is connected. Press Connect in the panel first."),
+        "err",
+      );
+      return;
+    }
+    asked = setTimeout(() => { asked = null; render(); }, 5000);
+    render();
+    askAgent(text);
+    setLog(tr("runpod_ui.sent_to_your_agent", "Sent to your agent. Answer its question in the chat."), "");
+  }
   startBtn.addEventListener("click", () => {
     const id = currentPodId();
     if (!id) {
       setLog(tr("runpod_ui.no_pod_selected_paste_a_pod_id", "No pod selected — paste a pod ID, or Deploy a new one."), "err");
       return;
     }
-    // PRE-EXISTING, not a consolidation regression: the orchestrator's direct-call
-    // admission refuses `start` (and `create` below) because both put a pod into a
-    // BILLING state, and a confirmation-less mirrored/foreign tab must not be able
-    // to spend money. Both names were dropped from the whitelist in core #278, long
-    // before slice 8 — so these two buttons already returned "not permitted"; only
-    // the wording of the refusal changes here. Making them work again is a product
-    // decision (route through an agent turn, or scope admission to a confirmed
-    // click), deliberately NOT taken in this migration step.
-    run(tr("runpod_ui.starting_pod", "Starting {id}", { id }), () =>
-      callTool("runpod", { action: "start", pod_id: id }),
-    );
+    // Only the id goes into the request. A pod's name comes from outside, and text in it
+    // must never read as part of what the user asked for.
+    if (!/^[a-z0-9]{4,40}$/i.test(id)) {
+      setLog(tr("runpod_ui.no_pod_selected_paste_a_pod_id", "No pod selected — paste a pod ID, or Deploy a new one."), "err");
+      return;
+    }
+    ask(tr("runpod_ui.ask_agent_to_start", "Start my RunPod pod {id}. Tell me the card and the price per hour, and ask me before you start it.", { id }));
   });
   stopBtn.addEventListener("click", () => {
-    const id = watchedPodId();
+    const id = stoppablePodId();
     if (!id) return;
     run(tr("runpod_ui.stopping_pod", "Stopping {id}", { id }), () =>
       callTool("runpod", { action: "stop", pod_id: id }),
-    );
-  });
-  localBtn.addEventListener("click", () => {
-    run(tr("runpod_ui.switching_to_local_comfyui", "Switching to local ComfyUI"), () =>
-      callTool("runpod", { action: "use_local" }),
-    );
-  });
-  // Confirm must be two DISTINCT human decisions, not one gesture. Arming opens
-  // a short cool-down that ignores confirm clicks (rapid double-click), and a
-  // keydown guard suppresses held-key autorepeat entirely — a held Enter fires
-  // repeated click events, and time-elapsed alone would let one through once the
-  // cool-down passes. A fresh discrete click, or a fresh Enter/Space keypress
-  // (repeat=false), after the cool-down still confirms.
-  const DEPLOY_ARM_COOLDOWN_MS = 600;
-  let deployArmedAt = 0;
-  let deployArmGen = 0; // bumped each arming so a stale disarm timer is inert
-  // Swallow the activation an auto-repeating Enter/Space would synthesize, so a
-  // held key can never produce the confirming click. Discrete presses pass.
-  deployBtn.addEventListener("keydown", (e) => {
-    if (e.repeat && (e.key === "Enter" || e.key === " " || e.key === "Spacebar")) {
-      e.preventDefault();
-    }
-  });
-  deployBtn.addEventListener("click", () => {
-    // Deploying bills GPU-time immediately — confirm once inline.
-    if (deployBtn.dataset.armed !== "1") {
-      deployBtn.dataset.armed = "1";
-      deployArmedAt = Date.now();
-      const gen = ++deployArmGen;
-      deployBtn.textContent = tr("runpod_ui.deploy_this_bills_click_to_confirm", "Deploy — this bills. Click to confirm");
-      // The price range is USD, as RunPod quotes it — a translated panel must not
-      // restate someone's bill in a currency they are not charged in.
-      setLog(
-        tr(
-          "runpod_ui.a_new_pod_bills_per_running_gpu",
-          "A new pod bills per running GPU-second (~$0.30–0.70/hr). It idle-auto-stops; Stop ends GPU billing (disk storage still bills until you terminate the pod in the console).",
-        ),
-        "",
-      );
-      setTimeout(() => {
-        // Only disarm the arming that scheduled this timer — a newer arm (e.g.
-        // after a deploy completes and re-arms) must not be cleared by an old one.
-        if (deployBtn.dataset.armed === "1" && deployArmGen === gen) {
-          deployBtn.dataset.armed = "0";
-          deployBtn.textContent = tr("runpod_ui.deploy_new_pod", "Deploy new pod");
-        }
-      }, 5000);
-      return;
-    }
-    // Ignore a confirm that lands inside the cool-down (a double-click is not a
-    // second human decision). Keep it armed so a real click still works.
-    if (Date.now() - deployArmedAt < DEPLOY_ARM_COOLDOWN_MS) return;
-    deployArmGen++; // invalidate the pending disarm timer for this arming
-    deployBtn.dataset.armed = "0";
-    deployBtn.textContent = tr("runpod_ui.deploy_new_pod", "Deploy new pod");
-    run(tr("runpod_ui.deploying_a_new_pod", "Deploying a new pod"), () =>
-      callTool("runpod", { action: "create" }, { timeout: 120000 }),
     ).then((ok) => {
-      if (ok) loadPods(); // show the new pod in the dropdown
+      if (!ok || !leftPods().includes(id)) return;
+      forgetPod(id);
+      if (!closed) void loadPods();
     });
   });
-  linkBtn.addEventListener("click", async (e) => {
-    e.preventDefault();
+  localBtn.addEventListener("click", () => {
+    // Switching back stops watching the pod but doesn't stop it.
+    notePods(getStatus?.(), getTarget?.());
+    const leaving = leftPods().length > 0;
+    run(tr("runpod_ui.switching_to_local_comfyui", "Switching to local ComfyUI"), () =>
+      callTool("runpod", { action: "use_local" }),
+    ).then(() => {
+      if (leaving && !closed) void loadPods();
+    });
+  });
+  deployBtn.addEventListener("click", () => {
+    ask(tr("runpod_ui.ask_agent_to_deploy", "Create a new RunPod pod for me. Tell me the card and the price per hour, and ask me before you create it."));
+  });
+  linkBtn.addEventListener("click", async () => {
     try {
       const res = await callTool("runpod", { action: "deploy_link" });
       const txt = toolText(res);
@@ -558,7 +598,7 @@ export function createLocalContent(ctx, shell, opts = {}) {
     onDeactivate() { stopTick(); },
     // RunPod status / comfyui_target frames → re-render (no-op unless mounted).
     update() { if (!closed) render(); },
-    teardown() { closed = true; stopTick(); },
+    teardown() { closed = true; stopTick(); clearTimeout(asked); },
   };
 }
 

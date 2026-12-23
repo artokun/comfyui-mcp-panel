@@ -57,7 +57,8 @@ class RedirectHostAllowlist(unittest.TestCase):
 
 class PublicIpCheck(unittest.TestCase):
     def test_public_addresses_pass(self):
-        for ip in ("142.250.72.14", "1.1.1.1", "2606:4700:4700::1111"):
+        for ip in ("142.250.72.14", "1.1.1.1", "2606:4700:4700::1111",
+                   "64:ff9b::6810:1a", "64:ff9b::104.16.0.26"):  # NAT64 around 104.16.0.26
             self.assertTrue(cp._ip_public(ip), ip)
 
     def test_internal_special_and_garbage_rejected(self):
@@ -74,6 +75,19 @@ class PublicIpCheck(unittest.TestCase):
             "fd00::1",              # v6 ULA (private)
             "::ffff:127.0.0.1",     # v4-mapped loopback smuggle
             "::ffff:10.0.0.1",      # v4-mapped RFC1918 smuggle
+            "100.64.0.1",           # shared range: carrier NAT, Tailscale
+            "100.100.100.200",      # shared range: a cloud metadata service
+            "198.18.0.1",           # benchmarking
+            "2002:7f00:1::",        # 6to4 around 127.0.0.1
+            "2001:0:7f00:1::",      # Teredo
+            "2002:6810:1a::",       # 6to4, even around a public address
+            "64:ff9b::7f00:1",      # NAT64 around 127.0.0.1
+            "64:ff9b::a00:1",       # NAT64 around 10.0.0.1
+            "64:ff9b::a9fe:a9fe",   # NAT64 around 169.254.169.254
+            "64:ff9b::6440:1",      # NAT64 around 100.64.0.1
+            "64:ff9b::",            # NAT64 around 0.0.0.0
+            "64:ff9b:1::6810:1a",   # local-use NAT64 prefix
+            "fec0::1",              # v6 site-local, the old private range
             "not-an-ip",
             "",
         ):

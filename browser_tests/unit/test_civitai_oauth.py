@@ -363,6 +363,26 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f["refresh_token"] for f in self.exchange], ["one-use"])
         self.assertEqual(cp._load_tokens()["refresh"], self.issued_refresh)
 
+    async def test_a_download_refreshes_when_every_name_resolves_to_a_private_address(self):
+        # Some VPNs answer that way. The refresh token is retired before it is sent,
+        # so a refused connection here would sign the person out.
+        async def file(request):
+            self.verified.append(request.headers.get("Authorization"))
+            return web.json_response({"nodes": []})
+
+        app = web.Application()
+        app.router.add_get("/dl/{id}", file)
+        civitai = TestServer(app)
+        await civitai.start_server()
+        self.addAsyncCleanup(civitai.close)
+        cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() - 1})
+        with patch.object(cp, "_ip_public", return_value=False), \
+                patch.object(cp, "_DOWNLOAD_BASE", "http://localhost:%d/dl/" % civitai.port), \
+                patch.object(cp, "_OAUTH_EXCHANGE_URL", "http://localhost:%d/token" % self.issuer.port):
+            resp = await self.ui.get("/comfyui_mcp_panel/civitai/download?versionId=1", headers=self.headers)
+        self.assertEqual((resp.status, self.verified), (200, ["Bearer " + self.issued_access]))
+        self.assertEqual(cp._load_tokens()["refresh"], self.issued_refresh)
+
     async def test_uncertain_refresh_result_is_not_replayed(self):
         cp._save_tokens({"access": "old", "refresh": "one-use", "exp": time.time() - 1})
         self.outcome = 0

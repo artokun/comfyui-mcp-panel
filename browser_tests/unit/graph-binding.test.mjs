@@ -3171,7 +3171,7 @@ test("#349 snapshots: capture is bound and restore rejects a snapshot from anoth
   );
   assert.match(
     src.slice(captureSerialize, src.indexOf("\n}\n", captureSerialize)),
-    /return \{[^}]*data, workflowRef \};/,
+    /return \{[^}]*data(?:: copy)?, workflowRef \};/,
     "a captured snapshot must retain its workflow instance",
   );
   assert.match(

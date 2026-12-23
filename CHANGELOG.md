@@ -6,6 +6,29 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
+### Changed
+- **Connect** opens the ComfyUI MCP desktop app when no agent is running, or helps you download it if you don't have it, and the chat connects by itself once the app is ready. If ComfyUI is on another computer behind https and this browser isn't paired yet, it says to press **Open ComfyUI** in the app. On a phone or tablet it says to use a computer instead. The terminal commands are still there under **Use a terminal instead**.
+- The pairing box says first what to do in the ComfyUI MCP app. The code from the terminal comes second.
+- The ComfyUI MCP app can open ComfyUI with the panel already showing and the cursor in the message box. It never sends anything for you.
+
+### Fixed
+- **Go back** now asks first after any edit you made since the agent's turn. Before, it removed moves, sizes, colors, collapsed nodes, groups, pins, node properties, typed seeds and connections at the edge of a subgraph without asking. After a run it also asks when it can't be sure that ComfyUI rolled a seed itself.
+- A turn in which the agent only moves, resizes, colors or groups nodes now gets a card with **Keep** and **Go back** too. The card says **Layout changed**, or **Other changes** for something that has no short form.
+- Auto-arrange leaves a clear gap below each node. Before, a node could touch the one above it, or end up under it once its text box grew.
+- The labels on changed nodes stay on their own node instead of covering the one above. When there is no room for several lines, the label says how many changes there are.
+- Loading a workflow shows as **Loaded workflow** with the number of nodes in the chat, not as `graph_load`.
+- The connection box no longer opens by itself, asking you to run a command, when the agent is already running or connects a moment later.
+- Pressing **Connect** in the first seconds after the page loads is no longer ignored.
+- **Install and restart** in the panel's update notice now works when the panel is a git clone or a ComfyUI-Manager nightly install. After the restart the notice says which version is installed, or that the version did not change, instead of staying on "Restarting ComfyUI…". The notice stays in the chat until you dismiss it, and says so when ComfyUI-Manager doesn't know the panel yet.
+- A chat is passed on by itself only to the agent you had it with. After you switch agents, reload the page or open an older chat, another agent sees it only if you press **Bring the earlier chat**. The same agent still picks up where you left off after a restart or an update.
+- RunPod: **Start** and **Deploy new pod** now ask the agent in the chat instead of failing. The request tells it to check with you before it spends money. **Start it on RunPod yourself** is next to them.
+- RunPod: after **Use Local**, the panel says when your pod is still running and still costs money, with **Stop** right there. It still says so after you close the drawer or reload the page, until RunPod reports the pod stopped or gone. If RunPod can't be asked, it says that the pod may still cost money, and **Stop** stays available.
+
+### Security
+- Tighter checks on requests to the panel's own server. If ComfyUI is behind a reverse proxy over plain http, the proxy must pass on the address you opened. In nginx: `proxy_set_header Host $http_host;`
+
 ## [1.2.2] - 2026-12-23
 
 ### Security
@@ -15,12 +38,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Security
 - The CivitAI image route follows redirects only to CivitAI's own storage at a public address, and serves only images and videos. (#2472)
-- Only the ComfyUI page itself can ask for the full paths of training images.
+- Other websites can no longer ask for the full paths of training images.
 
 ## [1.2.0] - 2026-12-23
 
 ### Added
-- After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists every change with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have edited it since.
+- After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists what changed, with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have changed a value, title, connection or node since. Moves, sizes, colors and groups are not listed, and are covered from 1.3.0.
 - The empty chat reads the open workflow and offers matching suggestions: build something, fix missing nodes, or run and improve it. It stays until your first message.
 - When a run fails or ComfyUI refuses to start it, the chat says why in plain words. **Fix it** has the agent repair the workflow and run it again, and **Show node** moves the canvas to the problem.
 - [Calliope](https://github.com/artokun/Calliope/tree/panel-embed), a story-to-video app by Benji (Future Thinker), can open over the canvas beside the chat. Turn on **Show Calliope** in Settings › Features and open it from the rail; the panel installs and starts it for you. The panel's agent works in it: it writes the story, script and shots, manages workflows and the timeline, and you queue every render. Installing needs an updated comfyui-mcp. (#2470)

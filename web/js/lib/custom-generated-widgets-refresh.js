@@ -66,6 +66,7 @@
  * Never throws.
  */
 
+// These are a custom node's own functions. As in widget-write.js, nothing is read off them.
 const reflectApply = Reflect.apply;
 const MAX_SLOT_GUARD = 32;
 

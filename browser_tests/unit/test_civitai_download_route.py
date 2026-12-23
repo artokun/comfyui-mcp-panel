@@ -43,6 +43,17 @@ def _tiny_zip():
 
 
 ZIP_BYTES = _tiny_zip()
+JSON_BYTES = b'\xef\xbb\xbf\n {"nodes": []}' + b" " * 2000
+# versionId -> a 200 body that does or does not begin like a workflow file.
+OTHER_FILES = {
+    "10": JSON_BYTES,
+    "11": b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+    "12": b"\x40\x00\x00\x00\x00\x00\x00\x00{}",
+    "13": b"",
+}
+
+
+REDIRECT_TARGET = [""]
 
 
 def _build_app(mock_base):
@@ -55,7 +66,7 @@ def _build_app(mock_base):
     # Mock upstream: /dl/models/{id} mimics civitai's download endpoint. The
     # route requires a numeric versionId, so the scenarios are keyed by digits:
     #   1 = direct 200 zip, 2 = 307→B2 (redirect-follow), 3 = gated /login,
-    #   4 = HTML-200 login wall.
+    #   4 = HTML-200 login wall, 5 = 307→REDIRECT_TARGET.
     async def mock_download(request):
         vid = request.match_info["vid"]
         if vid == "1":
@@ -64,6 +75,8 @@ def _build_app(mock_base):
             # civitai 307s to a signed B2 URL; we send an ABSOLUTE https URL on
             # the same mock host and rely on the SSRF stubs (below) to allow it.
             raise web.HTTPTemporaryRedirect(location=str(request.url.with_path("/b2/file.zip")))
+        if vid == "5":
+            raise web.HTTPTemporaryRedirect(location=REDIRECT_TARGET[0])
         if vid == "3":
             raise web.HTTPTemporaryRedirect(
                 location="/login?returnUrl=%2Fmodel-versions%2F3&reason=download-auth"
@@ -71,6 +84,8 @@ def _build_app(mock_base):
         if vid == "4":
             return web.Response(text="<!DOCTYPE html><html>login</html>",
                                 content_type="text/html")
+        if vid in OTHER_FILES:
+            return web.Response(body=OTHER_FILES[vid], content_type="application/octet-stream")
         return web.Response(status=404)
 
     async def mock_b2(request):
@@ -83,6 +98,22 @@ def _build_app(mock_base):
 
 
 class DownloadRouteIntegration(unittest.TestCase):
+    def test_only_a_zip_or_json_comes_back(self):
+        async def go():
+            client = await self._client(None)
+            try:
+                resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=10")
+                self.assertEqual((resp.status, await resp.read()), (200, JSON_BYTES))
+                self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+                for vid in ("11", "12", "13"):
+                    resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=" + vid)
+                    self.assertEqual(resp.status, 502, vid)
+                    self.assertIn("workflow file", (await resp.json())["error"])
+            finally:
+                await client.close()
+
+        self._run(go())
+
     def _run(self, coro):
         # A developer's sign-in must never follow the fixture download to
         # its loopback responder. Restore the production URL between tests.
@@ -128,6 +159,30 @@ class DownloadRouteIntegration(unittest.TestCase):
                 self.assertEqual(body[:2], b"PK")  # real zip magic survived the stream
             finally:
                 await client.close()
+        self._run(go())
+
+    def test_a_redirect_is_dialed_only_at_a_public_address(self):
+        # The name passes the check, then answers with this machine when it is dialed.
+        async def go():
+            dialed = []
+
+            async def connected(_reader, writer):
+                dialed.append(1)
+                writer.close()
+
+            listener = await asyncio.start_server(connected, "127.0.0.1", 0)
+            port = listener.sockets[0].getsockname()[1]
+            client = await self._client("mock", allow_local_redirect=True)
+            try:
+                REDIRECT_TARGET[0] = "https://localhost:{}/x".format(port)
+                for public in (False, True):
+                    with patch.object(cp, "_ip_public", return_value=public):
+                        resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=5")
+                    self.assertEqual((resp.status, bool(dialed)), (502, public))
+            finally:
+                await client.close()
+                listener.close()
+
         self._run(go())
 
     def test_http_redirect_downgrade_is_rejected(self):

@@ -182,7 +182,7 @@ def _resolve_file(root_real, parts):
     except FileNotFoundError:
         raise _Refusal(404, "missing", "no such file") from None
     except OSError as exc:
-        raise _Refusal(404, "missing", "cannot read the file: {}".format(exc.strerror or exc)) from None
+        raise _Refusal(404, "missing", "cannot read the file: {}".format(exc.strerror or "unreadable")) from None
     if stat.S_ISLNK(st.st_mode):
         raise _Refusal(403, "symlink", "symlinks are not moved")
     if not stat.S_ISREG(st.st_mode):
@@ -469,7 +469,7 @@ def trash_one(entry, stamp, dry_run=False):
         result.update({"status": status, "code": exc.code, "reason": exc.message})
         return result
     except OSError as exc:
-        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or str(exc)})
+        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or "the file could not be changed"})
         return result
 
 
@@ -524,7 +524,7 @@ def restore_one(entry, dry_run=False):
         result.update({"status": status, "code": exc.code, "reason": exc.message})
         return result
     except OSError as exc:
-        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or str(exc)})
+        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or "the file could not be changed"})
         return result
 
 
@@ -557,7 +557,7 @@ def delete_one(entry):
         result.update({"status": status, "code": exc.code, "reason": exc.message})
         return result
     except OSError as exc:
-        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or str(exc)})
+        result.update({"status": "refused", "code": "os_error", "reason": exc.strerror or "the file could not be changed"})
         return result
 
 

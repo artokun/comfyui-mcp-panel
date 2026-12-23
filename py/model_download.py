@@ -57,7 +57,6 @@ import shutil
 import time
 from collections import OrderedDict
 from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
-from socket import AF_INET
 from urllib.parse import urlsplit
 
 try:
@@ -190,8 +189,9 @@ def _is_loopback_host(host):
 
 def _request_is_local(request):
     """True only when everything observable says the caller is on this machine:
-    the server listens on loopback alone, the peer address is loopback, and no
-    reverse proxy stamped the request. A server that listens on loopback behind a
+    the server listens on loopback alone, the peer address is loopback, the Host
+    is a loopback one (a web page that points its own domain at 127.0.0.1 still
+    sends that domain), and no reverse proxy stamped the request. A server that listens on loopback behind a
     tunnel or proxy is reachable from elsewhere, and its requests arrive FROM
     loopback, so the forwarding headers are what tell the two apart."""
     hosts = _listen_hosts()
@@ -200,6 +200,12 @@ def _request_is_local(request):
     if not _is_loopback_host(getattr(request, "remote", None) or ""):
         return False
     headers = getattr(request, "headers", None) or {}
+    try:
+        host = urlsplit("//" + (headers.get("Host") or "")).hostname
+    except ValueError:
+        return False
+    if not _is_loopback_host(host):
+        return False
     return not any(headers.get(name) for name in _FORWARDING_HEADERS)
 
 
@@ -288,6 +294,13 @@ def _scrub(text, job):
     for value in job["_headers"].values():
         out = out.replace(value, "[redacted]")
     return out
+
+
+def _failure_reason(error, job):
+    """Why a transfer stopped, without the local path a file error carries."""
+    if isinstance(error, OSError) and error.filename is not None:
+        return error.strerror or type(error).__name__
+    return _scrub(str(error), job) or type(error).__name__
 
 
 def _check_url(url, what="url"):
@@ -705,40 +718,13 @@ def register(routes, web, cross_origin_denial=None):
     # Bare-name imports: the registry's network rule matches the DOTTED module
     # spelling of the session class (see civitai_proxy.register).
     from aiohttp import ClientSession, TCPConnector
-    from aiohttp.abc import AbstractResolver
-    from aiohttp.resolver import ThreadedResolver
     from yarl import URL
-
-    class _PublicOnlyResolver(AbstractResolver):
-        """Refuses to hand the connector a non-public address.
-
-        ``_host_is_public`` checks a name before each hop, but the connection
-        then resolves the name AGAIN, and a hostile DNS server can answer the
-        two lookups differently. Filtering inside the resolver the connector
-        itself uses closes that gap: the address that was checked is the
-        address that is dialed.
-        """
-
-        def __init__(self):
-            self._inner = ThreadedResolver()
-
-        async def resolve(self, host, port=0, family=AF_INET):
-            infos = await self._inner.resolve(host, port, family)
-            for info in infos:
-                if not _ip_is_public(info["host"]):
-                    raise OSError(
-                        "refusing to reach {}: it resolves to a non-public address".format(host)
-                    )
-            return infos
-
-        async def close(self):
-            await self._inner.close()
 
     def _session():
         # No total timeout: a multi-GB model legitimately takes a long time. A
         # stalled socket is what gets cut off.
         timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_connect=30, sock_read=120)
-        connector = TCPConnector(resolver=_PublicOnlyResolver(), limit=4)
+        connector = TCPConnector(resolver=_ssrf._public_only_resolver(_ip_is_public), limit=4)
         return ClientSession(timeout=timeout, connector=connector)
 
     def _error(refusal):
@@ -1002,7 +988,7 @@ def register(routes, web, cross_origin_denial=None):
                 "transfer_failed",
                 "the download failed: {}. Any partial file was kept, so asking "
                 "again resumes it where the host allows.".format(
-                    _scrub(str(error), job) or type(error).__name__
+                    _failure_reason(error, job)
                 ),
             )
 

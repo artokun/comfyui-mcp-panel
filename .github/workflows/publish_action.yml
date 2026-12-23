@@ -125,8 +125,8 @@ jobs:
 
       # Never publish a version the registry's YARA scan will flag. The rule
       # SUSP_SVG_Onload_Onerror fires on "svg" + ("onload"|"onerror") co-occurring
-      # in any file (nocase). Flagged every release 0.1.0→0.6.1. Fix: use
-      # addEventListener("load"/"error") and keep onload/onerror tokens out of code+comments.
+      # in any file (nocase). Flagged every release 0.1.0→0.6.1. Files we accept are listed
+      # by name in SVG_ACCEPTED, the same as in ci.yml. Don't reword a name to avoid a match.
       # ONE enumeration of the published archive, BOTH YARA parity rules.
       #
       # They were two steps with two different file sets, and that duplication is what
@@ -164,6 +164,15 @@ jobs:
               print("::error file=.comfyignore::CHANGELOG.md must stay .comfyignore'd — its prose quotes exec-call literals the registry YARA scan flags.")
               sys.exit(1)
 
+          # The files we accept for this rule, with the exact number of matches. Any other
+          # file or number fails. Give the reason here and in docs/registry-scan-exception.md.
+          SVG_ACCEPTED = {
+              # Draws its own icons as SVG, and reads ComfyUI's "executionError" store and
+              # its "lastExecutionError" field. Those names contain "onError".
+              "web/js/comfyui-mcp-panel.js": 7,
+              # Old release notes that mention both words. The file is text and never runs.
+              "web/changelog.json": 2,
+          }
           EXEC = re.compile(r"subprocess\.(?:Popen|run|call|check_output|check_call)\s*\(|os\.system\s*\(")
           archive = [p for p in tracked if p and shipped(p)]
           bad = []
@@ -173,8 +182,9 @@ jobs:
               except OSError:
                   continue  # unreadable; nothing to assert
               low = raw.lower()
-              if "svg" in low and ("onload" in low or "onerror" in low):
-                  bad.append((p, "SUSP_SVG_Onload_Onerror (svg + onload/onerror in one shipped file) — use addEventListener('load'/'error') and drop literal onload/onerror tokens"))
+              hits = low.count("onload") + low.count("onerror") if "svg" in low else 0
+              if hits != SVG_ACCEPTED.get(p, 0):
+                  bad.append((p, f"SUSP_SVG_Onload_Onerror (svg + onload/onerror in one shipped file): {hits} here, {SVG_ACCEPTED.get(p, 0)} accepted"))
               if EXEC.search(raw):
                   bad.append((p, "process-spawn call literal — the registry YARA scan ($subprocess_popen_direct et al.) flags this in ANY shipped file, prose included"))
 
@@ -190,9 +200,10 @@ jobs:
       # every one of them (#1886). The replica scans the published archive (git-tracked
       # minus .comfyignore), never the repo: tests and scripts still contain every
       # trigger, and a repo-wide read would have called the clean 0.15.113 dirty.
-      # Ratcheted to ZERO. This number must never go up.
+      # Only the matches listed by file, reason and exact count in the script's EXCEPTIONS
+      # pass; anything else stops the publish. See the same step in ci.yml.
       - name: Security scan (Comfy Registry parity — network rules)
-        run: node scripts/check-registry-yara.mjs --allow 0
+        run: node scripts/check-registry-yara.mjs
 
       # 0.6.2 proved the scanner also matches call-shaped literals in shipped
       # markdown PROSE (CHANGELOG.md quoting the removed spawn call → flagged,

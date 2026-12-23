@@ -82,7 +82,7 @@ def _build_app():
     app.router.add_get("/api/v1/models", mock_models)
 
     async def mock_cdn(request):
-        return web.Response(body=request.path.encode(), content_type="image/jpeg")
+        return web.Response(body=b"\xff\xd8\xff" + request.path.encode(), content_type="image/jpeg")
 
     app.router.add_get("/cdn/acct/{tail:.*}", mock_cdn)
     return app
@@ -192,6 +192,8 @@ class ApiPassthrough(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["source"], cp._PROXY_SOURCE)
         self.assertIs(body["retryable"], True)
         self.assertIn("could not reach CivitAI", body["error"])
+        # Which address was tried goes to ComfyUI's log, not to the caller.
+        self.assertNotIn("127.0.0.1", body["error"])
 
     # --- where redaction lives, pinned on purpose ----------------------------
 
@@ -256,7 +258,7 @@ class MediaRoute(unittest.IsolatedAsyncioTestCase):
                 params={"uuid": "u-1", "transform": "width=450", "ext": "jpeg"},
             )
             self.assertEqual(resp.status, 200)
-            self.assertEqual(await resp.text(), "/cdn/acct/u-1/width=450/x.jpeg")
+            self.assertEqual(await resp.read(), b"\xff\xd8\xff/cdn/acct/u-1/width=450/x.jpeg")
         finally:
             cp._CDN_BASE = orig
             await client.close()

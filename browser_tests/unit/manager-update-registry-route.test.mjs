@@ -218,6 +218,12 @@ test("resolveInstalledUpdateTarget carries the Manager id and the install kind",
   assert.deepEqual(resolveInstalledUpdateTarget(NIGHTLY_PACK, INSTALLED), {
     id: "comfyui-wanvideowrapper",
     installKind: "git",
+    registryId: "comfyui-wanvideowrapper",
+  });
+  // Manager knows no registry id for this one.
+  assert.deepEqual(resolveInstalledUpdateTarget(UNLISTED_PACK, INSTALLED), {
+    id: "my-private-nodes",
+    installKind: "git",
   });
   assert.equal(resolveInstalledUpdateTarget("not-installed", INSTALLED), null);
 });
@@ -250,13 +256,25 @@ test("updateVersionForInstalled: nothing else is re-routed", () => {
   // "latest" (and the default) already select the registry branch.
   assert.deepEqual(updateVersionForInstalled("latest", registry), { version: "latest", rerouted: false });
   assert.deepEqual(updateVersionForInstalled(undefined, registry), { version: "latest", rerouted: false });
-  assert.deepEqual(updateVersionForInstalled("latest", git), { version: "latest", rerouted: false });
+  // Manager looks "nightly" up among the registry's packs, where this one is not.
+  const unlisted = resolveInstalledUpdateTarget(UNLISTED_PACK, INSTALLED);
+  assert.deepEqual(updateVersionForInstalled("latest", unlisted), { version: "latest", rerouted: false });
   // No evidence about the install → the caller's word stands.
   assert.deepEqual(updateVersionForInstalled("nightly", { id: "pack", installKind: "unknown" }), {
     version: "nightly",
     rerouted: false,
   });
   assert.deepEqual(updateVersionForInstalled("nightly", undefined), { version: "nightly", rerouted: false });
+});
+
+test("updateVersionForInstalled: latest on a git checkout is a git pull, and says so", () => {
+  const git = resolveInstalledUpdateTarget(NIGHTLY_PACK, INSTALLED);
+  for (const requested of ["latest", undefined]) {
+    const route = updateVersionForInstalled(requested, git);
+    assert.equal(route.version, "nightly");
+    assert.equal(route.rerouted, true);
+    assert.match(route.note, /is a git checkout, so its update is a git pull/);
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -288,6 +306,24 @@ for (const [dialect, route] of [
     assert.equal(result.install_kind, "registry");
     assert.match(result.note, /NOTE: "comfyui-h3-prompt-creator" is a Comfy Registry install/);
     assert.match(result.note, /NOT as the requested "nightly"/);
+  });
+
+  test(`${dialect}: the default update of a git checkout is a git update (the panel's own Update button)`, async () => {
+    const manager = fakeManager();
+    const update = buildGraphUpdateNode({ dialect, manager });
+
+    const result = await update({ id: NIGHTLY_PACK });
+
+    assert.deepEqual(manager.requests, [{
+      route,
+      nodeName: "comfyui-wanvideowrapper",
+      nodeVer: "nightly",
+      action: "update-git",
+      result: true,
+    }]);
+    assert.equal(result.version, "nightly");
+    assert.equal(result.requested_version, "latest");
+    assert.equal(result.install_kind, "git");
   });
 
   test(`${dialect}: 'nightly' on a git checkout is still a git update`, async () => {

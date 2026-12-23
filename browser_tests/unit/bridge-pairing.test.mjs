@@ -19,6 +19,7 @@ import {
   createBridgeSecretGate,
   extractPairingFromHash,
   normalizePairingCode,
+  pageNeedsPairing,
   pairingCardView,
   prepareBridgeProof,
   PAIRING_STORAGE_KEY,
@@ -258,4 +259,14 @@ test("a bridge that wants a proof is dialled only on the port inside its signed 
   assert.equal(at("&proof=1"), null);
   assert.equal(at("&proof=1&local=9199%40evil.example"), null);
   assert.equal(at(""), "ws://127.0.0.1:6666/?token=k");
+});
+
+test("the app must open the page paired only on another computer's https page without a good code", () => {
+  const remote = { protocol: "https:", hostname: "abc123-8188.proxy.runpod.net" };
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: false }), true);
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: true, refusal: "bad_sig" }), true);
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: true, refusal: null }), false);
+  for (const hostname of ["127.0.0.1", "localhost", "[::1]"]) {
+    for (const protocol of ["http:", "https:"]) assert.equal(pageNeedsPairing({ protocol, hostname, hasKey: false }), false);
+  }
 });

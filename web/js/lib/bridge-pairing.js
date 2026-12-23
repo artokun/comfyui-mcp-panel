@@ -192,6 +192,16 @@ export function pairingCardView({ protocol, hasKey, refusal } = {}) {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
+/**
+ * Whether the chat can't connect by itself here, because this https page of another
+ * computer holds no pairing code, or one that was just refused. The app's Open ComfyUI
+ * button opens the page paired.
+ */
+export function pageNeedsPairing({ protocol, hostname, hasKey, refusal } = {}) {
+  if (protocol !== "https:" || LOOPBACK_HOSTS.has(String(hostname).toLowerCase())) return false;
+  return !hasKey || refusal === "bad_sig";
+}
+
 function parse(url) {
   try {
     return new URL(url);

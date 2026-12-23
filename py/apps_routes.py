@@ -38,12 +38,18 @@ import re
 import uuid as uuid_module
 from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
 
+try:
+    from . import media_bytes as _media_bytes
+except ImportError:  # loaded by file path in the unit tests
+    import media_bytes as _media_bytes
+
 logger = logging.getLogger(__name__)
 
 # Caps: prompt.json can legitimately hold embedded images (base64) so it's
 # roomier than a pure-graph file; thumbnails are served back to browsers.
 _MAX_JSON_BYTES = 16 * 1024 * 1024
 _MAX_THUMB_BYTES = 5 * 1024 * 1024
+_THUMB_TYPE_ERROR = "the thumbnail must be a {} image".format(_media_bytes.IMAGE_NAMES)
 _MAX_NAME = 120
 _MAX_DESC = 4000
 
@@ -230,7 +236,7 @@ def _apply_patch(prompt: dict, values: dict) -> dict:
 
 
 def _self_base_url() -> str:
-    """Loopback base URL for self-calls (/prompt, /history). ComfyUI's
+    """Base URL of this same ComfyUI, for handing it a prompt. ComfyUI's
     PromptServer knows its own address/port; prefer 127.0.0.1 for wildcard
     binds. No TLS handling — a TLS-fronted ComfyUI still serves plain HTTP on
     its own socket."""
@@ -248,22 +254,63 @@ def _self_base_url() -> str:
 
 
 async def _self_post_json(session, path: str, payload: dict):
-    async with session.post(_self_base_url() + path, json=payload) as resp:
+    # Only ever this ComfyUI: the address comes from the server object, and a
+    # redirect to anywhere else is not followed.
+    async with session.post(_self_base_url() + path, json=payload, allow_redirects=False) as resp:
         body = await resp.json(content_type=None)
         return resp.status, body
 
 
-async def _self_get_json(session, path: str):
-    async with session.get(_self_base_url() + path) as resp:
-        body = await resp.json(content_type=None)
-        return resp.status, body
+def _run_state(prompt_id):
+    """``(status, history entry or None)`` of a prompt, read from this ComfyUI's own
+    queue object. The same data ``/queue`` and ``/history`` serve, without a request."""
+    from server import PromptServer  # type: ignore
+
+    queue = PromptServer.instance.prompt_queue
+    # Queue before history: a prompt that finishes in between is then found in the
+    # history rather than missed in both.
+    running, pending = queue.get_current_queue()
+    entry = queue.get_history(prompt_id=prompt_id).get(prompt_id)
+    if entry is not None:
+        return "done", entry
+    if any(item[1] == prompt_id for item in running):
+        return "running", None
+    if any(item[1] == prompt_id for item in pending):
+        return "pending", None
+    return "unknown", None
 
 
-def register(routes, web):
-    """Register the Apps routes on ``PromptServer.instance.routes``."""
+def register(routes, web, cross_origin_denial=None):
+    """Register the Apps routes on ``PromptServer.instance.routes``.
+
+    ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
+    the request; ``None`` lets it through)."""
+
+    def _refused(request):
+        if cross_origin_denial is not None and cross_origin_denial(request) is not None:
+            return web.json_response(
+                {"error": "Refused: this route only answers the ComfyUI page it was served from. "
+                          "Behind a reverse proxy, pass the Host header through "
+                          "(nginx: proxy_set_header Host $http_host;)",
+                 "code": "cross_origin_denied"},
+                status=403,
+            )
+        return None
+
+    def _failed(action, status):
+        """A disk or parse failure. The details name paths on this machine, so
+        they go to ComfyUI's log and the caller gets a plain sentence."""
+        logger.warning("could not %s an app bundle", action, exc_info=True)
+        return web.json_response(
+            {"error": "could not {} this app; ComfyUI's log has the details".format(action)},
+            status=status,
+        )
 
     @routes.get("/comfyui_mcp_panel/apps")
-    async def _list_apps(_request):
+    async def _list_apps(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         def _scan():
             root = _apps_root()
             if not os.path.isdir(root):
@@ -285,10 +332,15 @@ def register(routes, web):
 
     @routes.post("/comfyui_mcp_panel/apps")
     async def _create_app(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             body = await request.json()
         except Exception:
             return web.json_response({"error": "invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "the body must be an object"}, status=400)
         try:
             manifest = _sanitize_manifest(body.get("manifest"))
             prompt = _validate_prompt_json(body.get("prompt"))
@@ -316,6 +368,8 @@ def register(routes, web):
                 return web.json_response({"error": "thumbnail_b64 is not valid base64"}, status=400)
             if len(thumb_bytes) > _MAX_THUMB_BYTES:
                 return web.json_response({"error": "thumbnail too large"}, status=400)
+            if _media_bytes.image_type(thumb_bytes) is None:
+                return web.json_response({"error": _THUMB_TYPE_ERROR}, status=400)
 
         def _write():
             root = _apps_root()
@@ -349,12 +403,15 @@ def register(routes, web):
             await asyncio.to_thread(_write)
         except FileExistsError:
             return web.json_response({"error": "app id already exists"}, status=409)
-        except (ValueError, OSError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+        except (ValueError, OSError):
+            return _failed("save", 400)
         return web.json_response({"ok": True, "id": manifest["id"]})
 
     @routes.get("/comfyui_mcp_panel/apps/{id}")
     async def _get_app(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -368,8 +425,8 @@ def register(routes, web):
 
         try:
             data = await asyncio.to_thread(_read)
-        except Exception as exc:
-            return web.json_response({"error": "unreadable bundle: {}".format(exc)}, status=500)
+        except Exception:
+            return _failed("read", 500)
         if data is None:
             return web.json_response({"error": "not found"}, status=404)
         return web.json_response(data)
@@ -378,6 +435,9 @@ def register(routes, web):
     async def _get_bundle(request):
         """The full bundle for publish/import round-trips: manifest + prompt +
         workflow (when not hidden) + thumbnail as base64."""
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -402,14 +462,17 @@ def register(routes, web):
 
         try:
             data = await asyncio.to_thread(_read_bundle)
-        except Exception as exc:
-            return web.json_response({"error": "unreadable bundle: {}".format(exc)}, status=500)
+        except Exception:
+            return _failed("read", 500)
         if data is None:
             return web.json_response({"error": "not found"}, status=404)
         return web.json_response(data)
 
     @routes.put("/comfyui_mcp_panel/apps/{id}")
     async def _update_app(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -418,8 +481,29 @@ def register(routes, web):
             body = await request.json()
         except Exception:
             return web.json_response({"error": "invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "the body must be an object"}, status=400)
         try:
             patch = _sanitize_manifest(body.get("manifest") or {}, for_update=True)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        # The caller's own mistakes are answered in words. Anything that goes wrong
+        # after this is a problem with the files on this machine.
+        prompt = body.get("prompt")
+        thumb = None
+        try:
+            if isinstance(prompt, dict):
+                _validate_prompt_json(prompt)
+            thumb_b64 = body.get("thumbnail_b64")
+            if isinstance(thumb_b64, str) and thumb_b64:
+                import base64
+
+                thumb = base64.b64decode(thumb_b64, validate=True)
+                if len(thumb) > _MAX_THUMB_BYTES:
+                    raise ValueError("thumbnail too large")
+                if _media_bytes.image_type(thumb) is None:
+                    raise ValueError(_THUMB_TYPE_ERROR)
         except ValueError as exc:
             return web.json_response({"error": str(exc)}, status=400)
 
@@ -438,20 +522,13 @@ def register(routes, web):
                 os.remove(wf_path)
             if not manifest.get("hideWorkflow") and isinstance(body.get("workflow"), dict):
                 _atomic_write(wf_path, json.dumps(body["workflow"]).encode("utf-8"))
-            if isinstance(body.get("prompt"), dict):
-                _validate_prompt_json(body["prompt"])
+            if isinstance(prompt, dict):
                 _atomic_write(
                     os.path.join(bdir, "prompt.json"),
-                    json.dumps(body["prompt"]).encode("utf-8"),
+                    json.dumps(prompt).encode("utf-8"),
                 )
-            thumb_b64 = body.get("thumbnail_b64")
-            if isinstance(thumb_b64, str) and thumb_b64:
-                import base64
-
-                raw = base64.b64decode(thumb_b64, validate=True)
-                if len(raw) > _MAX_THUMB_BYTES:
-                    raise ValueError("thumbnail too large")
-                _atomic_write(os.path.join(bdir, "thumbnail.png"), raw)
+            if thumb is not None:
+                _atomic_write(os.path.join(bdir, "thumbnail.png"), thumb)
             _atomic_write(
                 os.path.join(bdir, "manifest.json"),
                 json.dumps(manifest, indent=1).encode("utf-8"),
@@ -460,14 +537,17 @@ def register(routes, web):
 
         try:
             data = await asyncio.to_thread(_apply)
-        except (ValueError, OSError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+        except (ValueError, OSError):
+            return _failed("update", 400)
         if data is None:
             return web.json_response({"error": "not found"}, status=404)
         return web.json_response(data)
 
     @routes.delete("/comfyui_mcp_panel/apps/{id}")
     async def _delete_app(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -481,13 +561,19 @@ def register(routes, web):
             shutil.rmtree(bdir)
             return True
 
-        removed = await asyncio.to_thread(_remove)
+        try:
+            removed = await asyncio.to_thread(_remove)
+        except OSError:
+            return _failed("delete", 500)
         if not removed:
             return web.json_response({"error": "not found"}, status=404)
         return web.json_response({"ok": True})
 
     @routes.get("/comfyui_mcp_panel/apps/{id}/thumbnail")
     async def _get_thumbnail(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -495,10 +581,25 @@ def register(routes, web):
         path = os.path.join(bdir, "thumbnail.png")
         if not os.path.isfile(path):
             return web.json_response({"error": "not found"}, status=404)
-        return web.FileResponse(path)
+
+        def _read():
+            with open(path, "rb") as handle:
+                return handle.read(_MAX_THUMB_BYTES + 1)
+
+        try:
+            data = await asyncio.to_thread(_read)
+        except OSError:
+            return web.json_response({"error": "could not read the thumbnail"}, status=500)
+        kind = _media_bytes.image_type(data)
+        if kind is None or len(data) > _MAX_THUMB_BYTES:
+            return web.json_response({"error": _THUMB_TYPE_ERROR}, status=415)
+        return web.Response(body=data, content_type=kind, headers=_media_bytes.NOSNIFF)
 
     @routes.post("/comfyui_mcp_panel/apps/{id}/run")
     async def _run_app(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -507,6 +608,8 @@ def register(routes, web):
             body = await request.json()
         except Exception:
             return web.json_response({"error": "invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "the body must be an object"}, status=400)
         values = body.get("values") or {}
         if not isinstance(values, dict):
             return web.json_response({"error": "values must be an object"}, status=400)
@@ -518,7 +621,10 @@ def register(routes, web):
             with open(path, "r", encoding="utf-8") as fh:
                 return json.load(fh)
 
-        prompt = await asyncio.to_thread(_load_prompt)
+        try:
+            prompt = await asyncio.to_thread(_load_prompt)
+        except (ValueError, OSError):
+            return _failed("read", 500)
         if prompt is None:
             return web.json_response({"error": "app has no prompt snapshot"}, status=404)
         try:
@@ -548,6 +654,9 @@ def register(routes, web):
 
     @routes.get("/comfyui_mcp_panel/apps/{id}/runs/{prompt_id}")
     async def _run_status(request):
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         try:
             _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
@@ -556,27 +665,7 @@ def register(routes, web):
         if not re.match(r"^[0-9a-zA-Z-]+$", prompt_id or ""):
             return web.json_response({"error": "bad prompt id"}, status=400)
 
-        # Bare-name import: the registry's network rule matches the DOTTED module
-        # spelling of this class, not the class name itself. Importing the name
-        # directly keeps the shipped file clean and changes nothing at runtime.
-        from aiohttp import ClientSession
-
-        async with ClientSession() as session:
-            _q_status, queue = await _self_get_json(session, "/queue")
-            h_status, history = await _self_get_json(session, "/history/{}".format(prompt_id))
-
-        running = any(
-            item[1] == prompt_id for item in (queue.get("queue_running") or []) if isinstance(item, list) and len(item) > 1
-        )
-        pending = any(
-            item[1] == prompt_id for item in (queue.get("queue_pending") or []) if isinstance(item, list) and len(item) > 1
-        )
-        entry = None
-        if h_status == 200 and isinstance(history, dict):
-            entry = history.get(prompt_id)
-        status_str = (
-            "done" if entry is not None else ("running" if running else ("pending" if pending else "unknown"))
-        )
+        status_str, entry = await asyncio.to_thread(_run_state, prompt_id)
         outputs = {}
         if entry is not None:
             outputs = entry.get("outputs") or {}

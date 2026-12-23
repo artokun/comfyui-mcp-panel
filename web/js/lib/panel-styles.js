@@ -235,6 +235,7 @@ export const PANEL_CONTROLS_CSS = `
    rules set display, which beats the UA [hidden] rule, so re-assert it. */
 .cmcp-pair-card { display: flex; flex-direction: column; gap: 0.375rem; }
 .cmcp-pair-card[hidden], .cmcp-pair-row[hidden] { display: none; }
+.cmcp-pair-terminal { color: var(--cmcp-muted); line-height: 1.4; }
 .cmcp-pair-title { font-weight: 600; font-size: var(--cmcp-fs); }
 .cmcp-pair-body { color: var(--cmcp-muted); line-height: 1.4; }
 .cmcp-pair-row { display: flex; gap: 0.375rem; align-items: stretch; }
@@ -248,14 +249,15 @@ export const PANEL_CONTROLS_CSS = `
 }
 .cmcp-pair-card--prominent .cmcp-pair-title { font-size: calc(var(--cmcp-fs) * 1.15); }
 .cmcp-pair-card--prominent .cmcp-pair-body { color: var(--cmcp-ink); }
+/* The app's own button is the first way; the code is for people who used a terminal. */
+.cmcp-pair-card--prominent .cmcp-pair-terminal {
+  border-top: 1px solid var(--cmcp-line); padding-top: 0.5rem;
+}
 /* Stacked, so the field keeps the full width of a narrow sidebar: side by side, the
    button left room for one word of the placeholder. */
 .cmcp-pair-card--prominent .cmcp-pair-row { flex-direction: column; }
-.cmcp-pair-card--prominent .cmcp-input { font-size: 1rem; padding: 0.5rem 0.625rem; width: 100%; }
-.cmcp-settings-body .cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn {
-  font-size: 1rem; padding: 0.5rem 0.875rem; width: 100%; justify-content: center;
-  color: #fff; background: var(--cmcp-blue-solid); border-color: transparent; font-weight: 600;
-}
+.cmcp-pair-card--prominent .cmcp-input { width: 100%; }
+.cmcp-settings-body .cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn { width: 100%; justify-content: center; }
 
 /* Conversations */
 .cmcp-history-pop:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }

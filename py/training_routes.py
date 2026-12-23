@@ -25,13 +25,18 @@ import pathlib
 import stat as stat_module
 from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
 
+try:
+    from . import media_bytes as _media_bytes
+except ImportError:  # loaded by file path in the unit tests
+    import media_bytes as _media_bytes
+
 logger = logging.getLogger(__name__)
 
 # Formats the trainer accepts (mirrors train_prepare_dataset's IMAGE_EXTS) —
 # drives the output picker so every selectable image can actually be staged.
 _PICK_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 # Anything the /file route may serve (training samples, previews).
-_SERVE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
+_SERVE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 _TYPE_DIRS = {
     "output": "get_output_directory",
@@ -124,72 +129,139 @@ def _newest_outputs(root: str, pattern: str, limit: int) -> list:
     return [item for _mtime, _i, item in sorted(heap, key=lambda x: -x[0])]
 
 
-def register(routes, web, cross_origin_denial=None):
+# More than the picker can select; a bound on the work one request may ask for.
+_MAX_REFS = 2000
+
+
+def _plain_relative(rel):
+    """Whether ``rel`` names something below a folder by its text alone.
+
+    Decided BEFORE the filesystem sees the path. On Windows, merely resolving
+    ``\\\\host\\share`` makes the machine connect to that host and offer the user's
+    login, so a containment check made after ``realpath`` comes too late."""
+    if "\0" in rel or rel.startswith(("/", "\\")) or os.path.splitdrive(rel)[0]:
+        return False
+    return ".." not in rel.replace("\\", "/").split("/")
+
+
+def _lexically_inside(path, roots):
+    """Whether ``path`` is written as a path below one of ``roots``. Text only,
+    for the same reason as ``_plain_relative``."""
+    if "\0" in path:
+        return False
+    norm = os.path.normcase(os.path.normpath(path))
+    return any(
+        norm.startswith(os.path.normcase(os.path.normpath(root)).rstrip(os.sep) + os.sep)
+        for root in roots
+    )
+
+
+def _resolve_ref(item):
+    """One image reference as ``{"path", ...}`` or ``{"error"}``."""
+    import folder_paths  # ComfyUI's own path registry (host-provided)
+
+    if not isinstance(item, dict):
+        return {"error": "not an object"}
+    filename = str(item.get("filename") or "").strip()
+    subfolder = str(item.get("subfolder") or "").strip()
+    typ = str(item.get("type") or "output").strip()
+    getter = _TYPE_DIRS.get(typ)
+    if not filename:
+        return {"error": "filename required"}
+    if getter is None:
+        return {"error": f"type must be one of {sorted(_TYPE_DIRS)}"}
+    if not _plain_relative(filename) or not _plain_relative(subfolder):
+        return {"error": f"escapes {typ} directory"}
+    rel = os.path.join(subfolder, filename) if subfolder else filename
+    root = os.path.realpath(getattr(folder_paths, getter)())
+    path = os.path.realpath(os.path.join(root, rel))
+    # Containment again on the resolved file: a symlink may lead out of the root.
+    if not path.startswith(root + os.sep):
+        return {"error": f"escapes {typ} directory: {rel}"}
+    if not os.path.isfile(path):
+        return {"error": f"not found: {rel}"}
+    return {"path": path, "filename": filename, "subfolder": subfolder or None, "type": typ}
+
+
+def _training_image(raw):
+    """``(path, None)`` for a servable training image, else ``(None, (error, status))``."""
+    configured = _training_roots()
+    roots = [os.path.realpath(r) for r in configured]
+    outside = (None, ("path is outside the training root", 403))
+    if not _lexically_inside(raw, configured + roots):
+        return outside
+    path = os.path.realpath(raw)
+    if not any(path.startswith(root + os.sep) for root in roots):
+        return outside
+    if os.path.splitext(path)[1].lower() not in _SERVE_EXTS:
+        return None, ("not an image file", 400)
+    if not os.path.isfile(path):
+        return None, ("not found", 404)
+    return path, None
+
+
+def _image_type_of(path):
+    """The image type a file's own first bytes show, or None."""
+    try:
+        with open(path, "rb") as handle:
+            return _media_bytes.image_type(handle.read(_media_bytes.HEAD_BYTES))
+    except OSError:
+        return None
+
+
+def register(routes, web, cross_origin_denial=None, private_denial=None):
     """Register the training-wizard routes on ``PromptServer.instance.routes``.
 
-    ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
-    the request; ``None`` lets it through)."""
+    Both arguments are the pack's own request checks (callables taking the
+    request; ``None`` lets it through). ``cross_origin_denial`` refuses another
+    site's page. ``private_denial`` also refuses a caller on another computer that
+    names no page. Neither is a login."""
+
+    def _refused(request, denial):
+        if denial is not None and denial(request) is not None:
+            return web.json_response({"error": "cross_origin_denied"}, status=403)
+        return None
 
     @routes.post("/comfyui_mcp_panel/training/resolve-paths")
     async def _resolve_paths(request):
-        # The reply holds full paths on this machine, which another site must not read.
-        if cross_origin_denial is not None and cross_origin_denial(request) is not None:
-            return web.json_response({"error": "cross_origin_denied"}, status=403)
+        # The reply holds full paths on this machine, which the trainer needs. They
+        # are for this ComfyUI's own page and local programs, as far as can be told.
+        refused = _refused(request, private_denial or cross_origin_denial)
+        if refused is not None:
+            return refused
         try:
             spec = await request.json()
         except Exception:
             return web.json_response({"error": "invalid JSON"}, status=400)
-        images = spec.get("images")
+        images = spec.get("images") if isinstance(spec, dict) else None
         if not isinstance(images, list) or not images:
             return web.json_response({"error": "images must be a non-empty list"}, status=400)
-
-        import folder_paths  # ComfyUI's own path registry (host-provided)
-
-        out = []
-        for item in images:
-            if not isinstance(item, dict):
-                out.append({"error": "not an object"})
-                continue
-            filename = str(item.get("filename") or "").strip()
-            subfolder = str(item.get("subfolder") or "").strip()
-            typ = str(item.get("type") or "output").strip()
-            getter = _TYPE_DIRS.get(typ)
-            if not filename:
-                out.append({"error": "filename required"})
-                continue
-            if getter is None:
-                out.append({"error": f"type must be one of {sorted(_TYPE_DIRS)}"})
-                continue
-            root = os.path.realpath(getattr(folder_paths, getter)())
-            rel = os.path.join(subfolder, filename) if subfolder else filename
-            path = os.path.realpath(os.path.join(root, rel))
-            # Containment: the resolved file must stay inside its root.
-            if path != root and not path.startswith(root + os.sep):
-                out.append({"error": f"escapes {typ} directory: {rel}"})
-                continue
-            if not os.path.isfile(path):
-                out.append({"error": f"not found: {rel}"})
-                continue
-            out.append({"path": path, "filename": filename, "subfolder": subfolder or None, "type": typ})
+        if len(images) > _MAX_REFS:
+            return web.json_response({"error": f"at most {_MAX_REFS} images per request"}, status=400)
+        out = await asyncio.to_thread(lambda: [_resolve_ref(item) for item in images])
         return web.json_response({"paths": out})
 
     @routes.get("/comfyui_mcp_panel/training/file")
     async def _training_file(request):
+        refused = _refused(request, cross_origin_denial)
+        if refused is not None:
+            return refused
         raw = (request.query.get("path") or "").strip()
         if not raw:
             return web.json_response({"error": "path required"}, status=400)
-        path = os.path.realpath(raw)
-        roots = [os.path.realpath(r) for r in _training_roots()]
-        if not any(path == root or path.startswith(root + os.sep) for root in roots):
-            return web.json_response({"error": "path is outside the training root"}, status=403)
-        if os.path.splitext(path)[1].lower() not in _SERVE_EXTS:
-            return web.json_response({"error": "not an image file"}, status=400)
-        if not os.path.isfile(path):
-            return web.json_response({"error": "not found"}, status=404)
-        return web.FileResponse(path)
+        path, problem = await asyncio.to_thread(_training_image, raw)
+        if problem is not None:
+            return web.json_response({"error": problem[0]}, status=problem[1])
+        kind = await asyncio.to_thread(_image_type_of, path)
+        if kind is None:
+            return web.json_response({"error": "not an image file"}, status=415)
+        return web.FileResponse(path, headers={"Content-Type": kind, **_media_bytes.NOSNIFF})
 
     @routes.get("/comfyui_mcp_panel/training/list-outputs")
     async def _list_outputs(request):
+        refused = _refused(request, cross_origin_denial)
+        if refused is not None:
+            return refused
         try:
             limit = int(request.query.get("limit", "60"))
         except ValueError:

@@ -8,7 +8,6 @@ const DYNAMIC_COMBO_V3 = "COMFY_DYNAMICCOMBO_V3";
 const DYNAMIC_WIDGET_MISSING_RE = /Dynamic widget doesn't exist on node/i;
 const GRAPH_TO_PROMPT_RECONCILE = Symbol.for("comfyui-mcp.graphToPromptDynamicReconcile");
 const DYNAMIC_COMBO_PRESERVE_CHILDREN = Symbol.for("comfyui-mcp.dynamicComboPreserveChildren");
-const rawApply = Reflect.apply;
 // A DynamicCombo option tree is a handful of levels deep (SaveVideo: format → codec →
 // encoding → crf). The bound exists so a self-referential definition cannot spin.
 const DYNAMIC_COMBO_MAX_DEPTH = 8;
@@ -992,7 +991,7 @@ export function installGraphToPromptDynamicReconcile(app) {
   if (!app || typeof app.graphToPrompt !== "function") return false;
   if (app[GRAPH_TO_PROMPT_RECONCILE]) return true;
   const graphToPromptFn = app.graphToPrompt;
-  const orig = (...args) => rawApply(graphToPromptFn, app, args);
+  const orig = (...args) => graphToPromptFn.call(app, ...args);
   app.graphToPrompt = function reconcileThenGraphToPrompt(graph, ...rest) {
     const target = graph ?? app.rootGraph ?? app.graph ?? null;
     prepareLiveDynamicWidgets(target);

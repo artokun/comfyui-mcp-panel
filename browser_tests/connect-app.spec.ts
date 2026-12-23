@@ -1,0 +1,189 @@
+/**
+ * Tier 1: Connect when no agent is running. It follows the desktop app's link, and
+ * downloads the app when nothing answers. Headless Chromium ignores the link, so a
+ * test that needs the app dispatches the blur the real one causes.
+ */
+import type { Page } from '@playwright/test'
+import { expect, test } from './fixtures/panelTest'
+import { routeWorktreeSource } from './fixtures/worktreeSource'
+
+const PORT = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:8188').port
+test.use({ launchOptions: { args: ['--host-resolver-rules=MAP comfy.test 127.0.0.1'] } })
+
+type Seen = { links: string[]; opened: string[] }
+
+async function fakeDesktop(page: Page, { app = false, popups = true } = {}) {
+  await page.addInitScript(
+    ({ app, popups }) => {
+      const seen: Seen = { links: [], opened: [] }
+      Object.assign(window, { __seen: seen })
+      window.open = ((url: string) => {
+        seen.opened.push(String(url))
+        return popups ? ({} as Window) : null
+      }) as typeof window.open
+      const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!
+      Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+        ...src,
+        set(url: string) {
+          if (!String(url).startsWith('comfyui-mcp:')) return src.set!.call(this, url)
+          seen.links.push(String(url))
+          if (app) setTimeout(() => window.dispatchEvent(new Event('blur')), 50)
+        }
+      })
+    },
+    { app, popups }
+  )
+  // Never reach a real agent on the machine running this.
+  await page.routeWebSocket(/:(919\d|9180)\b/, (ws) => ws.close())
+}
+const seen = (page: Page) => page.evaluate(() => (window as unknown as { __seen: Seen }).__seen)
+
+test.beforeEach(async ({ context }) => {
+  await routeWorktreeSource(context)
+})
+
+async function pressConnect(page: Page, panel: { openSidebar(): Promise<void> }) {
+  await panel.openSidebar()
+  await page.locator('.cmcp-root').getByRole('button', { name: 'Connect', exact: true }).first().click()
+}
+
+test('no app: downloads it, with a way to the other downloads', async ({ page, panel }) => {
+  await fakeDesktop(page)
+  await panel.goto()
+  await pressConnect(page, panel)
+  await expect(panel.root).toContainText('Downloading the ComfyUI MCP app', { timeout: 10_000 })
+  const { links, opened } = await seen(page)
+  expect(links).toEqual([`comfyui-mcp://start?url=${encodeURIComponent(new URL(page.url()).origin)}`])
+  expect(opened).toHaveLength(1)
+  expect(opened[0]).toContain('/releases/download/desktop-latest/ComfyUI-MCP-')
+  await expect(panel.root.getByRole('link', { name: 'Other downloads' })).toHaveAttribute('href', /desktop-latest$/)
+})
+
+test('a blocked window never says it is downloading', async ({ page, panel }) => {
+  await fakeDesktop(page, { popups: false })
+  await panel.goto()
+  await pressConnect(page, panel)
+  await expect(panel.root.getByRole('link', { name: 'Go to the downloads' })).toBeVisible({ timeout: 10_000 })
+  await expect(panel.root).not.toContainText('Downloading the ComfyUI MCP app')
+})
+
+test('app opened: the chat connects by itself once its agent answers', async ({ page, panel, mockBridge }) => {
+  await fakeDesktop(page, { app: true })
+  let up = false
+  await page.route('**/comfyui_mcp_panel/bridge_url*', (route) =>
+    route.fulfill({ json: { url: null, local_url: up ? mockBridge.url : null } })
+  )
+  await panel.goto()
+  await pressConnect(page, panel)
+  await expect(panel.root).toContainText('Finish in the ComfyUI MCP app')
+  await expect(panel.root.getByRole('link', { name: "Don't have the app? Download it" })).toBeVisible()
+  expect((await seen(page)).opened).toEqual([])
+  up = true
+  await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+  await expect(panel.root).not.toContainText('Finish in the ComfyUI MCP app')
+})
+
+test.describe('on a phone', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36' })
+  test('says to use a computer and follows no link', async ({ page, panel }) => {
+    await fakeDesktop(page)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect(panel.root).toContainText("doesn't run on this device", { timeout: 10_000 })
+    expect(await seen(page)).toEqual({ links: [], opened: [] })
+  })
+})
+
+test.describe('ComfyUI on another computer', () => {
+  test.use({ baseURL: `http://comfy.test:${PORT}` })
+  // The fixture fetches this from Node, which can't resolve the made-up name.
+  async function settingsFromHere(page: Page) {
+    await page.route(/\/api\/settings$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.fulfill({ json: {} })
+      const real = await route.fetch({ url: route.request().url().replace('comfy.test', '127.0.0.1') })
+      const json = Object.fromEntries(Object.entries(await real.json()).filter(([k]) => !k.startsWith('comfyui-mcp.')))
+      return route.fulfill({ json: { ...json, 'comfyui-mcp.autostartMcp': false } })
+    })
+  }
+
+  test("that computer's own agent doesn't stop the app from opening here", async ({ page, panel }) => {
+    await fakeDesktop(page, { app: true })
+    await settingsFromHere(page)
+    await page.route('**/comfyui_mcp_panel/status*', (route) =>
+      route.fulfill({ json: { running: true, bridge_url: 'ws://127.0.0.1:9199' } })
+    )
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect(panel.root).toContainText('Finish in the ComfyUI MCP app', { timeout: 10_000 })
+    expect((await seen(page)).links).toEqual([`comfyui-mcp://start?url=${encodeURIComponent(`http://comfy.test:${PORT}`)}`])
+  })
+
+  test('an agent already running on this computer is used, with no app', async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page)
+    await settingsFromHere(page)
+    await page.addInitScript((url) => {
+      const Real = window.WebSocket
+      window.WebSocket = new Proxy(Real, {
+        construct: (T, [to, ...rest]) => new T(/:9199\b/.test(String(to)) ? url : to, ...rest)
+      })
+    }, mockBridge.url)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    await page.waitForTimeout(3000)
+    expect(await seen(page)).toEqual({ links: [], opened: [] })
+  })
+})
+
+/** ComfyUI on another computer's https address, served by the ComfyUI under test. */
+test.describe('ComfyUI behind https on another computer', () => {
+  const ORIGIN = 'https://comfy.test'
+  test.use({ baseURL: ORIGIN })
+
+  async function open(page: Page, key?: string) {
+    await fakeDesktop(page, { app: true })
+    await page.route(`${ORIGIN}/**`, async (route) => {
+      const url = route.request().url()
+      const real = await route.fetch({ url: url.replace(ORIGIN, `http://127.0.0.1:${PORT}`) }).catch(() => null)
+      if (!real) return route.abort()
+      if (!/\/api\/settings$/.test(url) || route.request().method() !== 'GET') return route.fulfill({ response: real })
+      const json = Object.fromEntries(Object.entries(await real.json()).filter(([k]) => !k.startsWith('comfyui-mcp.')))
+      return route.fulfill({ json: { ...json, 'comfyui-mcp.autostartMcp': false } })
+    })
+    await page.route('**/comfyui_mcp_panel/status*', (route) => route.fulfill({ json: { running: false } }))
+    await page.route('**/comfyui_mcp_panel/bridge_url*', (route) => route.fulfill({ json: { url: null } }))
+    await page.route('**/comfyui_mcp_panel/launcher/**', (route) => route.fulfill({ status: 503, json: {} }))
+    if (key) await page.addInitScript((k) => localStorage.setItem('cmcp.bridgePairingKey', k), key)
+  }
+
+  test('not paired: says to press Open ComfyUI in the app', async ({ page, panel }) => {
+    await open(page)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect(panel.root).toContainText("When it's ready, press Open ComfyUI there.", { timeout: 15_000 })
+    await expect(panel.root).not.toContainText('connects by itself')
+  })
+
+  test('paired: says that the chat connects by itself', async ({ page, panel }) => {
+    await open(page, 'k'.repeat(43))
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect(panel.root).toContainText("The chat connects by itself when it's ready.", { timeout: 15_000 })
+    await expect(panel.root).not.toContainText('press Open ComfyUI there')
+  })
+
+  test("the pairing box puts the app's way first, then the terminal's code", async ({ page, panel }) => {
+    await open(page)
+    await page.route('**/comfyui_mcp_panel/bridge_url*', (route) =>
+      route.fulfill({ json: { url: 'wss://bridge.test/?token=t', sig: 'a'.repeat(64) } })
+    )
+    await panel.goto()
+    await pressConnect(page, panel)
+    const box = page.locator('.cmcp-pair-card--prominent')
+    await expect(box).toBeVisible({ timeout: 15_000 })
+    const text = (await box.innerText()).replace(/\s+/g, ' ')
+    expect(text).toMatch(/^In the ComfyUI MCP app, press Open ComfyUI\..*Started it in a terminal\? Paste the code it printed\./)
+    await expect(box.locator('input')).toBeVisible()
+    await expect(box.locator('input')).not.toBeFocused()
+  })
+})

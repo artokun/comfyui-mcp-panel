@@ -28,7 +28,14 @@ export function connectEntryPlan({
   advertisedLocalUrl,
   statusRunning,
   statusBridgeUrl,
+  unanswered,
 } = {}) {
+  // ComfyUI keeps the last advertised address after that agent has died, and a saved one
+  // can be older still. Once those have gone unanswered, a running agent wins.
+  const live = statusRunning === true
+    ? acceptableLoopbackBridgeUrl(statusBridgeUrl) || DEFAULT_BRIDGE_URL
+    : null;
+  if (live && unanswered) return { action: "connect", spawn: false, url: live, tryUrls: [live] };
   const pin = normalizeBridgeUrl(pinnedUrl);
   if (pin && !isDefaultBridgeUrl(pin)) {
     return { action: "connect", spawn: false, url: pin, tryUrls: [pin] };
@@ -37,8 +44,7 @@ export function connectEntryPlan({
   if (advertised) {
     return { action: "connect", spawn: false, url: advertised, tryUrls: [advertised] };
   }
-  if (statusRunning === true) {
-    const live = acceptableLoopbackBridgeUrl(statusBridgeUrl) || DEFAULT_BRIDGE_URL;
+  if (live) {
     return { action: "connect", spawn: false, url: live, tryUrls: [live] };
   }
   const tryUrls = defaultDialOrder();

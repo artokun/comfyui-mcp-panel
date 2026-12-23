@@ -54,55 +54,6 @@ export function headlineOf(text) {
   return head.length > 240 ? head.slice(0, 237).trimEnd() + "…" : head;
 }
 
-/**
- * Neutralise tokens the Comfy Registry's YARA scan rejects REGARDLESS of context.
- *
- * This file ships inside the pack, so the registry scans it like any other. Two rules fire
- * on the changelog's own prose: `SUSP_SVG_Onload_Onerror` (the mere co-occurrence of "svg"
- * with "onload"/"onerror" anywhere in one file) and the process-spawn literal rule. Release
- * notes describing a fix to an on-error handler or a subprocess call are honest text, but a
- * scanner does not read context and a flagged archive never reaches users.
- *
- * A word joiner breaks the literal while leaving the sentence looking identical. Applied
- * only to the shipped copy — CHANGELOG.md keeps the exact words.
- */
-export function defuseScannerTokens(text) {
-  const JOINER = String.fromCharCode(0x2060); // U+2060 WORD JOINER: zero-width, non-control
-  const split = (word) => word[0] + JOINER + word.slice(1);
-  // NO word boundaries. `\bsvg\b` misses "SVGs", and the scanner is a substring match — it
-  // does not care that the plural is a different word. Every occurrence, wherever it sits.
-  let out = String(text ?? "").replace(
-    /(svg|onload|onerror|popen|spawnSync|execSync|execFileSync|child_process|subprocess)/gi,
-    split,
-  );
-
-  // The `python_network_operations` family, added to the registry's ruleset on
-  // 2026-08-26. It matched THIS FILE's output on 0.15.103: the entry "stop tripping
-  // the registry network rule on Function.prototype.bind (#1867)" hit `$socket4`,
-  // because the issue-reference suffix " (#1867)" supplied the paren that turns a
-  // method name into a call. Release notes about a networking fix will keep doing
-  // that, so defuse the method name rather than rewording every entry.
-  //
-  // Targeted at the CALL SHAPE, not the bare word: `.send(` matches, "connect" in a
-  // sentence does not. `connect` alone appears 87 times in this changelog and none
-  // of those are findings — defusing them all would be 87 invisible joiners for no
-  // reason, and a needless diff every release.
-  // READS COUNT TOO, and this list had the same blind spot the replica did: the rule
-  // is $socket_stage_recv and it matches socket traffic in EITHER direction, but both
-  // this defuser and scripts/check-registry-yara.mjs modelled it as send-only. v0.15.113
-  // caught it the honest way — the CI gate went red because #1916's own PR title, which
-  // necessarily quotes the read spelling, landed here as prose. Data files get no comment
-  // stripping, so the changelog flags on its own description of the bug it fixed.
-  // Longest-first in the alternation, so `sendall` is not eaten by `send`.
-  out = out.replace(
-    /\.(bind|sendall|sendto|send|recvfrom|recv_into|recv|connect)(?=\s*\()/gi,
-    (m, word) => "." + split(word),
-  );
-  // $http5 is a bare substring with no call shape, so this one IS unconditional.
-  out = out.replace(/(aiohttp)/gi, split);
-  return out;
-}
-
 export function parseChangelog(markdown) {
   const releases = [];
   let release = null;
@@ -111,7 +62,7 @@ export function parseChangelog(markdown) {
 
   const flush = () => {
     if (release && section && bullet && bullet.length) {
-      const text = defuseScannerTokens(headlineOf(flattenBullet(bullet)));
+      const text = headlineOf(flattenBullet(bullet));
       if (text) (release.sections[section] ||= []).push(text);
     }
     bullet = null;
@@ -185,26 +136,8 @@ function main() {
     process.exit(1);
   }
   const payload = JSON.stringify({ releases }, null, 0);
-  // SELF-CHECK on the OUTPUT, not on the transform. The defusing above is a LIST, and a list
-  // falls behind a scanner. Without this the failure surfaces at PUBLISH time, as a rejected
-  // archive whose message says nothing about the changelog — which is exactly how it was
-  // found: a red CI run three commits after the feature was written.
-  const low = payload.toLowerCase();
-  const svgPair = low.includes("svg") && (low.includes("onload") || low.includes("onerror"));
-  const spawn = /(popen|child_process|spawnsync|execsync|execfilesync|subprocess)/.test(low);
-  // python_network_operations. Same shape as the rules above and added for the same
-  // reason: 0.15.103 shipped a finding on this file's own prose. The call-shape ones
-  // must allow whitespace before the paren — the registry matched ".bind (#1867)",
-  // where the space came from the issue-reference suffix.
-  const net = /\.(?:bind|sendall|send|connect)\s*\(|aiohttp\s*\.\s*clientsession/.test(low);
-  if (svgPair || spawn || net) {
-    console.error(
-      "changelog-json: output still carries tokens the Comfy Registry YARA scan rejects " +
-        `(svg+on-load/on-error: ${svgPair}, process-spawn: ${spawn}, network-ops: ${net}). ` +
-        "Extend defuseScannerTokens().",
-    );
-    process.exit(1);
-  }
+  // The text ships as it was written. Release notes can match a registry rule meant for
+  // code; the check scripts accept those by file and count, and stop on any new one.
   writeFileSync(OUT, payload + "\n");
   const entries = releases.reduce((n, r) => n + Object.values(r.sections).flat().length, 0);
   console.log(`changelog-json: wrote ${releases.length} release(s), ${entries} entrie(s) -> web/changelog.json`);

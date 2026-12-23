@@ -405,7 +405,7 @@ class OperatorOptIn(_RouteCase):
     """Off for anything that is not plainly local, until the operator says so."""
 
     async def test_local_caller_is_allowed_by_default(self):
-        cap = (md.capability(mock.Mock(remote="127.0.0.1", headers={})))
+        cap = (md.capability(mock.Mock(remote="127.0.0.1", headers={"Host": "127.0.0.1:8188"})))
         self.assertTrue(cap["enabled"])
         self.assertEqual(cap["api"], md.API_VERSION)
         self.assertEqual(cap["extensions"], [".safetensors", ".sft", ".gguf"])
@@ -430,6 +430,21 @@ class OperatorOptIn(_RouteCase):
                 )
                 self.assertEqual(resp.status, 403)
                 self.assertEqual((await resp.json())["code"], "opt_in_required")
+
+    async def test_a_page_that_points_its_domain_at_this_machine_needs_opt_in(self):
+        # DNS rebinding: loopback peer and matching Origin, but its own name as Host.
+        host = "evil.example:8188"
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/models/download", data=b"{}",
+            headers=dict(JSON, Host=host, Origin="http://" + host),
+        )
+        self.assertEqual((resp.status, (await resp.json())["code"]), (403, "opt_in_required"))
+
+    async def test_a_file_error_does_not_name_the_path(self):
+        job = {"_headers": {}}
+        error = PermissionError(13, "Permission denied", "/home/somebody/models/x.partial")
+        self.assertEqual(md._failure_reason(error, job), "Permission denied")
+        self.assertEqual(md._failure_reason(OSError("connection reset"), job), "connection reset")
 
     async def test_opt_in_enables_remote_callers_and_opt_out_disables_everyone(self):
         with mock.patch.object(md, "_listen_hosts", lambda: [ANY_V4]):

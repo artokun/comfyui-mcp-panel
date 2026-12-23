@@ -6,6 +6,7 @@
 // globals), so this extracts the REAL helper block + the shipped method and
 // evaluates them via `new Function`. The tests drive that function, not a copy.
 
+import { diagnosticsForRoot } from "../../web/js/lib/root-diagnostics.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -41,10 +42,12 @@ function realPromoteWidget(document, getGraphCtx, resolveNode, pressableWidgetHi
     "pressableWidgetHint",
     "findSubgraphOwner",
     "ensureLinkIdHeadroom",
+    "diagnosticsForRoot",
+    "app",
     `${helpersSrc}
      const executors = { ${methodMatch[0]} };
      return executors.graph_promote_widget;`,
-  )(document, getGraphCtx, resolveNode, pressableWidgetHint, findSubgraphOwnerFn, ensureLinkIdHeadroom);
+  )(document, getGraphCtx, resolveNode, pressableWidgetHint, findSubgraphOwnerFn, ensureLinkIdHeadroom, diagnosticsForRoot, {});
 }
 
 /** Pinia as getPiniaStore finds it: #vue-app → __vue_app__ → $pinia._s.get(id). */

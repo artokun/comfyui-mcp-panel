@@ -24,6 +24,20 @@ for (const typed of [false, true]) {
     )
     let greeted = false
     mockBridge.onFrame((frame) => { if (frame.type === 'hello') greeted = true })
+    // The panel ignores settings events for its first 2.5 s. On a slow machine this
+    // test's change came later than that, so the panel dialled the saved URL at once
+    // and there was no Connect button to press. Hold that moment until after the press.
+    await page.addInitScript(() => {
+      const w = window as unknown as { startupSettled: () => void }
+      const held: (() => void)[] = []
+      let settled = false
+      const later = window.setTimeout.bind(window)
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) =>
+        ms === 2500 && !settled && typeof fn === 'function'
+          ? later(() => { if (settled) fn(...args); else held.push(() => fn(...args)) }, ms)
+          : later(fn, ms, ...args)) as typeof window.setTimeout
+      w.startupSettled = () => { settled = true; held.splice(0).forEach((fn) => fn()) }
+    })
     await panel.goto()
     await page.evaluate(() => localStorage.removeItem('comfyui-mcp.panel.autoConnect'))
     await panel.openSidebar()
@@ -40,6 +54,7 @@ for (const typed of [false, true]) {
       await panel.bridgeUrlInput.fill(mockBridge.url)
     }
     await panel.connectButton.click()
+    await page.evaluate(() => (window as unknown as { startupSettled: () => void }).startupSettled())
     await expect.poll(() => greeted || unexpected.length > 0, { timeout: 10000 }).toBe(true)
     expect(unexpected).toEqual([])
     await panel.waitForStatus('connected')

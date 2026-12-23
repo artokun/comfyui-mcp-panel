@@ -52,12 +52,6 @@ import {
   stampPromptDispatchOptions,
 } from "./prompt-dispatch-correlation.js";
 
-// #1854 — the intrinsic captured ONCE at module load. Invoking through a
-// per-call property lookup on the function object would read an overrideable
-// own property, so a shadowed one could throw before the original ran; this
-// reads nothing off the target at call time.
-const rawApply = Reflect.apply;
-
 /**
  * #2268 — the scoped-run dispatcher stays installed on `api.fetchApi` to
  * refuse late duplicates. Every subsequent call, including a model list or the
@@ -2693,7 +2687,7 @@ function runFetchLayer(api, fallback) {
   if (existing?.api === api) return existing;
 
   const forward = typeof current === "function"
-    ? (...args) => rawApply(current, api, args)
+    ? (...args) => current.call(api, ...args)
     : fallback;
   // Missing means foreign. Closed scoped marks refuse late posts (null).
   // Closed full marks share one handler that restores the normal priority.
@@ -2820,8 +2814,7 @@ export async function dispatchScopedRun({
   // #630: every attempt must respect the CURRENT hook. Restoring the
   // entry-time fetch function can erase a concurrent run's protection.
   const entryFetchApi = typeof apiTarget?.fetchApi === "function" ? apiTarget.fetchApi : null;
-  // #1854 — invoked through Function.prototype.call; see configure-app-mode.js.
-  const origFetchApi = entryFetchApi ? (...a) => rawApply(entryFetchApi, apiTarget, a) : null;
+  const origFetchApi = entryFetchApi ? (...a) => entryFetchApi.call(apiTarget, ...a) : null;
   if (!origFetchApi) {
     return {
       outcome: "unverifiable",

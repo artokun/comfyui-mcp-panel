@@ -36,27 +36,22 @@ Env knobs:
 - ``COMFYUI_URL`` — the ComfyUI the agent targets (auto-detected otherwise).
 """
 
+import asyncio
 import base64
 import contextlib
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
 import sys
 
-# Bare-name imports on purpose. The registry's static scanner is a plain-text
-# matcher, so it flags the dotted module-attribute spellings of these two APIs —
-# and the short env-read helper, and subscript access on the env mapping —
-# wherever the characters appear, comments and docstrings included. The bare
-# names below bind the very same objects; behavior is unchanged.
-#
-# Keep it this way: read env vars only through `environ.get(...)`, and build the
-# probe through the bare `socket(...)` constructor. Restoring a dotted spelling
-# adds an informational finding, and one finding is enough to divert the release
-# from auto-approval into the (badly backed-up) manual-review queue. Same trap as
-# `_ANY_IPV4_HOST` below, and why `.comfyignore` withholds CHANGELOG.md.
+# These two come in by name because the registry's scan matches the dotted spellings.
+# docs/registry-scan-exception.md says so, and lists what else the scan reports here:
+# `_dsh_cli` below reads two variables with the dotted spelling. Don't reword code to
+# avoid a match. Accept it by name in scripts/check-registry-yara.mjs, with the reason.
 from os import environ
-from socket import AF_INET, SOCK_STREAM, socket
+from socket import AF_INET, SOCK_STREAM, gethostname, socket
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
@@ -109,6 +104,12 @@ _ADVERTISED_BRIDGE_URL = None
 # the browser's first dial; accepted now so an orchestrator that starts
 # sending it (mcp#2030) is followed instead of a compiled default.
 _ADVERTISED_LOCAL_URL = None
+# The port of the last local URL advertised FROM THIS MACHINE, the only one the
+# server itself connects to. A caller elsewhere may still advertise a local URL (an
+# orchestrator on a laptop driving a remote pod does, for the browser on that
+# laptop), but it means the caller's loopback, not ours. Probing it here would
+# let anyone who can reach this route choose a local port for us to connect to.
+_PROBE_PORT = None
 # Pairing proof for _ADVERTISED_BRIDGE_URL: HMAC-SHA256(K, "cmcp-bridge-v1\n" + url)
 # where K is the per-pod pairing key the user carried to the BROWSER (pairing
 # link fragment or pasted code). This pack never sees K, so it cannot verify the
@@ -230,9 +231,14 @@ def _read_launcher_config():
 #  * `X-Forwarded-Host` is deliberately NOT consulted. It is a request header,
 #    and under `--enable-cors-header` a foreign page could get a preflight for
 #    it approved and then name itself — trusting it would hand the attacker the
-#    answer key. The cost is that a proxy which rewrites `Host` to an internal
-#    name gets 403s here; the launcher only ever exists on the ComfyUI machine,
-#    so that deployment loses a route it could not have used anyway.
+#    answer key.
+#
+#  * `Sec-Fetch-Site: same-origin` IS accepted in place of a matching Host. It is
+#    the browser's own verdict: page script can never set a `Sec-` header, not
+#    even with a preflight approved. It keeps the panel working behind a proxy
+#    that rewrites `Host` to an internal name. Browsers send it only to HTTPS and
+#    localhost addresses, so a plain-HTTP proxy must still pass `Host` through
+#    (nginx: `proxy_set_header Host $http_host;`).
 #
 #  * A non-http(s) origin is refused, including the literal `null` a sandboxed
 #    iframe or a `data:` document sends. `null` is not this origin; it is "no
@@ -261,7 +267,9 @@ def _read_launcher_config():
 _BROWSER_ORIGIN_SCHEMES = ("http", "https")
 _CROSS_ORIGIN_REASON = "cross_origin_denied"
 _CROSS_ORIGIN_MESSAGE = (
-    "Refused: this endpoint only answers the ComfyUI page it was served from."
+    "Refused: this endpoint only answers the ComfyUI page it was served from. "
+    "Behind a reverse proxy, pass the Host header through "
+    "(nginx: proxy_set_header Host $http_host;)"
 )
 
 
@@ -303,16 +311,97 @@ def _cross_origin_denial(request):
     if declared is None:
         declared = headers.get("Referer")
     if declared is None:
-        # No browser origin declared at all: not a cross-site page.
+        # No browser origin declared. A browser that says the page is another
+        # site's, or another port or subdomain's ("same-site"), is believed;
+        # otherwise this is not a page at all.
+        if (headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site"):
+            return _CROSS_ORIGIN_REASON
         return None
     scheme = declared.split("://", 1)[0].strip().lower() if "://" in declared else ""
     if scheme not in _BROWSER_ORIGIN_SCHEMES:
         # Covers the literal "null" and extension/data origins.
         return _CROSS_ORIGIN_REASON
+    if (headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin":
+        return None
     served = _request_authority(headers.get("Host"))
     if not served or _request_authority(declared) != served:
         return _CROSS_ORIGIN_REASON
     return None
+
+
+# A reverse proxy or tunnel on this machine connects FROM loopback on behalf of
+# somebody else, and these headers are how it says so.
+_FORWARDING_HEADERS = (
+    "X-Forwarded-For",
+    "Forwarded",
+    "X-Real-IP",
+    "X-Forwarded-Host",
+    "X-Forwarded-Proto",
+    "Via",
+    "CF-Connecting-IP",
+)
+
+
+def _socket_ip(request, name):
+    """One end of the request's TCP connection as an address, or ``None``."""
+    transport = getattr(request, "transport", None)
+    info = transport.get_extra_info(name) if transport is not None else None
+    if not isinstance(info, (tuple, list)) or not info:
+        return None
+    try:
+        ip = ipaddress.ip_address(str(info[0]).split("%", 1)[0])
+    except ValueError:
+        return None
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
+def _same_machine(request):
+    """True only when everything observable says the caller runs on this computer.
+
+    Used where the answer is only meaningful, or only safe, on this computer. The
+    peer must be loopback, or have the very address it connected to. No proxy may
+    have forwarded the request. The Host must be localhost, an IP address or this
+    computer's name: a web page that points its own domain at 127.0.0.1 (DNS
+    rebinding) arrives from loopback, but still carries that domain as its Host.
+    This is a best effort, not a login."""
+    headers = getattr(request, "headers", None) or {}
+    if any(headers.get(name) for name in _FORWARDING_HEADERS):
+        return False
+    peer = _socket_ip(request, "peername")
+    if peer is None or not (peer.is_loopback or peer == _socket_ip(request, "sockname")):
+        return False
+    try:
+        from urllib.parse import urlsplit
+
+        host = urlsplit("//" + (headers.get("Host") or "")).hostname or ""
+        name = gethostname().lower()
+        # ".local" is the local network's own naming, never a public domain.
+        if host and host in ("localhost", name, name.split(".")[0], name.split(".")[0] + ".local"):
+            return True
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _private_denial(request):
+    """The gate for routes that hand out something private or act for the user.
+
+    ``_cross_origin_denial`` refuses another site's page but lets through a caller
+    that declares no origin. On a ComfyUI started with ``--listen`` that includes
+    any program on the network, so here such a caller must be on this machine.
+    A page this ComfyUI served keeps working from any computer. This is
+    a check on web pages, not a login."""
+    reason = _cross_origin_denial(request)
+    if reason is not None:
+        return reason
+    headers = getattr(request, "headers", None) or {}
+    declared = (
+        headers.get("Origin") is not None
+        or headers.get("Referer") is not None
+        or headers.get("Sec-Fetch-Site") == "same-origin"
+    )
+    return None if declared or _same_machine(request) else _CROSS_ORIGIN_REASON
 
 
 # The launcher's reply is reflected into the browser, so it is copied field by
@@ -819,9 +908,8 @@ def _status_probe_ports():
     silent so `/status.running` cannot mean "no orchestrator exists".
     """
     ports = []
-    advertised = _port_of_local_url(_ADVERTISED_LOCAL_URL)
-    if advertised:
-        ports.append(advertised)
+    if _PROBE_PORT:
+        ports.append(_PROBE_PORT)
     for port in (_BRIDGE_PORT, _LEGACY_BRIDGE_PORT):
         if port not in ports:
             ports.append(port)
@@ -899,7 +987,7 @@ _UNSIGNED_BRIDGE_MESSAGE = (
 )
 
 
-def _store_advertised_bridge(body):
+def _store_advertised_bridge(body, same_machine=False):
     """Apply an advertise_bridge payload. Returns (ok, message, status).
 
     A public ``wss://`` URL is stored only together with its pairing ``sig``
@@ -908,9 +996,11 @@ def _store_advertised_bridge(body):
     refuses a URL whose sig does not verify. An unsigned ``wss://`` comes from a
     comfyui-mcp that predates pairing (or from someone else): it is refused, the
     previously stored tunnel is dropped, and the reason is served to the panel.
-    Loopback ``ws://`` advertisements are unchanged and need no sig.
+    Loopback ``ws://`` advertisements need no sig. They are stored for the
+    browser whoever sends them, but only one sent from this machine
+    (``same_machine``) is ever connected to by the server (``_PROBE_PORT``).
     """
-    global _ADVERTISED_BRIDGE_URL, _ADVERTISED_LOCAL_URL
+    global _ADVERTISED_BRIDGE_URL, _ADVERTISED_LOCAL_URL, _PROBE_PORT
     global _ADVERTISED_BRIDGE_SIG, _ADVERTISED_BRIDGE_REFUSED
     if not isinstance(body, dict):
         return False, "invalid JSON", 400
@@ -946,6 +1036,8 @@ def _store_advertised_bridge(body):
         _ADVERTISED_BRIDGE_REFUSED = None
     if stored_local is not None:
         _ADVERTISED_LOCAL_URL = stored_local
+        if same_machine:
+            _PROBE_PORT = _port_of_local_url(stored_local)
     return True, None, 200
 
 
@@ -1006,7 +1098,7 @@ def _status_bridge_url(live_port=None):
     return "ws://{}:{}".format(_BRIDGE_HOST, _BRIDGE_PORT)
 
 
-def _status_body():
+def _status_body(same_machine=False):
     probe, live_port = _live_bridge_probe()
     detected = _detect_comfyui_url()
     return {
@@ -1022,15 +1114,25 @@ def _status_body():
         # panel advertises it in its session-init hello so an out-of-band
         # orchestrator can register the live panel_* graph tools + local panel
         # management even with no CLI workspace config. Never used to spawn.
-        "comfyui_path": _local_comfyui_path(),
+        # Only a caller on this machine can use a path on it, so only that caller
+        # is told: everyone else gets "", which clients read as "not known".
+        "comfyui_path": _local_comfyui_path() if same_machine else "",
         "start_command": _start_command(detected),
     }
 
 
-# The IPv4 "bind all interfaces" address, built from parts so the static security
-# scanner doesn't misread a host-classification CONSTANT as a bind-all-interfaces
-# call (Bandit B104). This pack binds nothing — it only classifies URL hosts.
-_ANY_IPV4_HOST = ".".join(("0", "0", "0", "0"))
+# The IPv4 "every interface" address, used only to recognize it in ComfyUI's
+# --listen value and in URLs. This pack never binds it.
+_ANY_IPV4_HOST = "0.0.0.0"  # nosec B104
+
+
+def _without_userinfo(url):
+    """``url`` without a ``user:password@`` part: it is shown to every caller."""
+    head, sep, rest = url.partition("://")
+    if not sep:
+        head, rest = "", url
+    end = min((i for i in map(rest.find, "/?#") if i >= 0), default=len(rest))
+    return head + sep + rest[:end].rpartition("@")[2] + rest[end:]
 
 
 def _detect_comfyui_url():
@@ -1038,7 +1140,7 @@ def _detect_comfyui_url():
     one-command start line the user runs (``… connect <url>``)."""
     configured = environ.get("COMFYUI_URL")
     if configured:
-        return configured
+        return _without_userinfo(configured)
     host, port = "127.0.0.1", 8188
     try:
         from comfy.cli_args import args  # type: ignore
@@ -1235,9 +1337,9 @@ def _register_launcher_routes(routes, web):
     than merely present in the source. A guard that can only be checked by
     reading the file is a guard that regresses in silence."""
 
-    def _refuse_cross_origin(request):
+    def _refuse(request, denial):
         """The 403 body for a refused request, or ``None`` to let it through."""
-        reason = _cross_origin_denial(request)
+        reason = denial(request)
         if reason is None:
             return None
         return web.json_response(
@@ -1253,7 +1355,7 @@ def _register_launcher_routes(routes, web):
 
     @routes.get("/comfyui_mcp_panel/launcher/status")
     async def _launcher_status(request):
-        refused = _refuse_cross_origin(request)
+        refused = _refuse(request, _cross_origin_denial)
         if refused is not None:
             return refused
         return web.json_response(await _launcher_request("status"))
@@ -1264,8 +1366,9 @@ def _register_launcher_routes(routes, web):
         # and this route cannot be used to pass executable text or arguments.
         # The ORIGIN, however, is not ignored: holding the launcher token
         # server-side makes this route a confused deputy for any page that can
-        # reach it, so a foreign origin is refused before the proxy call.
-        refused = _refuse_cross_origin(request)
+        # reach it, so a foreign origin is refused before the proxy call, and so
+        # is a program on another computer that declares no origin at all.
+        refused = _refuse(request, _private_denial)
         if refused is not None:
             return refused
         result = await _launcher_request("start")
@@ -1273,7 +1376,7 @@ def _register_launcher_routes(routes, web):
 
     @routes.post("/comfyui_mcp_panel/launcher/handshake")
     async def _launcher_handshake(request):
-        refused = _refuse_cross_origin(request)
+        refused = _refuse(request, _private_denial)
         if refused is not None:
             return refused
         result = await _launcher_request("handshake")
@@ -1303,7 +1406,13 @@ def _register_routes():
     try:
         from .py import civitai_proxy
 
-        civitai_proxy.register(routes, web, app=getattr(PromptServer.instance, "app", None))
+        civitai_proxy.register(
+            routes,
+            web,
+            app=getattr(PromptServer.instance, "app", None),
+            cross_origin_denial=_cross_origin_denial,
+            private_denial=_private_denial,
+        )
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("civitai proxy not registered: {}".format(_e))
 
@@ -1312,7 +1421,9 @@ def _register_routes():
     try:
         from .py import training_routes
 
-        training_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
+        training_routes.register(
+            routes, web, cross_origin_denial=_cross_origin_denial, private_denial=_private_denial
+        )
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("training routes not registered: {}".format(_e))
 
@@ -1321,7 +1432,7 @@ def _register_routes():
     try:
         from .py import apps_routes
 
-        apps_routes.register(routes, web)
+        apps_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("apps routes not registered: {}".format(_e))
 
@@ -1401,7 +1512,9 @@ def _register_routes():
 
     @routes.get("/comfyui_mcp_panel/status")
     async def _status(_request):
-        body = _status_body()
+        # Another site's page open in a browser on this computer is not "local".
+        local = _same_machine(_request) and _cross_origin_denial(_request) is None
+        body = await asyncio.to_thread(_status_body, local)
         capability = _model_download_capability(_request)
         if capability is not None:
             body["model_download"] = capability
@@ -1418,11 +1531,17 @@ def _register_routes():
         # so an unauthenticated POST can't redirect where the user's keys go. The same call
         # may also carry the local ws://127.0.0.1:<port> (mcp#2030); that is the
         # authoritative loopback dial target.
+        if _cross_origin_denial(_request) is not None:
+            return web.json_response(
+                {"ok": False, "message": _CROSS_ORIGIN_MESSAGE}, status=403
+            )
         try:
             body = await _request.json()
         except Exception:
             return web.json_response({"ok": False, "message": "invalid JSON"}, status=400)
-        ok, message, status = _store_advertised_bridge(body if isinstance(body, dict) else None)
+        ok, message, status = _store_advertised_bridge(
+            body if isinstance(body, dict) else None, _same_machine(_request)
+        )
         if not ok:
             return web.json_response({"ok": False, "message": message}, status=status)
         # #2162 — announce on a CHANGE only; this route is hit on a 5 s
@@ -1436,6 +1555,10 @@ def _register_routes():
         # local orchestrator advertised one (mandatory on an https page); `local_url`
         # is the orchestrator's loopback ws:// and is the first dial target when
         # present. Both may be null so the panel falls back to [9199, 9180].
+        if _cross_origin_denial(_request) is not None:
+            return web.json_response(
+                {"ok": False, "message": _CROSS_ORIGIN_MESSAGE}, status=403
+            )
         return web.json_response(_advertised_bridge_payload())
 
     @routes.get("/comfyui_mcp_panel/backends")
@@ -1449,7 +1572,7 @@ def _register_routes():
         for b in _BACKEND_PORTS:
             port = _backend_port(b)
             if port not in probe_by_port:
-                probe_by_port[port] = _orchestrator_probe(port)
+                probe_by_port[port] = await asyncio.to_thread(_orchestrator_probe, port)
             backends.append(_backend_status(b, running=probe_by_port[port]["running"]))
         return web.json_response(
             {
@@ -1491,7 +1614,7 @@ def _register_routes():
                 status=400,
             )
         port = _backend_port(backend)
-        probe, live_port = _live_bridge_probe()
+        probe, live_port = await asyncio.to_thread(_live_bridge_probe)
         bridge_url = _status_bridge_url(live_port if probe["running"] else None)
         if probe["running"]:
             return web.json_response(
@@ -1526,9 +1649,8 @@ def _register_routes():
     async def _disconnect(_request):
         # This pack never spawns the orchestrator, so there is nothing for it to
         # stop — a user-run orchestrator is theirs to manage. Report current state.
-        return web.json_response(
-            {"ok": True, "stopped": False, "running": _orchestrator_running()}
-        )
+        running = await asyncio.to_thread(_orchestrator_running)
+        return web.json_response({"ok": True, "stopped": False, "running": running})
 
     @routes.post("/comfyui_mcp_panel/reload")
     async def _reload(_request):
@@ -1538,7 +1660,7 @@ def _register_routes():
         return web.json_response(
             {
                 "ok": False,
-                "running": _orchestrator_running(),
+                "running": await asyncio.to_thread(_orchestrator_running),
                 "port": _BRIDGE_PORT,
                 "start_command": cmd,
                 "message": "Restart the orchestrator to pick up new code:\n    " + cmd,
@@ -1552,7 +1674,7 @@ def _register_routes():
         return web.json_response(
             {
                 "ok": False,
-                "running": _orchestrator_running(),
+                "running": await asyncio.to_thread(_orchestrator_running),
                 "port": _BRIDGE_PORT,
                 "start_command": cmd,
                 "message": "Stop the running orchestrator and start it again:\n    " + cmd,

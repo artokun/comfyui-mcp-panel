@@ -575,7 +575,7 @@ test("#694 wiring: the panel handler falls back to retry_of and REWRITES the rid
   );
   // The rewrite must sit on the dedupe-reply path, BEFORE the reply is sent.
   const rewriteAt = block.indexOf("{ ...dupReply, rid: msg.rid }");
-  const sendAt = block.indexOf(`thisSock["send"](`, rewriteAt);
+  const sendAt = block.indexOf(`thisSock.send(`, rewriteAt);
   assert.ok(rewriteAt !== -1 && sendAt !== -1 && rewriteAt < sendAt, "the rewrite precedes the reply write");
   // A positive late receipt wins over the unknown-outcome guard, before any execution.
   const receiptAt = block.indexOf("resolveLateMutationReply(");

@@ -1,0 +1,392 @@
+"""Who may use the pack's routes, tested through the routes themselves.
+
+The whole pack is loaded as a package and registered in a live aiohttp app, the
+way ComfyUI does it, then called as: a program on this computer, a program on
+another computer, the page this ComfyUI served, another site's page, a page that
+points its own domain at this computer (DNS rebinding), and a proxied caller.
+
+Run:
+    python browser_tests/unit/test_route_callers.py
+"""
+
+import importlib.util
+import ipaddress
+import json
+import os
+import socket
+import sys
+import tempfile
+import types
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+_REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+P = "/comfyui_mcp_panel"
+APP_ID = "123e4567-e89b-42d3-a456-426614174000"
+PROMPT = {"1": {"class_type": "SaveImage", "inputs": {"filename_prefix": "a"}}}
+REMOTE = "192.0.2.50"
+
+
+class _Queue:
+    """The two PromptQueue methods the pack reads."""
+
+    def __init__(self):
+        self.running, self.pending, self.history = [], [], {}
+
+    def get_current_queue(self):
+        return self.running, self.pending
+
+    def get_history(self, prompt_id=None):
+        return {prompt_id: self.history[prompt_id]} if prompt_id in self.history else {}
+
+
+def _load_pack(routes, base):
+    server = types.ModuleType("server")
+    server.PromptServer = types.SimpleNamespace(
+        instance=types.SimpleNamespace(routes=routes, prompt_queue=_Queue(), address="127.0.0.1", port=1)
+    )
+    folder_paths = types.ModuleType("folder_paths")
+    folder_paths.base_path = base
+    folder_paths.get_output_directory = lambda: os.path.join(base, "output")
+    folder_paths.get_input_directory = lambda: os.path.join(base, "input")
+    folder_paths.get_temp_directory = lambda: os.path.join(base, "temp")
+    folder_paths.get_user_directory = lambda: os.path.join(base, "user")
+    modules = patch.dict(sys.modules, {"server": server, "folder_paths": folder_paths})
+    modules.start()
+    name = "cmcp_panel_callers"
+    for loaded in [m for m in sys.modules if m == name or m.startswith(name + ".")]:
+        del sys.modules[loaded]
+    spec = importlib.util.spec_from_file_location(
+        name, os.path.join(_REPO, "__init__.py"), submodule_search_locations=[_REPO]
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module, server.PromptServer.instance, modules
+
+
+class _Case(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = os.path.realpath(tmp.name)
+        for folder in ("output", "input", "temp", "user"):
+            os.makedirs(os.path.join(self.base, folder))
+        with open(os.path.join(self.base, "output", "a.png"), "wb") as handle:
+            handle.write(b"\x89PNG\r\n\x1a\n")
+        routes = web.RouteTableDef()
+        self.pack, self.server, modules = _load_pack(routes, self.base)
+        self.addCleanup(modules.stop)
+        # Never probe a real orchestrator on the developer's machine.
+        self.pack._BRIDGE_PORT = self.free_port()
+        self.pack._LEGACY_BRIDGE_PORT = self.free_port()
+        app = web.Application()
+        app.add_routes(routes)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.own = "http://127.0.0.1:{}".format(self.client.port)
+
+    @staticmethod
+    def free_port():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def from_other_computer(self):
+        real = self.pack._socket_ip
+        return patch.object(
+            self.pack,
+            "_socket_ip",
+            lambda request, name: ipaddress.ip_address(REMOTE) if name == "peername" else real(request, name),
+        )
+
+    async def ask(self, method, path, body=None, headers=None):
+        resp = await self.client.request(method, P + path, json=body, headers=headers or {})
+        text = await resp.text()
+        try:
+            return resp.status, json.loads(text)
+        except ValueError:
+            return resp.status, text
+
+
+class StatusPath(_Case):
+    async def test_only_a_caller_on_this_computer_is_told_the_install_path(self):
+        for headers in ({}, {"Host": "localhost:8188"}, {"Host": "[::1]:8188"}, {"Host": "192.168.1.9:8188"}):
+            status, body = await self.ask("GET", "/status", headers=headers)
+            self.assertEqual((status, body["comfyui_path"]), (200, self.base), headers)
+        for headers in (
+            {"Host": "evil.example:8188"},
+            {"Host": "127.0.0.1.evil.example"},
+            {"Host": "127.0.0.1", "X-Forwarded-For": "203.0.113.9"},
+            {"Host": "127.0.0.1", "CF-Connecting-IP": "203.0.113.9"},
+            {"Host": "127.0.0.1", "X-Forwarded-Proto": "https"},
+            {"Host": "127.0.0.1", "Via": "1.1 proxy"},
+            {"Origin": "https://evil.example"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+        ):
+            status, body = await self.ask("GET", "/status", headers=headers)
+            self.assertEqual((status, body["comfyui_path"]), (200, ""), headers)
+        with self.from_other_computer():
+            status, body = await self.ask("GET", "/status")
+        self.assertEqual((status, body["comfyui_path"]), (200, ""))
+        self.assertNotIn(self.base, json.dumps(body))
+
+    async def test_a_login_in_comfyui_url_is_not_shown(self):
+        for given, shown in (
+            ("http://me:secret@host:8188/x", "http://host:8188/x"),
+            ("http://host:8188/a@b", "http://host:8188/a@b"),
+            ("me:secret@host:8188", "host:8188"),
+        ):
+            with patch.dict(self.pack.environ, {"COMFYUI_URL": given}):
+                _, body = await self.ask("GET", "/status")
+            self.assertEqual(body["comfyui_url"], shown)
+
+
+class AdvertisedPort(_Case):
+    """The server connects only to a port advertised from its own computer."""
+
+    async def probed(self, port):
+        seen = []
+
+        def probe(_host, asked, *_rest):
+            seen.append(asked)
+            return {"running": False, "port_held_by_other_process": False}
+
+        with patch.object(self.pack, "_probe_bridge", probe):
+            for method, path in (("GET", "/status"), ("GET", "/backends"), ("POST", "/connect"),
+                                 ("POST", "/disconnect"), ("POST", "/reload"), ("POST", "/hard_restart")):
+                await self.ask(method, path)
+        self.assertTrue(seen)
+        return port in seen
+
+    async def test_a_remote_caller_cannot_choose_a_port_for_the_server_to_open(self):
+        port = self.free_port()
+        url = "ws://127.0.0.1:{}".format(port)
+        with self.from_other_computer():
+            self.assertEqual((await self.ask("POST", "/advertise_bridge", {"local_url": url}))[0], 200)
+        # The browser is still offered it: it means the advertiser's own computer.
+        self.assertEqual((await self.ask("GET", "/bridge_url"))[1]["local_url"], url)
+        self.assertFalse(await self.probed(port))
+
+    async def test_a_proxied_or_rebound_caller_cannot_either(self):
+        port = self.free_port()
+        for headers in ({"X-Forwarded-For": "203.0.113.9"}, {"Host": "evil.example"}):
+            await self.ask("POST", "/advertise_bridge", {"url": "ws://127.0.0.1:%d" % port}, headers)
+            self.assertFalse(await self.probed(port), headers)
+
+    async def test_the_local_orchestrator_is_still_followed_to_its_port(self):
+        port = self.free_port()
+        await self.ask("POST", "/advertise_bridge", {"local_url": "ws://127.0.0.1:%d" % port})
+        self.assertTrue(await self.probed(port))
+        # A later advertisement from elsewhere does not displace it.
+        with self.from_other_computer():
+            await self.ask("POST", "/advertise_bridge", {"local_url": "ws://127.0.0.1:1"})
+        self.assertTrue(await self.probed(port))
+        self.assertFalse(await self.probed(1))
+
+    async def test_the_bridge_address_goes_to_our_page_or_a_program_only(self):
+        url = "ws://127.0.0.1:9180"
+        await self.ask("POST", "/advertise_bridge", {"local_url": url})
+        port = self.client.port
+        for headers in (
+            {},  # comfyui-mcp itself
+            {"Referer": self.own + "/", "Sec-Fetch-Site": "same-origin"},
+            # over http on the network a browser sends no Sec-Fetch-Site
+            {"Host": "192.168.1.9:{}".format(port), "Referer": "http://192.168.1.9:{}/".format(port)},
+            # https in front of it, with the Host passed on, and without
+            {"Host": "comfy.example", "Referer": "https://comfy.example/", "X-Forwarded-Proto": "https"},
+            {"Referer": "https://comfy.example/", "Sec-Fetch-Site": "same-origin", "X-Forwarded-Proto": "https"},
+        ):
+            status, body = await self.ask("GET", "/bridge_url", headers=headers)
+            self.assertEqual((status, "local_url" in body), (200, True), headers)
+        for headers in (
+            {"Origin": "https://evil.example"},
+            {"Origin": "null"},
+            {"Referer": "https://evil.example/", "Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+        ):
+            status, body = await self.ask("GET", "/bridge_url", headers=headers)
+            self.assertEqual((status, "local_url" in body), (403, False), headers)
+
+    async def test_another_site_cannot_advertise(self):
+        for headers in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}):
+            status, _ = await self.ask("POST", "/advertise_bridge", {"local_url": "ws://127.0.0.1:1"}, headers)
+            self.assertEqual(status, 403)
+        self.assertIsNone((await self.ask("GET", "/bridge_url"))[1]["local_url"])
+
+
+class PrivateRoutes(_Case):
+    REFS = {"images": [{"filename": "a.png"}]}
+
+    async def test_full_paths_go_to_our_page_or_a_local_program_only(self):
+        async def ask(headers=None):
+            return await self.ask("POST", "/training/resolve-paths", self.REFS, headers)
+
+        expected = os.path.join(self.base, "output", "a.png")
+        self.assertEqual((await ask())[1]["paths"][0]["path"], expected)
+        with self.from_other_computer():
+            for headers in ({"Origin": self.own}, {"Referer": self.own + "/"}):
+                self.assertEqual((await ask(headers))[1]["paths"][0]["path"], expected)
+            for headers in ({}, {"Origin": "https://evil.example"}, {"Origin": "null"}):
+                status, body = await ask(headers)
+                self.assertEqual(status, 403)
+                self.assertNotIn(self.base, json.dumps(body))
+
+    async def test_the_launcher_starts_for_our_page_or_a_local_program_only(self):
+        started = AsyncMock(return_value={"ok": True})
+        with patch.object(self.pack, "_launcher_request", started):
+            for path in ("/launcher/start", "/launcher/handshake"):
+                with self.from_other_computer():
+                    self.assertEqual((await self.ask("POST", path, {}))[0], 403)
+                    started.assert_not_awaited()
+                    self.assertEqual((await self.ask("POST", path, {}, {"Origin": self.own}))[0], 200)
+                self.assertEqual((await self.ask("POST", path, {}))[0], 200)
+                started.reset_mock()
+
+    async def test_the_civitai_session_is_used_for_our_page_or_a_local_program_only(self):
+        proxy = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
+        sent = []
+
+        async def upstream(request):
+            sent.append(request.headers.get("Authorization"))
+            return web.json_response({})
+
+        app = web.Application()
+        app.router.add_route("*", "/{tail:.*}", upstream)
+        site = TestServer(app)
+        await site.start_server()
+        self.addAsyncCleanup(site.close)
+        base = str(site.make_url("")).rstrip("/")
+
+        async def call(path, headers=None, method="GET"):
+            sent.clear()
+            status, _ = await self.ask(
+                "POST", "/civitai/api", {"url": base + path, "method": method, "auth": True}, headers
+            )
+            return status, sent[:]
+
+        tokens = {"access": "T", "refresh": None, "exp": 9e12}
+        with patch.object(proxy, "_host_ok", lambda _url: True), \
+                patch.object(proxy, "_load_tokens", lambda: tokens), \
+                patch.object(proxy, "_issuer_rejected_access", AsyncMock(return_value=False)), \
+                patch.object(proxy, "_DOWNLOAD_BASE", base + "/dl/"):
+            page = {"Origin": self.own}
+            with self.from_other_computer():
+                for method, paths in (("GET", proxy._SESSION_READS), ("POST", proxy._SESSION_WRITES)):
+                    for path in paths:
+                        self.assertEqual(await call(path, page, method), (200, ["Bearer T"]), path)
+                        self.assertEqual(await call(path, None, method), (403, []), path)
+                self.assertEqual(await call("/api/trpc/image.getInfinite", {"Origin": "https://evil.example"}), (403, []))
+                # Outside what the panel does for the user, the session is not sent at all.
+                self.assertEqual(await call("/api/trpc/user.getSettings", page), (200, [None]))
+                self.assertEqual(await call("/api/trpc/user.delete", page, "POST"), (200, [None]))
+                self.assertEqual(await call("/api/trpc/collection.getAllUser", page, "POST"), (200, [None]))
+                for headers, bearer in (({}, None), ({"Referer": self.own + "/"}, "Bearer T")):
+                    sent.clear()
+                    await self.ask("GET", "/civitai/download?versionId=1", headers=headers)
+                    self.assertEqual(sent, [bearer], headers)
+            sent.clear()
+            await self.ask("GET", "/civitai/download?versionId=1")
+            self.assertEqual(sent, ["Bearer T"])
+            for path in ("/civitai/download?versionId=1", "/civitai/media?uuid=a"):
+                sent.clear()
+                status, _ = await self.ask("GET", path, headers={"Origin": "https://evil.example"})
+                self.assertEqual((status, sent), (403, []), path)
+
+
+class BehindAProxy(_Case):
+    """A proxy that rewrites Host makes our own page look like another site."""
+
+    async def test_our_page_works_when_the_browser_vouches_for_it(self):
+        page = {"Host": "comfyui:8188", "Origin": "https://pod.example"}
+        for path in ("/apps", "/training/list-outputs"):
+            self.assertEqual((await self.ask("GET", path, None, page))[0], 403, path)
+            vouched = dict(page, **{"Sec-Fetch-Site": "same-origin"})
+            self.assertEqual((await self.ask("GET", path, None, vouched))[0], 200, path)
+            for site in ("same-site", "cross-site", "none", ""):
+                other = dict(page, **{"Sec-Fetch-Site": site})
+                self.assertEqual((await self.ask("GET", path, None, other))[0], 403, (path, site))
+
+    async def test_the_refusal_says_what_the_proxy_must_pass_on(self):
+        page = {"Host": "box", "Origin": "http://box:8080"}
+        for method, path, field in (("GET", "/apps", "error"), ("POST", "/civitai/api", "error"),
+                                    ("POST", "/advertise_bridge", "message")):
+            status, body = await self.ask(method, path, None if method == "GET" else {}, page)
+            self.assertEqual(status, 403, path)
+            self.assertIn("proxy_set_header Host $http_host;", body[field], path)
+
+    async def test_a_page_on_another_port_is_refused_without_an_origin(self):
+        for site, expected in (("same-site", 403), ("cross-site", 403), ("same-origin", 200), ("none", 200)):
+            self.assertEqual((await self.ask("GET", "/apps", None, {"Sec-Fetch-Site": site}))[0], expected, site)
+
+    async def test_a_sandboxed_page_is_still_refused(self):
+        headers = {"Origin": "null", "Sec-Fetch-Site": "same-origin"}
+        self.assertEqual((await self.ask("GET", "/apps", None, headers))[0], 403)
+
+
+class Apps(_Case):
+    BODY = {"manifest": {"id": APP_ID, "name": "x", "hideWorkflow": True}, "prompt": PROMPT}
+
+    async def test_another_site_can_neither_read_nor_change_apps(self):
+        self.assertEqual((await self.ask("POST", "/apps", self.BODY))[0], 200)
+        evil = {"Origin": "https://evil.example"}
+        one = "/apps/" + APP_ID
+        for method, path, body in (
+            ("GET", "/apps", None), ("POST", "/apps", self.BODY), ("GET", one, None), ("GET", one + "/bundle", None),
+            ("PUT", one, {"manifest": {"name": "y"}}), ("DELETE", one, None), ("GET", one + "/thumbnail", None),
+            ("POST", one + "/run", {}), ("GET", one + "/runs/p", None),
+        ):
+            self.assertEqual((await self.ask(method, path, body, evil))[0], 403, (method, path))
+        # comfyui-mcp calls these without an Origin, possibly from another computer.
+        with self.from_other_computer():
+            self.assertEqual((await self.ask("GET", one))[1]["name"], "x")
+            self.assertEqual((await self.ask("PUT", one, {"manifest": {"name": "y"}}))[1]["name"], "y")
+            self.assertEqual((await self.ask("POST", one + "/run", {"dry": True}))[1]["prompt"], PROMPT)
+            self.assertEqual((await self.ask("DELETE", one))[0], 200)
+
+    async def test_file_errors_do_not_name_paths(self):
+        one = "/apps/" + APP_ID
+        bundle = os.path.join(self.base, "user", "comfyui-mcp-panel", "apps", APP_ID)
+        os.makedirs(os.path.join(bundle, "manifest.json"))
+        os.makedirs(os.path.join(bundle, "prompt.json"))
+        with self.assertLogs(level="WARNING") as log:
+            for method, path, body in (("GET", one, None), ("GET", one + "/bundle", None),
+                                       ("PUT", one, {"manifest": {"name": "y"}})):
+                status, reply = await self.ask(method, path, body)
+                self.assertGreaterEqual(status, 400)
+                self.assertIn("ComfyUI's log", reply["error"])
+                self.assertNotIn(self.base, json.dumps(reply))
+        self.assertIn(self.base, "\n".join(log.output))
+
+    async def test_the_callers_own_mistakes_are_still_explained_and_write_nothing(self):
+        await self.ask("POST", "/apps", self.BODY)
+        one = "/apps/" + APP_ID
+        status, reply = await self.ask("PUT", one, {"manifest": {"name": "new"}, "prompt": {"x": 1}})
+        self.assertEqual(status, 400)
+        self.assertNotIn("log", reply["error"])
+        self.assertEqual((await self.ask("GET", one))[1]["name"], "x")
+        for method, path in (("POST", "/apps"), ("PUT", one), ("POST", one + "/run")):
+            self.assertEqual((await self.ask(method, path, [1]))[0], 400)
+
+    async def test_run_status_comes_from_the_queue_without_a_request(self):
+        queue = self.server.prompt_queue
+        queue.running = [(0, "run-1", {}, {}, [])]
+        queue.pending = [(1, "wait-1", {}, {}, [])]
+        queue.history = {"done-1": {"outputs": {"1": {"images": []}}, "status": {"status_str": "success"}}}
+        with patch("aiohttp.ClientSession", side_effect=AssertionError("no request expected")):
+            for prompt_id, state in (("run-1", "running"), ("wait-1", "pending"), ("done-1", "done"), ("no", "unknown")):
+                _, body = await self.ask("GET", "/apps/{}/runs/{}".format(APP_ID, prompt_id))
+                self.assertEqual(body["status"], state)
+                if state == "done":
+                    self.assertEqual(body["outputs"], {"1": {"images": []}})
+                    self.assertEqual(body["status_detail"], {"status_str": "success"})
+
+
+if __name__ == "__main__":
+    unittest.main()

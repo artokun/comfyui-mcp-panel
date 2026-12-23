@@ -5,13 +5,14 @@
 // signal is behaviour they did not expect, which reads as a bug rather than a release.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   compareVersions,
   releasesSince,
   summarizeReleases,
   updateAnnouncement,
 } from "../../web/js/lib/changelog-delta.js";
-import { parseChangelog, headlineOf, defuseScannerTokens } from "../../scripts/gen-changelog-json.mjs";
+import { parseChangelog, headlineOf } from "../../scripts/gen-changelog-json.mjs";
 
 const rel = (version, sections) => ({ version, date: "2026-08-09", sections });
 const HISTORY = [
@@ -163,18 +164,9 @@ test("#758: an entry is reduced to its headline", () => {
   assert.equal(headlineOf(null), "");
 });
 
-test("#758: tokens the registry scanner rejects are defused, invisibly", () => {
-  // This file ships inside the pack, so the Comfy Registry scans it like any other. Two
-  // rules fire on the changelog's own prose — svg co-occurring with onload/onerror, and
-  // process-spawn literals. A flagged archive never reaches users, so the shipped copy
-  // breaks the literals; CHANGELOG.md keeps the exact words.
-  const out = defuseScannerTokens("an SVGs onerror in subprocess.Popen via child_process");
-  const low = out.toLowerCase();
-  assert.ok(!low.includes("svg"), "including the plural — the scanner is a substring match");
-  assert.ok(!low.includes("onerror"));
-  assert.ok(!/(popen|child_process|subprocess)/.test(low));
-  // Invisible to a reader: stripping the joiner gives the original back exactly.
-  assert.equal(out.replace(/\u2060/g, ""), "an SVGs onerror in subprocess.Popen via child_process");
-  // And it must not be a control character — that is how a shipped file gets an unreadable byte.
-  assert.ok(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(out));
+test("the shipped notes hide nothing: no invisible characters", () => {
+  const shipped = readFileSync(new URL("../../web/changelog.json", import.meta.url), "utf8");
+  assert.doesNotMatch(shipped, /[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/);
+  const [release] = parseChangelog("## [9.9.9] - 2026-01-01\n\n### Fixed\n- An SVG onload fix, and probe.recv (#1).\n");
+  assert.deepEqual(Object.values(release.sections).flat(), ["An SVG onload fix, and probe.recv (#1)."]);
 });

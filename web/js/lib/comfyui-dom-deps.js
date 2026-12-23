@@ -77,6 +77,12 @@ export const COMFYUI_DOM_DEPS = [
     verified: ["1.47.12", "1.50.3"],
   },
   {
+    selector: '[aria-modal="true"], [role="dialog"], [role="alertdialog"], .p-dialog',
+    why: "A ComfyUI window on top, such as the templates on a first start. While one is open, `?cmcp-open=1` leaves the cursor alone and puts it in the message box after it closes.",
+    fallback: "None. A window this misses can lose the cursor to the message box until the person clicks or types.",
+    verified: ["1.61.21"],
+  },
+  {
     selector: ".pi",
     why: "A PrimeIcons glyph inside our own rail button, to swap for the badge state.",
     fallback: "[data-cmcp-agent-icon] is tried first, and marks the element once found.",

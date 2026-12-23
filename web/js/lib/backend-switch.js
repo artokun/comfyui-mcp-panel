@@ -7,17 +7,13 @@
 //
 //   - `STORAGE_KEY_BACKEND` outlives the tab, and on reload the runtime pick WINS over the
 //     saved Settings default, so the aborted choice is adopted permanently;
-//   - the armed one-shot replay — the whole prior transcript under a "continued in a fresh
-//     AI session" preamble — stays armed against the OLD provider's still-live session,
-//     which already has that history. `client.stop()` does not clear it;
 //   - prefs hold the new backend's model/effort while the old socket is live, which is the
 //     stale cross-backend push the reseed exists to prevent;
 //   - `endTurnLocally()` has already cleared the working indicator and MID_TASK_KEY for a
 //     turn that may still be running on the old provider, and the `client.stop()` that
 //     normally accompanies that never runs on this path.
 //
-// COMMIT LATER, DO NOT ROLL BACK. Rollback would have to restore six pieces of state, and
-// `armContext` has no disarm affordance at all. Ordering the invalidate first leaves the
+// COMMIT LATER, DO NOT ROLL BACK. Rollback would have to restore every piece of state. Ordering the invalidate first leaves the
 // failure path with nothing to undo, which is why this module is an ORDER rather than a
 // repair.
 //
@@ -26,48 +22,14 @@
 // just as happily as against the fixed one.
 
 // ---------------------------------------------------------------------------
-// mcp#884 — THE HANDOVER.
+// THE HANDOVER. Each backend keeps its own conversation and its own orchestrator-keyed
+// session (mcp#884/#897), so a switch does two things to the outgoing side:
 //
-// The order above was built when a provider switch ALWAYS meant a fresh session:
-// destroy the outgoing session, replay the outgoing transcript into the incoming
-// provider, done. mcp#884/#897 changed the premise — each backend now keeps its
-// OWN durable conversation and its own orchestrator-keyed session — and the two
-// halves disagreed:
-//
-//   - the invalidate cleared the OUTGOING THREAD's sessionId, so switching back
-//     later sent `new_session` instead of resuming: the per-backend persistence
-//     this PR exists to add, defeated by its own switch path;
-//   - the replay armed the OUTGOING conversation's transcript before connecting,
-//     so it could be replayed into the INCOMING backend's own existing thread.
-//
-// Both are consequences of ONE question the switch never asked: what does the
-// incoming backend already have? `planBackendHandover` asks it once and derives
-// both, so the two can no longer drift apart.
+//   - its THREAD keeps its sessionId, so switching back resumes it. Only the TAB pointer
+//     is cleared, because that one would leak across backends;
+//   - whatever is armed for the next message is DROPPED. The new agent may belong to
+//     another company, so it gets nothing of the earlier chat unless the user asks.
 // ---------------------------------------------------------------------------
-
-/** What the outgoing session and the armed replay must do on a handover.
- *
- *  `replay`:
- *   - "arm"   — the incoming backend has no conversation, so this really is a
- *               fresh chat and the outgoing transcript rides in as one-shot
- *               context (the long-standing, disclosed behaviour);
- *   - "clear" — the incoming backend HAS its own conversation, which `loadThread`
- *               will resume. The outgoing transcript must not ride into it, and
- *               anything already armed must be dropped rather than left to be
- *               consumed by the next message in the wrong conversation;
- *   - "leave" — not a switch; nothing to decide.
- *
- *  `preserveOutgoingSession`: the outgoing THREAD keeps its sessionId so the
- *  backend can be resumed when the user switches back. The TAB pointer is still
- *  cleared either way — that is the thing that must not leak across backends.
- */
-export function planBackendHandover({ switching, incomingHasConversation } = {}) {
-  if (!switching) return { preserveOutgoingSession: false, replay: "leave" };
-  return {
-    preserveOutgoingSession: true,
-    replay: incomingHasConversation ? "clear" : "arm",
-  };
-}
 
 /** What a switch did, for the caller's disclosure and for tests. */
 export const BACKEND_SWITCH = Object.freeze({
@@ -90,13 +52,11 @@ export const BACKEND_SWITCH = Object.freeze({
  * @param {{
  *   liveBackend: () => string|null,   // `connectedBackend`, READ LATE (see below)
  *   pickedBackend: () => string|null, // `selectedBackend`
- *   incomingHasConversation: (id: string) => boolean, // ask the STORE, not panel state
  *   invalidate: (opts: {preserveThreadSession: boolean}) => Promise<boolean>,
  *   seedPrefs: (id: string) => void,
  *   commitSelection: (id: string) => void,
  *   endTurn: () => void,
- *   buildReplay: () => string,
- *   armContext: (replay: string) => void,
+ *   disarm: () => void,               // drop everything armed for the next message
  *   teardownAndConnect: (id: string) => void,
  *   disclose: (reason: string) => void,
  * }} effects
@@ -106,13 +66,11 @@ export async function runBackendSwitch(id, effects) {
   const {
     liveBackend,
     pickedBackend,
-    incomingHasConversation,
     invalidate,
     seedPrefs,
     commitSelection,
     endTurn,
-    buildReplay,
-    armContext,
+    disarm,
     teardownAndConnect,
     disclose,
   } = effects;
@@ -126,13 +84,6 @@ export async function runBackendSwitch(id, effects) {
   // handshake landed underneath us.
   let landedOn = startedOn;
 
-  // Asked BEFORE anything is committed, and answered from the store rather than from
-  // panel state, so it is independent of `selectedBackend` moving underneath us.
-  const handover = planBackendHandover({
-    switching,
-    incomingHasConversation: switching ? incomingHasConversation(id) === true : false,
-  });
-
   if (switching) {
     // THE ONLY AWAIT BEFORE A COMMIT, and the non-switching path must never reach it: a
     // first connect and a re-pick of the live backend stay fully synchronous, so neither is
@@ -142,9 +93,7 @@ export async function runBackendSwitch(id, effects) {
     // unconditional clear was correct when a switch meant the session was gone; now the
     // orchestrator keys sessions per backend, so the outgoing backend's session outlives
     // this switch and its thread must keep pointing at it. The TAB pointer is still cleared.
-    const invalidated = await invalidate({
-      preserveThreadSession: handover.preserveOutgoingSession,
-    });
+    const invalidated = await invalidate({ preserveThreadSession: true });
 
     // THE INVALIDATE IS DESTRUCTIVE BEFORE IT REPORTS, and an earlier version of this file
     // claimed the opposite. `invalidateDurableAgentSession` clears the session key, nulls
@@ -180,15 +129,10 @@ export async function runBackendSwitch(id, effects) {
     //
     // What the re-read is actually FOR is `switching`, which was decided against a backend
     // that may no longer be live. If the handshake landed on the very backend being asked
-    // for, this is no longer a switch: the replay must not be armed (the new provider
-    // already has the conversation) and the turn was already ended above. Recomputing is
-    // what keeps those two decisions honest; the commits below run either way.
+    // for, this is no longer a switch, and the result must say so. The commits below run
+    // either way.
     landedOn = liveBackend();
   }
-  // `switching` governs only the REPLAY now — the turn ended above, and every commit below
-  // is unconditional. False here means "the live backend is already the one asked for", so
-  // arming a fresh-session preamble against it would replay the conversation to the provider
-  // that is already holding it.
   const stillSwitching = switching && landedOn !== id;
 
   // From here everything commits, in the panel's original order.
@@ -203,23 +147,9 @@ export async function runBackendSwitch(id, effects) {
   if (id !== prevBackend) seedPrefs(id);
   commitSelection(id);
 
-  if (stillSwitching) {
-    // The turn was already ended above, as soon as the invalidate had run — see the note
-    // there. Only the replay belongs here, and only when this is really still a switch:
-    // arming a fresh-session preamble against a provider that already holds the
-    // conversation is what shipped the whole transcript back to the backend that had it.
-    if (handover.replay === "arm") {
-      const replay = buildReplay();
-      if (replay) armContext(replay);
-    } else {
-      // The incoming backend HAS its own conversation; `loadThread` will resume it and
-      // arm its OWN replay if it needs one. Cleared rather than merely skipped: a context
-      // armed earlier in this tab would otherwise be consumed by the next user message,
-      // inside a conversation it does not belong to. `armContext(null)` is the clear —
-      // the client stores only a non-empty string.
-      armContext(null);
-    }
-  }
+  // `prevBackend` as well as `switching`: after a reload a pick can change the agent
+  // before there is a live one to switch from.
+  if (switching || id !== prevBackend) disarm();
 
   teardownAndConnect(id);
   return { switched: stillSwitching, reason: stillSwitching ? BACKEND_SWITCH.SWITCHED : BACKEND_SWITCH.CONNECTED };

@@ -263,3 +263,44 @@ test("#1328 apply refuses rather than writing root when the subgraph node count 
   for (const n of rootNodes) assert.deepEqual(posOf(n), rootBefore.get(n.id));
   for (const n of originals) assert.deepEqual(posOf(n), innerBefore.get(n.id));
 });
+
+/** The boxes as drawn: the title bar lies above `pos`, and a node grows to what it needs. */
+const drawn = (n) => {
+  const top = n.constructor.title_mode === 1 ? 0 : 30;
+  if (n.flags.collapsed) return { x: n.pos[0], y: n.pos[1] - 30, w: 80, h: 30 };
+  let needs = n.size;
+  try { needs = n.computeSize?.() ?? n.size; } catch { /* its own bug */ }
+  return { x: n.pos[0], y: n.pos[1] - top, w: Math.max(n.size[0], needs[0]), h: Math.max(n.size[1], needs[1]) + top };
+};
+
+test("arranged nodes keep a clear gap, title bars and grown text boxes included", () => {
+  class NoTitle { static title_mode = 1; }
+  for (const mode of ["flow_horizontal", "flow_vertical", "grid"]) {
+    const nodes = [1, 2, 3, 4, 5, 6].map((id) => node(id, [100, 100]));
+    nodes[1].computeSize = () => [260, 300]; // a text box that hasn't been drawn yet
+    nodes[2].flags = { collapsed: true };
+    nodes[2].boundingRect = new Float64Array([100, 70, 80, 30]);
+    nodes[3].computeSize = () => { throw new Error("a node pack's bug"); };
+    nodes[4] = Object.assign(new NoTitle(), nodes[4]);
+    // 1 feeds the others, so they all share a column (or a row).
+    const links = Object.fromEntries([2, 3, 4, 5, 6].map((id) => [id, { origin_id: 1, target_id: id }]));
+    const graph = attachGraphApi({ _nodes: nodes, links });
+    realAutoLayout(() => ({ graph, rootGraph: graph, canvas: { graph } }))({ mode, groups: "ignore" });
+    const boxes = nodes.map(drawn);
+    for (const [i, a] of boxes.entries()) {
+      for (const b of boxes.slice(i + 1)) {
+        const apart = Math.max(b.x - a.x - a.w, a.x - b.x - b.w, b.y - a.y - a.h, a.y - b.y - b.h);
+        assert.ok(apart >= 30, `${mode}: ${JSON.stringify([a, b])} are ${apart} apart`);
+      }
+    }
+  }
+});
+
+test("arranging in place leaves the first node where it was, and a given anchor is its position", () => {
+  const arrange = (anchor) => {
+    const graph = attachGraphApi({ _nodes: [node(1, [70, 90]), node(2, [500, 300])], links: { 1: { origin_id: 1, target_id: 2 } } });
+    realAutoLayout(() => ({ graph, rootGraph: graph, canvas: { graph } }))({ groups: "ignore", ...(anchor ? { anchor } : {}) });
+    return graph._nodes[0].pos;
+  };
+  assert.deepEqual([arrange(), arrange("origin"), arrange([10, 20])], [[70, 90], [0, 0], [10, 20]]);
+});
