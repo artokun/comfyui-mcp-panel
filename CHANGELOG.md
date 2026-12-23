@@ -21,6 +21,7 @@ All notable changes to this project are documented here. This project adheres to
 - Connected is now a green dot; other states are still spelled out. Tool activity in the chat is quieter.
 
 ### Fixed
+- The note about what changed after a panel update appears again on installs from ComfyUI Manager and the Comfy Registry.
 - CivitAI sign-in and sign-out work when ComfyUI is open at a LAN address, a hostname or behind a proxy. With an updated comfyui-mcp running on the same computer as the browser, sign-in finishes by itself. Otherwise, paste the CivitAI window's 127.0.0.1 address into the panel.
 - Lists in replies show their bullets and numbers again.
 
