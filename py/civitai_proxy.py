@@ -283,10 +283,12 @@ _MEDIA_TRANSFORM = re.compile(r"[A-Za-z0-9_=,-]{1,200}")
 _MEDIA_EXTS = frozenset({"jpeg", "jpg", "png", "webp", "gif", "mp4", "webm"})
 
 
-def _is_media_type(ctype):
-    if ctype == "application/octet-stream":
-        return True
-    return ctype.startswith(("image/", "video/")) and not ctype.startswith("image/svg")
+# Served from ComfyUI's own origin, so only plain picture and video types: never a
+# page, a script or a vector image that can carry one.
+_MEDIA_TYPES = frozenset({
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+    "video/mp4", "video/webm", "application/octet-stream",
+})
 
 
 def _ip_public(ip_str):
@@ -840,9 +842,7 @@ def register(routes, web, app=None):
                         if resp.status != 200:
                             return web.Response(status=resp.status)
                         ctype = resp.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip().lower()
-                        # This is served from ComfyUI's own origin, so never a page,
-                        # a script or an SVG.
-                        if not _is_media_type(ctype):
+                        if ctype not in _MEDIA_TYPES:
                             return web.Response(status=502, text="CivitAI did not return an image or video")
                         # Bound memory: refuse an over-cap body up front, and read in
                         # chunks so a length-less/lying upstream can't stream past the
