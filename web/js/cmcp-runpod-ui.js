@@ -345,12 +345,11 @@ export function createLocalContent(ctx, shell, opts = {}) {
         const gpu = (m[4].match(/·\s*([^·$]+?)(?:\s*·|\s*$)/) || [])[1];
         rows.push({ name: m[1].trim(), id: m[2], status: m[3], gpu: gpu ? gpu.trim() : "" });
       }
-      if (res?.ok !== false && (rows.length || /^No pods\b/.test(txt))) {
-        for (const id of leftPods()) {
-          const status = rows.find((r) => r.id === id)?.status;
-          if (!status || NOT_RUNNING.test(status)) forgetPod(id);
-          else knownRunning.add(id);
-        }
+      if (res?.ok === false || !(rows.length || /^No pods\b/.test(txt))) throw new Error("no usable answer");
+      for (const id of leftPods()) {
+        const status = rows.find((r) => r.id === id)?.status;
+        if (!status || NOT_RUNNING.test(status)) forgetPod(id);
+        else knownRunning.add(id);
       }
       const want = preselect || selectedPodId();
       podSelect.innerHTML = "";

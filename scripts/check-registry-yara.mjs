@@ -15,6 +15,8 @@
 //   $socket_stage_recv  .send( / .sendall( / .recv(   socket traffic, EITHER DIRECTION
 //   $http5              aiohttp.ClientSession
 //
+// It also reports socket.socket( and socket.create_connection(. That rule's id here is ours.
+//
 // WHITESPACE IS ALLOWED BEFORE THE PAREN: web/changelog.json was flagged on the prose
 // "Function.prototype.bind (#1867)", where the changelog generator's own " (#N)" suffix
 // supplied the paren.
@@ -52,14 +54,15 @@ export const RULES = [
   // superset, because this gate must fail CLOSED — a miss ships a flagged release.
   { id: "$socket_stage_recv", re: /\.(?:send(?:all|to)?|recv(?:from|_into)?)\s*\(/ },
   { id: "$http5", re: /aiohttp\s*\.\s*ClientSession/ },
+  { id: "socket", re: /socket\s*\.\s*(?:socket|create_connection)\s*\(/ },
   // The registry's rule for reading or changing environment variables. It hasn't published
   // its pattern names for this pack, so these ids are ours.
   { id: "env", rule: "python_environment_manipulation", re: /os\s*\.\s*(?:environ\s*\.\s*get\s*\(|environ\s*\[|getenv\s*\(|putenv\s*\()/ },
 ];
 
 // The matches we accept, by exact file, call and number of calls. The registry's rule
-// python_network_operations looks for Python socket code and also matches ordinary
-// JavaScript calls and release notes. Any other file, any other call or any other number fails, fewer too,
+// python_network_operations looks for Python network code and also matches ordinary
+// JavaScript calls and release notes. A file can match two rules. Any other file, any other call or any other number fails, fewer too,
 // so this list always says exactly what ships. Changing it takes a reason beside the
 // change, and the same change in docs/registry-scan-exception.md.
 export const EXCEPTIONS = [
@@ -90,8 +93,50 @@ export const EXCEPTIONS = [
   {
     file: "__init__.py",
     rule: "python_environment_manipulation",
-    calls: { "os.environ.get(": 2, "os.environ[": 1 },
-    reason: "Reads COMFYUI_MCP_DSH_BIN and APPDATA to find the DeepSeek Harness program. Nothing is changed.",
+    calls: { "os.environ.get(": 10, "os.environ[": 1 },
+    reason: "Reads the agent's port, ComfyUI's address and folder, and where agent programs are installed. Nothing is changed.",
+  },
+  {
+    file: "py/apps_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 1 },
+    reason: "Reads COMFYUI_MCP_APPS_DIR, the folder for saved apps. Nothing is changed.",
+  },
+  {
+    file: "py/model_download.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 2 },
+    reason: "Reads whether model downloads are allowed, and the size limit. Nothing is changed.",
+  },
+  {
+    file: "py/training_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 2 },
+    reason: "Reads the two settings for the training folder. Nothing is changed.",
+  },
+  {
+    file: "__init__.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1, "socket.socket(": 1 },
+    reason: "Asks the launcher on this computer to start the agent, and checks whether an agent answers on its port.",
+  },
+  {
+    file: "py/apps_routes.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1 },
+    reason: "Queues a saved app's workflow in this ComfyUI.",
+  },
+  {
+    file: "py/civitai_proxy.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 2 },
+    reason: "Reaches CivitAI for the browser: one session for its fixed addresses, one for redirects to public addresses only.",
+  },
+  {
+    file: "py/model_download.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1 },
+    reason: "Downloads a model that the user asks for.",
   },
 ];
 
@@ -210,7 +255,8 @@ export function scanArchive(files) {
 /** Every difference between what ships and the accepted matches, one line each. */
 export function unexpectedMatches(result, exceptions = EXCEPTIONS) {
   const problems = [];
-  const accepted = new Map(exceptions.map((entry) => [entry.file, entry.calls]));
+  const accepted = new Map();
+  for (const { file, calls } of exceptions) accepted.set(file, { ...accepted.get(file), ...calls });
   for (const file of new Set([...result.files, ...accepted.keys()])) {
     const found = Object.assign({}, ...(result.byFile.get(file) || []).map((f) => f.calls));
     const allowed = accepted.get(file) || {};

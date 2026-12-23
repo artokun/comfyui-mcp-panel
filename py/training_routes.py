@@ -23,7 +23,6 @@ import logging
 import os
 import pathlib
 import stat as stat_module
-from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
 
 try:
     from . import media_bytes as _media_bytes
@@ -53,10 +52,10 @@ def _training_roots() -> list:
     two processes with different training roots can't share a job registry
     anyway (codex finding; fail closed, never widen containment client-side)."""
     roots = []
-    override = environ.get("COMFYUI_MCP_TRAINING_DIR", "").strip()
+    override = os.environ.get("COMFYUI_MCP_TRAINING_DIR", "").strip()
     if override:
         roots.append(override)
-    base = environ.get("COMFYUI_MCP_DATA_DIR", "").strip() or os.path.join(
+    base = os.environ.get("COMFYUI_MCP_DATA_DIR", "").strip() or os.path.join(
         pathlib.Path.home(), ".comfyui-mcp"
     )
     roots.append(os.path.join(base, "training"))

@@ -730,24 +730,20 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
     ``private_denial`` also refuses a caller on another computer that names no page;
     it guards the user's CivitAI session. Neither is a login."""
     import aiohttp  # ComfyUI ships aiohttp
-    # Bare-name import: the registry's network rule matches the DOTTED module
-    # spelling of the session class. ClientTimeout is not matched, so it stays
-    # dotted and obvious.
-    from aiohttp import ClientSession, TCPConnector
     from yarl import URL  # aiohttp's own URL type (for manual redirect joins)
 
     def _session(timeout=30):
         """For CivitAI's own fixed addresses. Some VPNs and proxies answer every name
         with a non-public address, so these must not go through _public_session."""
-        return ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), cookie_jar=aiohttp.DummyCookieJar())
+        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), cookie_jar=aiohttp.DummyCookieJar())
 
     def _public_session(timeout):
         """For addresses a redirect names: it can only connect to public ones, checked
         as it dials."""
-        return ClientSession(
+        return aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=timeout),
             cookie_jar=aiohttp.DummyCookieJar(),
-            connector=TCPConnector(resolver=_public_only_resolver()),
+            connector=aiohttp.TCPConnector(resolver=_public_only_resolver()),
         )
 
     def _refused(request):

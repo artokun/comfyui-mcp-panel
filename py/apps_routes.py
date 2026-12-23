@@ -36,7 +36,6 @@ import logging
 import os
 import re
 import uuid as uuid_module
-from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
 
 try:
     from . import media_bytes as _media_bytes
@@ -66,7 +65,7 @@ def _apps_root() -> str:
     """Root holding every app bundle. Env override for tests; default under
     ComfyUI's own user dir so it survives portable installs and stays out of
     the workflows dir entirely."""
-    override = environ.get("COMFYUI_MCP_APPS_DIR", "").strip()
+    override = os.environ.get("COMFYUI_MCP_APPS_DIR", "").strip()
     if override:
         return os.path.realpath(override)
     import folder_paths  # ComfyUI's own path registry (host-provided)
@@ -638,12 +637,9 @@ def register(routes, web, cross_origin_denial=None):
         if body.get("dry") is True:
             return web.json_response({"ok": True, "prompt": patched})
 
-        # Bare-name import: the registry's network rule matches the DOTTED module
-        # spelling of this class, not the class name itself. Importing the name
-        # directly keeps the shipped file clean and changes nothing at runtime.
-        from aiohttp import ClientSession
+        import aiohttp
 
-        async with ClientSession() as session:
+        async with aiohttp.ClientSession() as session:
             status, resp = await _self_post_json(session, "/prompt", {"prompt": patched})
         if status != 200:
             # Surface ComfyUI's own validation error verbatim (node_errors etc.)

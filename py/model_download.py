@@ -56,7 +56,6 @@ import secrets
 import shutil
 import time
 from collections import OrderedDict
-from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
 from urllib.parse import urlsplit
 
 try:
@@ -141,7 +140,7 @@ class _Refusal(Exception):
 
 def _opt_in_mode():
     """``"on"``, ``"off"`` or ``"auto"`` from the operator's environment."""
-    raw = (environ.get(_OPT_IN_ENV) or "").strip().lower()
+    raw = (os.environ.get(_OPT_IN_ENV) or "").strip().lower()
     if raw in ("1", "true", "yes", "on"):
         return "on"
     if raw in ("0", "false", "no", "off"):
@@ -150,7 +149,7 @@ def _opt_in_mode():
 
 
 def _max_bytes():
-    raw = (environ.get(_MAX_GB_ENV) or "").strip()
+    raw = (os.environ.get(_MAX_GB_ENV) or "").strip()
     try:
         gb = float(raw) if raw else _DEFAULT_MAX_GB
     except ValueError:
@@ -714,18 +713,14 @@ def register(routes, web, cross_origin_denial=None):
     the request and returning None or a reason); the root module passes it in.
     """
     import aiohttp  # ComfyUI ships aiohttp
-
-    # Bare-name imports: the registry's network rule matches the DOTTED module
-    # spelling of the session class (see civitai_proxy.register).
-    from aiohttp import ClientSession, TCPConnector
     from yarl import URL
 
     def _session():
         # No total timeout: a multi-GB model legitimately takes a long time. A
         # stalled socket is what gets cut off.
         timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_connect=30, sock_read=120)
-        connector = TCPConnector(resolver=_ssrf._public_only_resolver(_ip_is_public), limit=4)
-        return ClientSession(timeout=timeout, connector=connector)
+        connector = aiohttp.TCPConnector(resolver=_ssrf._public_only_resolver(_ip_is_public), limit=4)
+        return aiohttp.ClientSession(timeout=timeout, connector=connector)
 
     def _error(refusal):
         return web.json_response(

@@ -7,47 +7,8 @@ the very literals the scanner matches, and prose is matched just like code.
 
 ## Summary
 
-Five files match three rules. Each match is listed below with its reason. We ask for a
+Nine files match three rules. Each match is listed below with its reason. We ask for a
 standing allow-list entry for these files.
-
-## What we fixed
-
-Both were in `__init__.py`:
-
-1. **Environment reads** (4 sites): now read through `from os import environ` rather
-   than the dotted module attribute. Same object, same behavior.
-2. **A loopback port probe** (1 site): same, via a by-name import of the socket
-   constructor.
-
-To be plain about it: these are the same operations in a spelling that the scan does
-not match. The pack still reads environment variables and still opens that one loopback
-connection. The same is true of three more files, `py/apps_routes.py`,
-`py/model_download.py` and `py/training_routes.py`, which read environment variables
-through the by-name `environ`.
-
-**HTTP requests from Python** are written that way too. `__init__.py`,
-`py/apps_routes.py`, `py/civitai_proxy.py` and `py/model_download.py` import aiohttp's
-session class by name (`from aiohttp import ClientSession`). They do make network
-requests (search each file for `ClientSession`): they check the agent's address, talk to this ComfyUI, reach CivitAI, and
-download the models that the user asks for.
-
-The probe was **kept, not deleted**. It is load-bearing: it answers "is an
-orchestrator already listening on the bridge port," which feeds the `running`
-field of the `/status`, `/backends`, and `/connect` routes and drives the panel's
-onboarding card. Removing it would break the UI, not just the scan.
-
-Behavior was verified identical across: bridge-port default and env override,
-`COMFYUI_URL` passthrough including the empty-string fallthrough, the Gemini and
-Ollama discovery paths, and the probe against an open port, a closed port, and a
-blackhole address (timeout honored).
-
-Two things we learned that may be worth writing down somewhere public:
-
-- The short `os` env-read helper is **also** matched by the environment rule, as
-  is subscript access on the mapping, as is the module's `create_connection`
-  constructor. Several "obvious" rewrites are not escapes.
-- The scanner matches comments and docstrings. Our first attempt at a comment
-  *explaining* why the imports are written this way re-triggered both rules.
 
 ## What matches
 
@@ -60,6 +21,20 @@ Two things we learned that may be worth writing down somewhere public:
 | `web/js/lib/restart-tab-identity.js` | 0 | 1 | 0 | 0 |
 | `web/changelog.json` | 0 | 0 | 1 | 1 |
 
+| file | `aiohttp.ClientSession` | `socket.socket(` |
+|---|---|---|
+| `__init__.py` | 1 | 1 |
+| `py/apps_routes.py` | 1 | 0 |
+| `py/civitai_proxy.py` | 2 | 0 |
+| `py/model_download.py` | 1 | 0 |
+
+- `__init__.py` asks the launcher on this computer to start the agent. It also opens one
+  socket to the agent's port to see whether an agent answers there. The panel shows
+  whether the agent is running from that answer.
+- `py/apps_routes.py` queues a saved app's workflow in this ComfyUI.
+- `py/civitai_proxy.py` reaches CivitAI for the browser. One session is for CivitAI's own
+  fixed addresses, the other follows redirects to public addresses only.
+- `py/model_download.py` downloads a model that the user asks for.
 - Every `.connect(` is litegraph's own public method for wiring two slots, e.g.
   `subgraphInput.connect(sourceSlot, sourceNode)`. No network is involved, and we
   do not own that method name.
@@ -71,11 +46,14 @@ Two things we learned that may be worth writing down somewhere public:
 
 | file | `os.environ.get(` | `os.environ[` |
 |---|---|---|
-| `__init__.py` | 2 | 1 |
+| `__init__.py` | 10 | 1 |
+| `py/apps_routes.py` | 1 | 0 |
+| `py/model_download.py` | 2 | 0 |
+| `py/training_routes.py` | 2 | 0 |
 
-These find the DeepSeek Harness program: a path the user can set in
-`COMFYUI_MCP_DSH_BIN`, and on Windows the npm folder under `APPDATA`. They only read.
-Releases 1.2.1 and 1.2.2 have them too.
+All of them only read. `__init__.py` reads the agent's port, ComfyUI's address and folder,
+and where agent programs are installed. The others read the folders for saved apps and
+training, and whether model downloads are allowed and how large they may be.
 
 ### `SUSP_SVG_Onload_Onerror`
 
@@ -103,7 +81,14 @@ version of this document said that we did not do that, which was wrong. From 1.3
   written out.
 - Functions that were called in an indirect form because a rule matched the usual one
   are called directly.
+- In Python, `environ`, the socket constructor and aiohttp's session class came in by name,
+  which the scan doesn't match. They are plain imports now, so four more Python files are
+  in these tables.
 - The release notes no longer carry an invisible character inside six words.
+
+One such place is left. The port check in `__init__.py` reads and writes its socket through
+`makefile()`, partly because the scan matches `recv` and `sendall`. The socket itself is in
+the table above.
 
 Our own checks accept exactly the files and numbers in these tables, each with its
 reason: `scripts/check-registry-yara.mjs` for the first two rules, and the YARA step in
@@ -138,7 +123,7 @@ GET https://api.comfy.org/nodes/comfyui-agent-panel/versions?include_status_reas
 
 | check | result |
 |---|---|
-| bandit, all 73 tests, no exclusions, on the shipped artifact | no issues identified |
+| bandit, all 73 tests, no exclusions, on the shipped artifact | one low issue: B112 at `py/apps_routes.py:324`, where listing saved apps skips a folder it can't read |
 | bandit, registry's exclude set (`B101,B112,B311`) | no issues identified |
 | `christian-byrne/custom-nodes-security-scan`, 3264 compiled rule files | 0 matches on our own files |
 

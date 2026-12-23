@@ -44,14 +44,12 @@ import ipaddress
 import json
 import os
 import shutil
+import socket
 import sys
 
-# These two come in by name because the registry's scan matches the dotted spellings.
-# docs/registry-scan-exception.md says so, and lists what else the scan reports here:
-# `_dsh_cli` below reads two variables with the dotted spelling. Don't reword code to
-# avoid a match. Accept it by name in scripts/check-registry-yara.mjs, with the reason.
-from os import environ
-from socket import AF_INET, SOCK_STREAM, gethostname, socket
+# The registry's scan reports the environment reads, the port probe and the HTTP request
+# in this file. Don't reword code to avoid a match. Accept it by name in
+# scripts/check-registry-yara.mjs, with the reason.
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
@@ -65,7 +63,7 @@ _BRIDGE_HOST = "127.0.0.1"
 # 9199 is the dedicated bridge default. 9180 collided with Logitech G HUB's
 # lghub_agent; the browser still tries 9180 as a legacy fallback so a live
 # session on the old port is not stranded across a panel update.
-_BRIDGE_PORT = int(environ.get("COMFYUI_MCP_BRIDGE_PORT", "9199"))
+_BRIDGE_PORT = int(os.environ.get("COMFYUI_MCP_BRIDGE_PORT", "9199"))
 # Previous compiled default. Probed when 9199 is silent so a live session on
 # 9180 is still `running` and Connect does not spawn a second orchestrator.
 _LEGACY_BRIDGE_PORT = 9180
@@ -374,7 +372,7 @@ def _same_machine(request):
         from urllib.parse import urlsplit
 
         host = urlsplit("//" + (headers.get("Host") or "")).hostname or ""
-        name = gethostname().lower()
+        name = socket.gethostname().lower()
         # ".local" is the local network's own naming, never a public domain.
         if host and host in ("localhost", name, name.split(".")[0], name.split(".")[0] + ".local"):
             return True
@@ -490,10 +488,10 @@ async def _launcher_request(action):
         }
     spec = _launcher_request_spec(action, config)
     try:
-        from aiohttp import ClientSession, ClientTimeout  # type: ignore
+        import aiohttp  # type: ignore
 
-        timeout = ClientTimeout(total=3.0, connect=1.0)
-        async with ClientSession(timeout=timeout) as session:
+        timeout = aiohttp.ClientTimeout(total=3.0, connect=1.0)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.request(
                 spec["method"], spec["url"], headers=spec["headers"]
             ) as response:
@@ -548,7 +546,7 @@ def _ollama_installed():
     if _provider_cli("ollama"):
         return True
     if sys.platform == "win32":
-        local = environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.isfile(os.path.join(local, "Programs", "Ollama", "ollama.exe"))
     return os.path.isfile("/usr/local/bin/ollama") or os.path.isfile("/opt/homebrew/bin/ollama")
 
@@ -559,13 +557,13 @@ def _antigravity_installed():
     shells, like Ollama's). The env override mirrors the orchestrator's
     resolveAgyBin so an env-var-only install doesn't read "not installed" in
     onboarding until the orchestrator's readiness frame corrects it."""
-    override = (environ.get("COMFYUI_MCP_ANTIGRAVITY_PATH") or "").strip()
+    override = (os.environ.get("COMFYUI_MCP_ANTIGRAVITY_PATH") or "").strip()
     if override and os.path.isfile(override):
         return True
     if _provider_cli("antigravity"):
         return True
     if sys.platform == "win32":
-        local = environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.isfile(os.path.join(local, "agy", "bin", "agy.exe"))
     return os.path.isfile(os.path.join(os.path.expanduser("~"), ".local", "bin", "agy"))
 
@@ -583,7 +581,7 @@ def _pi_installed():
         # (extensionless pi or pi.exe) can advertise this backend as installed.
         return bool(path) and not str(path).strip().lower().endswith((".cmd", ".bat"))
 
-    override = (environ.get("COMFYUI_MCP_PI_PATH") or "").strip()
+    override = (os.environ.get("COMFYUI_MCP_PI_PATH") or "").strip()
     if spawnable(override) and os.path.isfile(override):
         return True
     for name in _PROVIDER_CLIS["pi"]:
@@ -595,7 +593,7 @@ def _pi_installed():
             if spawnable(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 return True
     if sys.platform == "win32":
-        local = environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         candidate = os.path.join(local, "pi", "bin", "pi.exe")
     else:
         candidate = os.path.join(os.path.expanduser("~"), ".local", "bin", "pi")
@@ -808,7 +806,7 @@ def _probe_bridge(host, port, timeout=_PROBE_TIMEOUT_S):
             {"type": "hello", "tab_id": "pack-probe", "backend": "claude"}
         ).encode("utf-8")
     )
-    with socket(AF_INET, SOCK_STREAM) as probe:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(timeout)
         if probe.connect_ex((host, port)) != 0:
             return result
@@ -1138,7 +1136,7 @@ def _without_userinfo(url):
 def _detect_comfyui_url():
     """Best-effort: the URL of THIS ComfyUI instance, so the panel can prefill the
     one-command start line the user runs (``… connect <url>``)."""
-    configured = environ.get("COMFYUI_URL")
+    configured = os.environ.get("COMFYUI_URL")
     if configured:
         return _without_userinfo(configured)
     host, port = "127.0.0.1", 8188
@@ -1166,7 +1164,7 @@ def _local_comfyui_path():
     Returns "" when it cannot be determined (headless/older host) so the panel
     advertises no local path and the orchestrator falls back to its own workspace
     detection."""
-    override = (environ.get("COMFYUI_PATH") or "").strip()
+    override = (os.environ.get("COMFYUI_PATH") or "").strip()
     try:
         import folder_paths  # type: ignore
 

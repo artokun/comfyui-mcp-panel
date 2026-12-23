@@ -276,11 +276,16 @@ jobs:
       # scripts/check-registry-yara.mjs (added in #1874) does model that family; it had
       # simply never been wired to anything, so it only ran when someone remembered.
       #
-      # The script also checks python_environment_manipulation. Five files match and are
-      # accepted by name: WebSocket .send() and LiteGraph .connect() calls in JavaScript,
-      # two old release notes, and three environment reads in Python. EXCEPTIONS in the script lists each file with its reason and its exact
-      # number of calls. Any other file, call or number fails the build. Don't reword code
-      # to avoid a match: the registry bans disguised code.
+      # The script also checks python_environment_manipulation.
+      # Accepted by name, with a reason and the exact number of calls (EXCEPTIONS in the script):
+      #   web/js/comfyui-mcp-panel.js, web/js/lib/unpack-link-verify.js,
+      #   web/js/lib/restart-tab-identity.js   WebSocket .send() and LiteGraph .connect()
+      #   web/changelog.json                   two old release notes
+      #   __init__.py, py/apps_routes.py, py/model_download.py   environment reads and requests
+      #   py/civitai_proxy.py                  requests to CivitAI
+      #   py/training_routes.py                environment reads
+      # Any other file, call or number fails the build. Don't reword code to avoid a match:
+      # the registry bans disguised code.
       - name: Security scan (Comfy Registry parity — network rules)
         run: node scripts/check-registry-yara.mjs
 

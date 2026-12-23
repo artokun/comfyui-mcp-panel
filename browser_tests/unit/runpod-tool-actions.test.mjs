@@ -304,6 +304,20 @@ test("when RunPod can't be asked, the pod may still cost money, and Stop stays",
   }
 });
 
+test("a list that failed says so, never that there are no pods", async (t) => {
+  for (const [list, refuse] of [["RunPod didn't answer", null], ["RunPod API 503", "list"], [new Error("timed out"), null]]) {
+    const { state, el, view } = await mount(t, { list });
+    state.refuse = refuse;
+    view.onActivate();
+    await flush();
+    assert.match(el.podSelect.children[0].label, /couldn't list pods/, String(list));
+  }
+  const { el, view } = await mount(t, { list: "No pods on this RunPod account. Create one" });
+  view.onActivate();
+  await flush();
+  assert.match(el.podSelect.children[0].label, /no pods yet/);
+});
+
 const here = { status: { watching: false }, target: { is_local: true } };
 
 test("the notice and Stop come back after closing the drawer, and after a page reload", async (t) => {

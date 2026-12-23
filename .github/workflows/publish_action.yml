@@ -200,8 +200,14 @@ jobs:
       # every one of them (#1886). The replica scans the published archive (git-tracked
       # minus .comfyignore), never the repo: tests and scripts still contain every
       # trigger, and a repo-wide read would have called the clean 0.15.113 dirty.
-      # Only the matches listed by file, reason and exact count in the script's EXCEPTIONS
-      # pass; anything else stops the publish. See the same step in ci.yml.
+      # Accepted by name, with a reason and the exact number of calls (EXCEPTIONS in the script):
+      #   web/js/comfyui-mcp-panel.js, web/js/lib/unpack-link-verify.js,
+      #   web/js/lib/restart-tab-identity.js   WebSocket .send() and LiteGraph .connect()
+      #   web/changelog.json                   two old release notes
+      #   __init__.py, py/apps_routes.py, py/model_download.py   environment reads and requests
+      #   py/civitai_proxy.py                  requests to CivitAI
+      #   py/training_routes.py                environment reads
+      # Anything else stops the publish. See the same step in ci.yml.
       - name: Security scan (Comfy Registry parity — network rules)
         run: node scripts/check-registry-yara.mjs
 

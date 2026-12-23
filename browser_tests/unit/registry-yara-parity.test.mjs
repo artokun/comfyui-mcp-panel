@@ -208,16 +208,23 @@ test("#1886 a bare-name aiohttp import is not $http5; the dotted form is", () =>
 
 test("the shipped pack matches exactly the accepted exceptions", () => {
   assert.deepEqual(unexpectedMatches(scanArchive(loadShippedArchive(ROOT))), []);
-  assert.deepEqual(EXCEPTIONS.map((entry) => entry.file), [
-    "web/js/comfyui-mcp-panel.js",
-    "web/js/lib/unpack-link-verify.js",
-    "web/js/lib/restart-tab-identity.js",
-    "web/changelog.json",
-    "__init__.py",
+  const net = "python_network_operations";
+  const env = "python_environment_manipulation";
+  assert.deepEqual(EXCEPTIONS.map((entry) => [entry.file, entry.rule]), [
+    ["web/js/comfyui-mcp-panel.js", net],
+    ["web/js/lib/unpack-link-verify.js", net],
+    ["web/js/lib/restart-tab-identity.js", net],
+    ["web/changelog.json", net],
+    ["__init__.py", env],
+    ["py/apps_routes.py", env],
+    ["py/model_download.py", env],
+    ["py/training_routes.py", env],
+    ["__init__.py", net],
+    ["py/apps_routes.py", net],
+    ["py/civitai_proxy.py", net],
+    ["py/model_download.py", net],
   ]);
   for (const entry of EXCEPTIONS) {
-    const env = entry.file === "__init__.py";
-    assert.equal(entry.rule, env ? "python_environment_manipulation" : "python_network_operations");
     assert.ok(entry.reason.length > 20, `${entry.file} needs a reason`);
   }
 });
@@ -225,7 +232,9 @@ test("the shipped pack matches exactly the accepted exceptions", () => {
 test("the exception document lists the same files and numbers", () => {
   const doc = readFileSync(join(ROOT, "docs", "registry-scan-exception.md"), "utf8");
   for (const { file, rule, calls } of EXCEPTIONS) {
-    const columns = rule === "python_network_operations" ? [".connect(", ".send(", ".recv(", ".bind("] : ["os.environ.get(", "os.environ["];
+    const columns = rule !== "python_network_operations" ? ["os.environ.get(", "os.environ["]
+      : file.endsWith(".py") ? ["aiohttp.ClientSession", "socket.socket("]
+      : [".connect(", ".send(", ".recv(", ".bind("];
     assert.ok(doc.includes(`| \`${file}\` | ${columns.map((call) => calls[call] || 0).join(" | ")} |`), file);
   }
 });
@@ -255,6 +264,22 @@ test("reading an environment variable is a match in every dotted spelling", () =
   ]) {
     assert.deepEqual(flags([{ file: "x.py", text: `v = ${text}\n` }]).findings.map((f) => f.calls), [{ [call]: 1 }]);
   }
+});
+
+test("opening a socket is a match in both spellings, and Python never takes these in by name", () => {
+  for (const call of ["socket.socket(", "socket.create_connection("]) {
+    assert.deepEqual(flags([{ file: "x.py", text: `s = ${call}a)\n` }]).findings.map((f) => f.calls), [{ [call]: 1 }]);
+  }
+  for (const { file, text } of loadShippedArchive(ROOT).filter((f) => f.file.endsWith(".py"))) {
+    assert.doesNotMatch(text, /from (?:os|socket) import|from aiohttp import.*ClientSession/, file);
+  }
+});
+
+test("two rules in one file are both counted", () => {
+  const exceptions = [{ file: "a.py", calls: { "os.getenv(": 1 } }, { file: "a.py", calls: { "aiohttp.ClientSession": 1 } }];
+  const both = 'v = os.getenv("A")\n' + HTTP;
+  assert.deepEqual(unexpectedMatches(scanArchive([{ file: "a.py", text: both }]), exceptions), []);
+  assert.equal(unexpectedMatches(scanArchive([{ file: "a.py", text: HTTP }]), exceptions).length, 1);
 });
 
 test("a call is found inside a template string and after any regular expression", () => {

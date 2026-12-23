@@ -142,7 +142,7 @@ class StatusPath(_Case):
             ("http://host:8188/a@b", "http://host:8188/a@b"),
             ("me:secret@host:8188", "host:8188"),
         ):
-            with patch.dict(self.pack.environ, {"COMFYUI_URL": given}):
+            with patch.dict(self.pack.os.environ, {"COMFYUI_URL": given}):
                 _, body = await self.ask("GET", "/status")
             self.assertEqual(body["comfyui_url"], shown)
 

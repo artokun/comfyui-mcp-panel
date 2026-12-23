@@ -25,7 +25,7 @@ All notable changes to this project are documented here. This project adheres to
 - A chat is passed on by itself only to the agent you had it with. After you switch agents, reload the page or open an older chat, another agent sees it only if you press **Bring the earlier chat**. The same agent still picks up where you left off after a restart or an update.
 - Workflow downloads from CivitAI are no longer cut short when CivitAI sends them compressed.
 - RunPod: **Start** and **Deploy new pod** now ask the agent in the chat instead of failing. The request tells it to check with you before it spends money. **Start it on RunPod yourself** is next to them.
-- RunPod: after **Use Local**, the panel says when your pod is still running and still costs money, with **Stop** right there. It still says so after you close the drawer or reload the page, until RunPod reports the pod stopped or gone. If RunPod can't be asked, it says that the pod may still cost money, and **Stop** stays available.
+- RunPod: after **Use Local**, the panel says when your pod is still running and still costs money, with **Stop** right there. It still says so after you close the drawer or reload the page, until RunPod reports the pod stopped or gone. If RunPod can't be asked, it says that the pod may still cost money, and **Stop** stays available. The pod list then says that the pods couldn't be listed, not that you have none.
 
 ### Security
 - Tighter checks on requests to the panel's own server. If ComfyUI is behind a reverse proxy over plain http, the proxy must pass on the address you opened. In nginx: `proxy_set_header Host $http_host;`

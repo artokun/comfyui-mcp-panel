@@ -4,8 +4,8 @@
 //
 // Releases up to 1.2.2 did: names put together from pieces, methods reached by a string,
 // early-captured functions called through a saved Reflect.apply, and an invisible
-// character inside words in web/changelog.json. In Python, `environ` and aiohttp's session
-// class still come in by name for that reason; docs/registry-scan-exception.md says so.
+// character inside words in web/changelog.json. In Python, `environ`, `socket` and aiohttp's
+// session class came in by name for the same reason; since 1.3.0 they are plain too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadShippedArchive } from "../../scripts/check-registry-yara.mjs";
