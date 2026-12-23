@@ -17,6 +17,8 @@
 // NOT AFFECTED: loopback ws:// bridges, and a Bridge URL the user typed by hand — the user
 // chose those, nobody can plant them through the advertise route.
 
+import { directLocalBridgeUrl } from "./direct-local-bridge.js";
+
 export const PAIRING_FRAGMENT_PARAM = "cmcp-pair";
 export const PAIRING_STORAGE_KEY = "cmcp.bridgePairingKey";
 export const BRIDGE_SIG_PREFIX = "cmcp-bridge-v1\n";
@@ -102,12 +104,46 @@ export function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
-export async function bridgeSigFor(key, url, subtle = globalThis.crypto?.subtle) {
+async function hmacHex(key, message, subtle) {
   if (!subtle) throw new Error("WebCrypto unavailable");
   const enc = new TextEncoder();
   const cryptoKey = await subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await subtle.sign("HMAC", cryptoKey, enc.encode(BRIDGE_SIG_PREFIX + url)));
+  const mac = new Uint8Array(await subtle.sign("HMAC", cryptoKey, enc.encode(message)));
   return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function bridgeSigFor(key, url, subtle = globalThis.crypto?.subtle) {
+  return hmacHex(key, BRIDGE_SIG_PREFIX + url, subtle);
+}
+
+// PROVING OURSELVES TO THE BRIDGE. The pod serves the advertised URL to anyone who can
+// reach it, so the `token` in that URL is only a ticket: comfyui-mcp ignores a connection
+// that carries it until its hello also carries HMAC-SHA256(K, prefix + ticket). A verified
+// URL says so with `proof=1`; without it, comfyui-mcp is older and wants no proof.
+export const BRIDGE_PROOF_PREFIX = "cmcp-bridge-proof-v1\n";
+// Kept by whole URL, never by ticket: the ticket is public, so anyone can put it in a URL.
+const proofs = new Map(); // verified URL, or the loopback URL it names → proof
+
+function ticketOf(url) {
+  try {
+    return new URL(url).searchParams.get("token") || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Work out the proof for a URL whose sig has verified, ready for the hello. */
+export async function prepareBridgeProof(key, verifiedUrl, subtle = globalThis.crypto?.subtle) {
+  const ticket = ticketOf(verifiedUrl);
+  if (!key || !ticket || new URL(verifiedUrl).searchParams.get("proof") !== "1") return;
+  const proof = await hmacHex(key, BRIDGE_PROOF_PREFIX + ticket, subtle);
+  for (const url of [verifiedUrl, directLocalBridgeUrl({ secureUrl: verifiedUrl })]) if (url) proofs.set(url, proof);
+  while (proofs.size > 16) proofs.delete(proofs.keys().next().value);
+}
+
+/** The proof to send on a connection to `url`, or undefined when none is wanted. */
+export function bridgeProofFor(url) {
+  return proofs.get(url);
 }
 
 /**

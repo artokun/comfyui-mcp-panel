@@ -356,6 +356,7 @@ import { redactWidgetValue } from "./lib/widget-secret-redaction.js";
 import { pickAdvertisedBridgeUrl, acceptableLoopbackBridgeUrl } from "./lib/advertised-bridge-url.js";
 import { createDirectLocalPlanner, trackDial, DIRECT_LOCAL_OPEN_TIMEOUT_MS } from "./lib/direct-local-bridge.js";
 import {
+  bridgeProofFor,
   bridgeSecretGate,
   bridgeSecretRefused,
   classifyAdvertisedBridge,
@@ -364,6 +365,7 @@ import {
   isLoopbackUrl,
   normalizePairingCode,
   pairingCardView,
+  prepareBridgeProof,
   savePairingKey,
   storedPairingKey,
   trustChosenBridgeUrl,
@@ -3404,7 +3406,7 @@ const DOCS_URL = "https://comfyui-mcp.artokun.io/docs";
 // could never catch the real failure, that set-version.mjs was not run at all,
 // since one script writes them together. That is how 0.15.86..0.15.96 shipped
 // still announcing 0.15.85.
-const PANEL_VERSION = "1.2.1";
+const PANEL_VERSION = "1.2.2";
 
 // #1269 — ONE panel bundle per page, arbitrated AT MODULE SCOPE, before either
 // copy's registration polling can run. Two installs of this pack (a git clone at
@@ -32057,6 +32059,8 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // distinct from workflowTabId(), whose saved-workflow path can be
             // reused by another browser tab.
             tabSessionId,
+            // Shows comfyui-mcp that this browser is the one the user paired.
+            bridgeProof: bridgeProofFor(target.url),
             resume,
             // #570 — the durable per-instance workflow uuid (the SAME identity that
             // keys the durable chat transcript). Unlike workflowTabId()'s ephemeral
@@ -46035,6 +46039,7 @@ function buildPanel() {
         refused: data && data.refused,
         key: storedPairingKey(globalThis.localStorage),
       });
+      if (verdict.secure) await prepareBridgeProof(storedPairingKey(globalThis.localStorage), verdict.secure);
       if (verdict.secure) bridgeSecretGate.markVerified(verdict.secure);
       else if (verdict.reason) notePairingRefusal(verdict.reason);
       notePairingVerdict(verdict.secure ? null : verdict.reason);

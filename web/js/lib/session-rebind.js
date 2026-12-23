@@ -750,6 +750,7 @@ export function buildHelloPayload({
   comfyuiUrl,
   comfyuiPath,
   tabSessionId,
+  bridgeProof,
   resume,
   workflowUuid,
   lostReplies,
@@ -837,6 +838,9 @@ export function buildHelloPayload({
   if (typeof tabSessionId === "string" && tabSessionId.trim()) {
     frame.tab_session_id = tabSessionId.trim();
   }
+  // Says that this panel can prove itself, so a missing proof means "not paired", not "old".
+  frame.bridge_proof_v = 1;
+  if (bridgeProof) frame.bridge_proof = bridgeProof;
   if (comfyuiUrl) frame.comfyui_url = comfyuiUrl;
   if (typeof comfyuiPath === "string" && comfyuiPath.trim()) {
     frame.comfyui_path = comfyuiPath.trim();

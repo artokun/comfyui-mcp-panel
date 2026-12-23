@@ -10,6 +10,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import {
+  bridgeProofFor,
   bridgeSigFor,
   classifyAdvertisedBridge,
   consoleUrlAllowed,
@@ -19,6 +20,7 @@ import {
   extractPairingFromHash,
   normalizePairingCode,
   pairingCardView,
+  prepareBridgeProof,
   PAIRING_STORAGE_KEY,
   savePairingKey,
   storedPairingKey,
@@ -225,4 +227,35 @@ test("pairing card: one quiet line when nothing is waiting on a code", () => {
       state: "idle",
     });
   }
+});
+
+test("a verified proof=1 URL gets the proof comfyui-mcp expects, on the tunnel and on loopback", async () => {
+  const url = "wss://a.example/?token=ticket&proof=1&local=9199";
+  await prepareBridgeProof(VECTOR_KEY, url, subtle);
+  // Same vector comfyui-mcp's bridge-ticket.test.ts pins.
+  const proof = "5842732162316927ccc420b68b3973662485ad789752992a88b457c731a33624";
+  assert.equal(bridgeProofFor(url), proof);
+  assert.equal(bridgeProofFor("ws://127.0.0.1:9199/?token=ticket"), proof);
+  // The same ticket at an address nobody signed gets nothing.
+  for (const other of ["ws://127.0.0.1:6666/?token=ticket", "ws://127.0.0.1:9199/x?token=ticket", "wss://b.example/?token=ticket&proof=1"]) {
+    assert.equal(bridgeProofFor(other), undefined);
+  }
+});
+
+test("an older comfyui-mcp's URL, a hand-typed URL and a plain local one get no proof", async () => {
+  await prepareBridgeProof(VECTOR_KEY, "wss://a.example/?token=old-style", subtle);
+  await prepareBridgeProof(null, "wss://a.example/?token=no-key&proof=1", subtle);
+  for (const url of ["wss://a.example/?token=old-style", "wss://a.example/?token=no-key&proof=1", "ws://127.0.0.1:9199", ""]) {
+    assert.equal(bridgeProofFor(url), undefined);
+  }
+});
+
+test("a bridge that wants a proof is dialled only on the port inside its signed URL", async () => {
+  const { directLocalBridgeUrl } = await import("../../web/js/lib/direct-local-bridge.js");
+  const localUrl = "ws://127.0.0.1:6666";
+  const at = (query) => directLocalBridgeUrl({ secureUrl: `wss://t.example/?token=k${query}`, localUrl });
+  assert.equal(at("&proof=1&local=9199"), "ws://127.0.0.1:9199/?token=k");
+  assert.equal(at("&proof=1"), null);
+  assert.equal(at("&proof=1&local=9199%40evil.example"), null);
+  assert.equal(at(""), "ws://127.0.0.1:6666/?token=k");
 });
