@@ -100,6 +100,7 @@ import {
 // it is how this repo keeps producing near-duplicate bugs, per that file's own header.
 import { withTimeout } from "./lib/bounded-step.js";
 import { CivitaiFileError, requestCivitaiFile, routeCivitaiFileFrame } from "./lib/civitai-saved-token-file.js";
+import { requestLocalReturn, routeLocalReturnFrame } from "./lib/civitai-local-return.js";
 import { createChatScrollStabilizer } from "./lib/chat-scroll-stabilizer.js";
 import {
   createChatScrollIntentTracker,
@@ -360,6 +361,7 @@ import {
   classifyAdvertisedBridge,
   consoleUrlAllowed,
   consumePairingFragment,
+  isLoopbackUrl,
   normalizePairingCode,
   pairingCardView,
   savePairingKey,
@@ -31641,6 +31643,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       }
       // Receipt and reply for a direct civitaiFile() request (cid-correlated).
       if (routeCivitaiFileFrame(pendingCalls, msg)) return;
+      if (routeLocalReturnFrame(pendingCalls, msg)) return;
       // Reply to a direct uploadMedia() request (cid-correlated).
       if (msg && msg.type === "media_uploaded" && typeof msg.cid === "string") {
         const pend = pendingCalls.get(msg.cid);
@@ -32747,6 +32750,21 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           clearTimeout(timer);
           reject(e);
         }
+      });
+    },
+    /** A way to receive CivitAI's 127.0.0.1 return on this computer, or null when
+     *  comfyui-mcp is not running beside this browser. See
+     *  lib/civitai-local-return.js. */
+    civitaiLocalReturn() {
+      if (!sock || sock.readyState !== WebSocket.OPEN || !isLoopbackUrl(sock.url)) return null;
+      const tabId = bridgeRouteId();
+      if (!tabId) return null;
+      return (onAddress) => requestLocalReturn({
+        pending: pendingCalls,
+        cid: `cr-${Date.now()}-${cidSeq++}`,
+        tabId,
+        send: (frame) => sock["send"](JSON.stringify(frame)),
+        onAddress,
       });
     },
     /** Download a GATED CivitAI model-version file with the CivitAI token saved in
@@ -37553,6 +37571,7 @@ function buildPanel() {
       uploadMedia: (b, n) => liveBridgeClient?.uploadMedia(b, n),
       // Civitai tab: a gated workflow file the ComfyUI-side proxy refused is fetched
       // by the orchestrator with the token saved in the API Keys card.
+      civitaiLocalReturn: () => liveBridgeClient?.civitaiLocalReturn?.() ?? null,
       civitaiFileWithSavedToken: (versionId, file) =>
         liveBridgeClient
           ? liveBridgeClient.civitaiFile(versionId, file)

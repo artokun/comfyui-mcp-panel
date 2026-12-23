@@ -2208,7 +2208,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   }
   // CivitAI returns to 127.0.0.1, which is the wrong computer when ComfyUI is
   // open over the network. Take the address from that window instead.
-  function showReturnStep(wrap, complete) {
+  function showReturnStep(wrap, complete, focus = true) {
     const form = el("form", "cmcp-cv-frow");
     const input = el("input", "cmcp-cv-search");
     input.type = "text";
@@ -2236,7 +2236,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       }
       finish.disabled = false;
     });
-    input.focus();
+    if (focus) input.focus();
   }
 
   async function accountFlow() {
@@ -2340,11 +2340,20 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"),
       () => { if (remote) controller?.abort(); });
     const wrap = el("div", "cmcp-cv-filters");
-    wrap.appendChild(el("div", null, remote
-      ? tr("civitai_ui.remote_sign_in",
-        "Sign in to CivitAI in a new window. CivitAI then sends that window to a 127.0.0.1 page that may not load. That is expected: copy its full address and paste it here. The session is stored on the ComfyUI computer, and everyone who can open this ComfyUI shares it.")
+    // Null unless comfyui-mcp runs beside this browser and can take the return.
+    const catchReturn = remote ? ctx.civitaiLocalReturn?.() ?? null : null;
+    const pasteHelp = tr("civitai_ui.paste_help",
+      "CivitAI sends that window to a 127.0.0.1 page that may not load. That is expected: copy its full address and paste it here.");
+    const intro = el("div", null, remote
+      ? tr("civitai_ui.remote_sign_in", "Sign in to CivitAI in a new window.")
       : tr("civitai_ui.local_sign_in",
-        "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI.")));
+        "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI."));
+    wrap.appendChild(intro);
+    if (remote) {
+      if (!catchReturn) wrap.appendChild(el("div", null, pasteHelp));
+      wrap.appendChild(el("div", "cmcp-cv-lb-muted", tr("civitai_ui.shared_session",
+        "The session is stored on the ComfyUI computer, and everyone who can open this ComfyUI shares it.")));
+    }
     const label = el("label", "cmcp-cv-frow");
     const stay = el("input");
     stay.type = "checkbox";
@@ -2368,7 +2377,22 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       submit.remove();
       const result = await signInToCivitai(ctx.api, popup, {
         staySignedIn: stay.checked, signal: controller.signal, remote,
-        onStarted: remote ? (complete) => showReturnStep(wrap, complete) : undefined,
+        catchReturn,
+        onStarted: remote ? (complete, { automatic }) => {
+          if (!automatic) {
+            // An older comfyui-mcp did not answer, so say now what was not said above.
+            if (catchReturn) intro.textContent = pasteHelp;
+            showReturnStep(wrap, complete);
+            return;
+          }
+          intro.textContent = tr("civitai_ui.finish_in_window",
+            "Sign in and approve in the CivitAI window. This panel finishes the rest.");
+          const other = el("details");
+          other.append(el("summary", null, tr("civitai_ui.window_shows_error", "The window shows an error")),
+            el("div", "cmcp-cv-lb-muted", tr("civitai_ui.paste_instead", "Copy its full address and paste it here.")));
+          wrap.appendChild(other);
+          showReturnStep(other, complete, false);
+        } : undefined,
       });
       if (!isOpen || _loginController !== controller) return;
       _loginController = null;

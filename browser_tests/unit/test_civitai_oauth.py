@@ -259,6 +259,23 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.lan("/logout")).status, 200)
         self.assertFalse(self.path.exists())
 
+    async def test_lan_return_can_land_on_a_port_the_browsers_own_computer_holds(self):
+        login = await (await self.lan("/start?callback_port=45678")).json()
+        params = {k: v[0] for k, v in parse_qs(urlparse(login["authorize_url"]).query).items()}
+        self.assertEqual(params["redirect_uri"], "http://127.0.0.1:45678" + cp._CALLBACK_PATH)
+        with self.assertRaises(ClientConnectionError):  # ComfyUI opened nothing itself
+            await self.browser.get(params["redirect_uri"])
+        reply = await self.lan("/complete", json={
+            "attempt": login["attempt"],
+            "address": params["redirect_uri"] + "?" + urlencode({"code": "x", "state": params["state"]}),
+        })
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(self.exchange[0]["redirect_uri"], params["redirect_uri"])
+        self.assertTrue((await self.status())["signed_in"])
+        for port in ("", "80", "65536", "99999999999", "-1", "\u0661\u0662\u0663\u0664", "1024@example.org"):
+            reply = await self.lan("/start", params={"callback_port": port})
+            self.assertEqual(reply.status, 400, port)
+
     async def test_lan_refused_exchange_ends_the_attempt(self):
         login = await (await self.lan("/start")).json()
         params = {k: v[0] for k, v in parse_qs(urlparse(login["authorize_url"]).query).items()}

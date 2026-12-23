@@ -12,8 +12,9 @@ Routes (all under ``/comfyui_mcp_panel/civitai``):
                            follows civitai's 307 to the signed CDN URL here,
                            dropping the Authorization header on the hop.
   POST     /oauth/start    Begin PKCE sign-in with a single-use loopback callback.
-  POST     /oauth/complete Finish sign-in from a pasted return address, for a
-                           browser that cannot reach the loopback callback.
+  POST     /oauth/complete Finish sign-in from the return address, for a browser
+                           that cannot reach the loopback callback. comfyui-mcp
+                           on that computer supplies it, or the user pastes it.
   POST     /oauth/cancel   Retire a pending sign-in for this browser attempt.
   GET      /oauth/status   Whether a valid session exists.
   POST     /oauth/logout   Drop the stored session.
@@ -496,9 +497,10 @@ class _LoopbackLogin:
         flow.pop("state", None)
         # cleanup() drains in-flight handlers. Calling it inline from the
         # callback itself would wait for the response we have yet to send.
-        task = asyncio.create_task(flow["runner"].cleanup())
-        self.retiring.add(task)
-        task.add_done_callback(self.retiring.discard)
+        if flow["runner"]:
+            task = asyncio.create_task(flow["runner"].cleanup())
+            self.retiring.add(task)
+            task.add_done_callback(self.retiring.discard)
 
     async def cancel(self, attempt=None):
         async with self.lock:
@@ -511,7 +513,9 @@ class _LoopbackLogin:
         if self.retiring:
             await asyncio.gather(*self.retiring, return_exceptions=True)
 
-    async def begin(self, stay_signed_in, ttl=None):
+    async def begin(self, stay_signed_in, ttl=None, browser_port=None):
+        """``browser_port`` is a listener on the browser's own computer, held by
+        comfyui-mcp there. ComfyUI then opens none and waits for complete()."""
         async with self.lock:
             if self.current:
                 self._retire(self.current)
@@ -520,22 +524,26 @@ class _LoopbackLogin:
                 "state": secrets.token_urlsafe(32), "attempt": secrets.token_urlsafe(16),
                 "verifier": verifier, "claimed": False, "stay": stay_signed_in,
             }
-            app = self.web.Application(client_max_size=1024)
-
-            async def callback(request):
-                return await self._callback(flow, request)
-
-            app.router.add_get(_CALLBACK_PATH, callback, allow_head=False)
-            # A callback URL may contain a short-lived authorization code.
-            runner = self.web.AppRunner(app, access_log=None, shutdown_timeout=2)
+            runner = None
             try:
-                await runner.setup()
-                site = self.web.TCPSite(runner, _LOGIN_HOST, 0)
-                await site.start()
-                address, port = runner.addresses[0][:2]
-                if address != _LOGIN_HOST or not port:
-                    raise OSError("could not open local callback")
-                flow["authority"] = "{}:{}".format(address, port)
+                if browser_port is None:
+                    app = self.web.Application(client_max_size=1024)
+
+                    async def callback(request):
+                        return await self._callback(flow, request)
+
+                    app.router.add_get(_CALLBACK_PATH, callback, allow_head=False)
+                    # A callback URL may contain a short-lived authorization code.
+                    runner = self.web.AppRunner(app, access_log=None, shutdown_timeout=2)
+                    await runner.setup()
+                    site = self.web.TCPSite(runner, _LOGIN_HOST, 0)
+                    await site.start()
+                    address, port = runner.addresses[0][:2]
+                    if address != _LOGIN_HOST or not port:
+                        raise OSError("could not open local callback")
+                else:
+                    port = browser_port
+                flow["authority"] = "{}:{}".format(_LOGIN_HOST, port)
                 flow["redirect"] = "http://" + flow["authority"] + _CALLBACK_PATH
                 flow["runner"] = runner
                 loop = asyncio.get_running_loop()
@@ -543,7 +551,8 @@ class _LoopbackLogin:
                 flow["timer"] = loop.call_at(flow["expires"], self._retire, flow)
                 self.current = flow
             except BaseException:
-                await runner.cleanup()
+                if runner:
+                    await runner.cleanup()
                 raise
 
             params = {
@@ -568,7 +577,7 @@ class _LoopbackLogin:
         return _login_page(self.web, await self._redeem(flow, query) or 400)
 
     async def complete(self, attempt, address):
-        """Redeem a return address the user pasted. None means it is not this
+        """Redeem a return address the panel sent. None means it is not this
         attempt's address, which leaves the attempt open for another try."""
         flow = self.current
         if (not flow or not isinstance(attempt, str) or not isinstance(address, str)
@@ -926,10 +935,16 @@ def register(routes, web, app=None):
     async def _oauth_start(request):
         if not _login_request(request):
             return _proxy_error(web, "sign in from the page this ComfyUI serves", 403)
+        browser_port = request.query.get("callback_port")
+        if browser_port is not None:
+            if not (browser_port.isascii() and browser_port.isdigit() and 1024 <= int(browser_port[:6]) <= 65535):
+                return _proxy_error(web, "invalid callback port", 400)
+            browser_port = int(browser_port)
         try:
             login = await login_flow.begin(
                 request.query.get("stay_signed_in") == "1",
                 None if _local_login_request(request) else _REMOTE_LOGIN_TTL,
+                browser_port,
             )
         except Exception:
             return _proxy_error(web, "could not start the local CivitAI callback", 503)

@@ -1,8 +1,9 @@
 // The callback listener on the ComfyUI computer normally handles the code. The
 // panel receives an opaque attempt id so closing one browser can never cancel a
 // newer login. A browser on another computer cannot reach that listener, so there
-// the user pastes the address CivitAI returned to and ComfyUI redeems it. The code
-// in it is useless without the PKCE verifier, which never leaves ComfyUI.
+// comfyui-mcp beside the browser receives the return (catchReturn), or the user
+// pastes the address. ComfyUI redeems it. The code in it is useless without the
+// PKCE verifier, which never leaves ComfyUI.
 const ROOT = "/comfyui_mcp_panel/civitai/oauth";
 const LOGIN_MS = 240000;
 const REMOTE_LOGIN_MS = 600000;
@@ -25,12 +26,14 @@ function waitForPoll(ms, signal) {
 }
 
 export async function signInToCivitai(api, popup, {
-  staySignedIn = false, remote = false, onStarted, signal, wait = waitForPoll, now = Date.now,
+  staySignedIn = false, remote = false, catchReturn, onStarted, signal, wait = waitForPoll, now = Date.now,
 }) {
   if (!popup) return { status: "blocked" };
   let attempt;
   let complete = false;
   let retired = false;
+  let catcher = null;
+  let redeem;
   function cancel() {
     if (!complete && attempt && !retired) {
       retired = true;
@@ -45,7 +48,13 @@ export async function signInToCivitai(api, popup, {
   const deadline = now() + (remote ? REMOTE_LOGIN_MS : LOGIN_MS);
   try {
     popup.opener = null;
-    const res = await api.fetchApi(ROOT + "/start?stay_signed_in=" + (staySignedIn ? "1" : "0"), {
+    if (remote && catchReturn) {
+      try { catcher = await catchReturn((address) => { redeem?.(address).catch(() => {}); }); }
+      catch { /* the address can still be pasted */ }
+      if (signal.aborted) return { status: "cancelled" };
+    }
+    const res = await api.fetchApi(ROOT + "/start?stay_signed_in=" + (staySignedIn ? "1" : "0") +
+      (catcher ? "&callback_port=" + catcher.port : ""), {
       method: "POST", signal: AbortSignal.timeout(12000),
     });
     if (res.status === 403) return { status: "rejected" };
@@ -58,17 +67,18 @@ export async function signInToCivitai(api, popup, {
     const target = new URL(start.authorize_url);
     if (target.origin !== "https://auth.civitai.com" || target.pathname !== "/api/auth/oauth/authorize" ||
         target.username || target.password) return { status: "failed" };
-    popup.location.replace(target.href);
     // Resolves true once ComfyUI accepted the address, false to ask for it again.
     // A refused exchange ends the attempt, which the poll below reports.
-    onStarted?.(async (address) => {
+    redeem = async (address) => {
       const reply = await api.fetchApi(ROOT + "/complete", {
         method: "POST", signal: AbortSignal.timeout(45000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ attempt: start.attempt, address }),
       });
       return reply.status !== 422;
-    });
+    };
+    onStarted?.(redeem, { automatic: !!catcher });
+    popup.location.replace(target.href);
 
     // Wait for each status read before starting another. A failed read must
     // not hang the flow or falsely label it signed out.
@@ -95,6 +105,7 @@ export async function signInToCivitai(api, popup, {
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel();
+    catcher?.stop();
     try { popup.close(); } catch { /* provider may have isolated the window */ }
   }
 }

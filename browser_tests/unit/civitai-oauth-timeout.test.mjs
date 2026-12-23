@@ -123,6 +123,44 @@ test("an address from another attempt is asked for again", async () => {
   assert.equal(await complete("wrong"), false);
 });
 
+test("a return caught on this computer finishes the sign-in and releases its port", async () => {
+  let deliver;
+  let stopped = 0;
+  let automatic;
+  let signedIn = false;
+  const { calls, popup, run } = fixture({ status: () => {
+    if (!signedIn) { signedIn = true; deliver("http://127.0.0.1:45678/x?code=a"); return Response.json({ pending: true }); }
+    return Response.json({ signed_in: true });
+  } });
+  const result = await run({
+    remote: true,
+    catchReturn: async (onAddress) => {
+      assert.equal(popup.url, undefined, "the port is open before CivitAI is");
+      deliver = onAddress;
+      return { port: 45678, stop() { stopped += 1; } };
+    },
+    onStarted: (_fn, info) => { automatic = info.automatic; },
+  });
+  assert.equal(result.status, "signed_in");
+  assert.equal(automatic, true);
+  assert.equal(stopped, 1);
+  assert.match(calls[0].path, /&callback_port=45678$/);
+  const sent = calls.find((c) => c.path.endsWith("/complete"));
+  assert.deepEqual(JSON.parse(sent.body), { attempt: "attempt-id", address: "http://127.0.0.1:45678/x?code=a" });
+});
+
+test("without a local receiver the address is pasted, and a local browser never asks for one", async () => {
+  for (const catchReturn of [async () => null, async () => { throw new Error("socket gone"); }]) {
+    let automatic;
+    const { calls, run } = fixture({ status: () => Response.json({ signed_in: true }) });
+    await run({ remote: true, catchReturn, onStarted: (_fn, info) => { automatic = info.automatic; } });
+    assert.equal(automatic, false);
+    assert.doesNotMatch(calls[0].path, /callback_port/);
+  }
+  const { run } = fixture({ status: () => Response.json({ signed_in: true }) });
+  await run({ catchReturn: () => assert.fail("asked on the ComfyUI computer") });
+});
+
 test("#2044 the long timeout message points to local sign-in and keeps the translated download card distinction", () => {
   const message = en.comfyuiMcpPanel.civitai_ui.sign_in_timed_out;
   assert.match(message, /127\.0\.0\.1/);
