@@ -18,7 +18,7 @@ test('connects to the bridge and renders the ready greeting', async ({
 
   await panel.connect()
 
-  await expect(panel.statusPill).toContainText('connected')
+  await expect(panel.statusText).toContainText('connected')
   await expect(panel.statusDot).toHaveClass(/connected/)
   await expect(panel.agentBubbles.last()).toContainText('Panel agent ready')
 })

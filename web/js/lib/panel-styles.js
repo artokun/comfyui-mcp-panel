@@ -10,7 +10,9 @@ export const PANEL_CONTROLS_CSS = `
   --cmcp-line: color-mix(in srgb, var(--cmcp-ink) 14%, var(--cmcp-base));
   --cmcp-surface: color-mix(in srgb, var(--cmcp-ink) 5%, var(--cmcp-base));
   --cmcp-hover: color-mix(in srgb, var(--cmcp-ink) 9%, var(--cmcp-base));
-  --cmcp-blue: var(--p-primary-color, #3985ee);
+  /* The Run button's blue, the panel's only accent. */
+  --cmcp-blue: var(--primary-background, var(--p-primary-color, #0b8ce9));
+  --cmcp-blue-solid: color-mix(in srgb, var(--cmcp-blue) 82%, #000);
   --cmcp-accent: color-mix(in srgb, var(--cmcp-blue) 60%, var(--cmcp-ink));
   --cmcp-tint: color-mix(in srgb, var(--cmcp-blue) 13%, var(--cmcp-base));
   --cmcp-ok: color-mix(in srgb, #18aa74 66%, var(--cmcp-ink));
@@ -34,17 +36,23 @@ export const PANEL_CONTROLS_CSS = `
 }
 
 /* Shell and tools */
-.cmcp-header, .cmcp-toolbar, .cmcp-header-actions, .cmcp-brand, .cmcp-status, .cmcp-toolbtn, .cmcp-iconbtn {
+.cmcp-header, .cmcp-toolbar, .cmcp-header-actions, .cmcp-status, .cmcp-toolbtn, .cmcp-iconbtn {
   display: flex; align-items: center;
 }
 .cmcp-header, .cmcp-toolbar {
   padding-inline: var(--cmcp-gutter); flex: none; gap: 0.25rem;
 }
-.cmcp-header { position: relative; padding-block: 0.5625rem 0.375rem; }
-.cmcp-brand { gap: 0.4375rem; font-size: calc(var(--cmcp-fs) * 1.1538); font-weight: 650; letter-spacing: -0.025em; }
-.cmcp-brand b { font-weight: inherit; color: var(--cmcp-accent); }
-/* Use the icon part of the existing wordmark. Render its text in the user's palette. */
-.cmcp-logo { display: block; width: 1.625rem; height: 1.625rem; object-fit: cover; object-position: left; max-width: none; }
+.cmcp-header { position: relative; height: 3rem; }
+/* Connected is the normal state, so the line under the name says which AI is
+   connected. Any other state is spelled out there instead. */
+.cmcp-root[data-connection="connected"] .cmcp-status-text { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+.cmcp-logo { flex: none; width: 1.5rem; height: 1.5rem; margin-inline-end: 0.375rem; object-fit: cover; object-position: left; }
+.cmcp-titles { min-width: 0; line-height: 1.25; }
+.cmcp-under { display: flex; gap: 0.5rem; font-size: var(--cmcp-caption); color: var(--cmcp-muted); }
+.cmcp-titles :is(.cmcp-brand, .cmcp-using, .cmcp-status-text) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmcp-brand { margin: 0; font-size: var(--cmcp-fs); font-weight: 600; }
+.cmcp-status-text::first-letter { text-transform: uppercase; }
+.cmcp-root .cmcp-using:empty, .cmcp-root:not([data-connection="connected"]) .cmcp-titles .cmcp-using { display: none; }
 .cmcp-header-actions { gap: 0.125rem; margin-inline-start: auto; }
 .cmcp-iconbtn, .cmcp-toolbtn, .cmcp-status {
   color: var(--cmcp-muted); cursor: pointer; background: transparent; border: 0;
@@ -52,8 +60,8 @@ export const PANEL_CONTROLS_CSS = `
   height: var(--cmcp-hit); border-radius: var(--cmcp-radius);
   transition: color 120ms, background 120ms;
 }
-.cmcp-iconbtn, .cmcp-toolbtn-iconic { width: var(--cmcp-hit); justify-content: center; flex: none; }
-.cmcp-iconbtn .pi, .cmcp-toolbtn-iconic .pi { font-size: calc(var(--cmcp-fs) * 1.1538); }
+.cmcp-iconbtn { width: var(--cmcp-hit); justify-content: center; flex: none; }
+.cmcp-iconbtn .pi { font-size: calc(var(--cmcp-fs) * 1.1538); }
 .cmcp-root :is(.cmcp-iconbtn, .cmcp-toolbtn, .cmcp-status, .cmcp-chip):is(:hover, [aria-expanded="true"]):enabled {
   background: var(--cmcp-hover); color: var(--cmcp-ink);
 }
@@ -63,56 +71,58 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-toolbtn.gate-on-deafen svg { animation: cmcp-pulse 1s ease-in-out infinite; }
 .cmcp-toolbtn.gate-on-blind { color: var(--cmcp-warn); }
 .cmcp-status {
-  padding-inline: 0.5rem; gap: 0.375rem; background: var(--cmcp-surface);
+  padding-inline: 0.5rem; gap: 0.375rem;
   min-width: 0; margin-inline-start: 0.25rem;
 }
-.cmcp-status-text, .cmcp-toolbtn span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.cmcp-toolbtn span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .cmcp-status .pi { font-size: var(--cmcp-fs); }
 .cmcp-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--cmcp-error); flex: none; }
 .cmcp-dot.connected { background: var(--cmcp-ok); }
 .cmcp-dot.connecting { background: var(--cmcp-warn); animation: cmcp-pulse 1.2s ease-in-out infinite; }
-.cmcp-toolbar {
-  padding-block: 0 0.4375rem; gap: 0.125rem; border-bottom: 1px solid var(--cmcp-line);
+/* Tools: a row above the chat, or a rail beside it when the panel is wide enough. */
+.cmcp-toolbar { gap: 0.125rem; padding-bottom: 0.4375rem; border-bottom: 1px solid var(--cmcp-line); }
+.cmcp-toolbar .cmcp-toolbtn {
+  position: relative; flex: 1 1 0; min-width: 0; height: auto; flex-direction: column; gap: 0.25rem;
+  padding: 0.4375rem 0.125rem; font-size: calc(var(--cmcp-fs) * 0.8462); font-weight: 400;
 }
-.cmcp-toolbtn { gap: 0.375rem; min-width: 0; }
-.cmcp-toolbtn:not(.cmcp-toolbtn-iconic) { padding-inline: 0.4375rem; }
-.cmcp-toolbtn svg { width: 0.9375rem; height: 0.9375rem; flex: none; }
-.cmcp-toolbtn.cmcp-toolbtn-active { color: var(--cmcp-accent); background: var(--cmcp-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cmcp-accent) 70%, transparent); }
-.cmcp-toolbtn-iconic span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cmcp-toolbar .cmcp-toolbtn span { max-width: 100%; }
+.cmcp-toolbtn svg { width: 1.125rem; height: 1.125rem; flex: none; }
+.cmcp-toolbar .pi { font-size: 1.125rem; line-height: 1; }
+.cmcp-toolbtn.cmcp-toolbtn-active { color: var(--cmcp-ink); background: var(--cmcp-hover); }
+.cmcp-toolbtn.cmcp-runpod-onpod::after {
+  content: ""; position: absolute; top: 0.375rem; inset-inline-end: 0.75rem;
+  width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--cmcp-ok);
+}
+.cmcp-railed { padding-right: 3.75rem; }
+.cmcp-railed .cmcp-toolbar {
+  position: absolute; inset-block: 0; right: 0; width: 3.75rem; box-sizing: border-box;
+  flex-direction: column; align-items: stretch; gap: 0.25rem; padding: 0.5rem 0.25rem; overflow-y: auto;
+  border: 0; border-left: 1px solid var(--cmcp-line);
+}
+.cmcp-railed .cmcp-toolbar .cmcp-toolbtn { flex: none; padding-block: 0.5625rem; }
+.cmcp-railed.cmcp-rail-left { padding: 0 0 0 3.75rem; }
+.cmcp-rail-left.cmcp-railed .cmcp-toolbar { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--cmcp-line); }
+.cmcp-feed-gates { display: flex; gap: 0.375rem; margin-top: 0.375rem; }
+.cmcp-feed-gates .cmcp-toolbtn { flex: 1; justify-content: center; gap: 0.375rem; background: var(--cmcp-hover); }
+.cmcp-feed-gates svg { width: 0.9375rem; height: 0.9375rem; }
 .cmcp-spacer { flex: 1; }
-/* Toolbar fit levels, set by the fit check in comfyui-mcp-panel.js. */
-.cmcp-toolbar.cmcp-tb-measure { flex-wrap: nowrap; }
-.cmcp-toolbar.cmcp-tb-measure .cmcp-toolbtn { flex: none; }
-.cmcp-toolbar.cmcp-tb-measure .cmcp-spacer { flex: 0 0 0.5rem; }
-.cmcp-toolbar.cmcp-tb-measure .cmcp-toolbtn span { overflow: visible; text-overflow: clip; }
-.cmcp-toolbar .cmcp-toolbtn.cmcp-tb-nolabel > span:not([role="switch"]) {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-}
-.cmcp-toolbar .cmcp-toolbtn.cmcp-tb-nolabel { flex: none; padding-inline: 0.375rem; }
-.cmcp-toolbar.cmcp-tb-compact { gap: 0; --cmcp-hit: 1.75rem; }
-.cmcp-toolbar.cmcp-tb-compact .cmcp-toolbtn.cmcp-tb-nolabel { padding-inline: 0.25rem; }
-.cmcp-toolbar.cmcp-tb-wrap { flex-wrap: wrap; row-gap: 0.125rem; }
 
 /* Empty transcript */
-.cmcp-empty {
-  margin: auto; padding-block: 1rem; width: min(100%, 26rem);
-  color: var(--cmcp-muted); text-align: start; font-size: var(--cmcp-label); line-height: 1.55;
-}
-.cmcp-empty > .pi { color: var(--cmcp-accent); font-size: calc(var(--cmcp-fs) * 1.7); }
+.cmcp-empty { padding-block: 0.5rem 1rem; color: var(--cmcp-muted); text-align: start; }
+.cmcp-empty > p { margin: 0.25rem 0 0; }
 .cmcp-empty-title {
-  font-size: calc(var(--cmcp-fs) * 1.38); line-height: 1.3; font-weight: 600;
-  color: var(--cmcp-ink); letter-spacing: -0.02em; margin-block: 0.625rem 0.375rem;
+  margin: 0; font-size: calc(var(--cmcp-fs) * 1.5385); line-height: 1.3; font-weight: 600;
+  color: var(--cmcp-ink); letter-spacing: -0.01em;
 }
-.cmcp-examples { display: grid; gap: 0.375rem; margin-top: 1.125rem; }
+.cmcp-start-connect { margin-top: 1rem; width: 100%; min-height: 2.5rem; background: var(--cmcp-blue-solid); color: #fff; }
+.cmcp-root:is([data-connection="connected"], [data-connection="connecting"]) .cmcp-start-connect { display: none; }
+.cmcp-examples { display: grid; justify-items: start; gap: 0.375rem; margin-top: 1rem; }
 .cmcp-example {
-  display: flex; align-items: center; gap: 0.625rem; padding: 0.625rem 0.75rem;
-  text-align: start; font: inherit; font-weight: 500; line-height: 1.4; cursor: pointer;
-  border: 1px solid var(--cmcp-line); border-radius: var(--cmcp-radius-lg);
-  background: var(--cmcp-surface); color: var(--cmcp-ink); overflow-wrap: anywhere;
+  padding: 0.375rem 0.6875rem; min-height: 1.875rem; text-align: start; font: inherit; line-height: 1.4;
+  cursor: pointer; border: 1px solid var(--cmcp-line); border-radius: var(--cmcp-radius);
+  background: none; color: var(--cmcp-ink); overflow-wrap: anywhere;
 }
-.cmcp-example:hover { border-color: var(--cmcp-accent); background: var(--cmcp-hover); }
-.cmcp-example .pi { color: var(--cmcp-accent); font-size: var(--cmcp-fs); }
-.cmcp-example .pi:last-child { margin-inline-start: auto; color: var(--cmcp-muted); }
+.cmcp-example:hover { background: var(--cmcp-hover); }
 
 /* The transcript and the tray can scroll independently of the composer. */
 .cmcp-composer {
@@ -121,7 +131,7 @@ export const PANEL_CONTROLS_CSS = `
   border: 1px solid var(--p-surface-600, #52525b); border-radius: var(--p-border-radius-xl, 12px);
   transition: border-color 120ms;
 }
-.cmcp-composer:focus-within { border-color: var(--cmcp-blue); }
+.cmcp-composer:focus-within { border-color: var(--cmcp-muted); }
 .cmcp-composer-input {
   width: 100%; resize: none; border: none; outline: none; background: transparent;
   color: var(--cmcp-ink); font: inherit; padding: 0.75rem 0.8125rem 0.25rem;
@@ -131,9 +141,9 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-composer-row { display: flex; align-items: center; gap: 0.1875rem; padding: 0.25rem 0.4375rem 0.4375rem; }
 .cmcp-composer .cmcp-send, .cmcp-root .cmcp-composer .cmcp-send:hover:enabled,
 .cmcp-conn-pop .cmcp-btn.cmcp-connect {
-  color: #fff; background: #2563d9;
+  color: #fff; background: var(--cmcp-blue-solid);
 }
-.cmcp-composer .cmcp-send { border-radius: var(--cmcp-radius-lg); }
+.cmcp-composer .cmcp-send { border-radius: 50%; }
 .cmcp-root .cmcp-composer .cmcp-send:hover:enabled { filter: brightness(1.1); }
 .cmcp-composer .cmcp-send:focus-visible { outline-color: #fff; outline-offset: -4px; }
 .cmcp-chip {
@@ -147,6 +157,7 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-chip .dim { color: var(--cmcp-muted); font-weight: 400; }
 .cmcp-chip .pi { font-size: var(--cmcp-caption); flex: none; }
 .cmcp-ctx { font-size: var(--cmcp-caption); color: var(--cmcp-muted); font-variant-numeric: tabular-nums; }
+.cmcp-ring:has(+ .cmcp-ctx:empty):not([aria-pressed="true"]) { display: none; }
 .cmcp-ring { flex: none; margin-inline-start: 0.25rem; transform: rotate(-90deg); }
 .cmcp-ring .bg { stroke: var(--cmcp-muted); }
 .cmcp-ring .fg { stroke: var(--cmcp-accent); transition: stroke-dashoffset 0.3s; }
@@ -243,7 +254,7 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-pair-card--prominent .cmcp-input { font-size: 1rem; padding: 0.5rem 0.625rem; width: 100%; }
 .cmcp-settings-body .cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn {
   font-size: 1rem; padding: 0.5rem 0.875rem; width: 100%; justify-content: center;
-  color: #fff; background: #2563d9; border-color: transparent; font-weight: 600;
+  color: #fff; background: var(--cmcp-blue-solid); border-color: transparent; font-weight: 600;
 }
 
 /* Conversations */
@@ -325,29 +336,20 @@ export const PANEL_CONTROLS_CSS = `
 
 @container cmcp (max-width: 26rem) {
   .cmcp-composer .cmcp-chip .dim { display: none; }
-  .cmcp-toolbar:has(.cmcp-toolbtn:not(.cmcp-toolbtn-iconic, :first-child, [hidden])) .cmcp-toolbtn span {
-    position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
-  }
 }
 @container cmcp (max-width: 21rem) {
-  .cmcp-brand { font-size: var(--cmcp-label); gap: 0.25rem; }
-  .cmcp-logo { width: 1.375rem; height: 1.375rem; }
   .cmcp-header { gap: 0.125rem; }
   .cmcp-header-actions .cmcp-iconbtn { width: 1.625rem; }
   .cmcp-status { padding-inline: 0.3125rem; gap: 0.25rem; margin-inline-start: 0; font-size: var(--cmcp-caption); }
-  .cmcp-header:has(.cmcp-update-badge:not([hidden])) .cmcp-brand > span { display: none; }
   .cmcp-composer-row { gap: 0.125rem; }
   .cmcp-modelsearch-input { text-overflow: ellipsis; }
   .cmcp-hist-row .cmcp-hist-open > i, .cmcp-modelrow .cmcp-provtag { display: none; }
   .cmcp-composer-input { min-height: 3.5rem; }
 }
-@container cmcp (max-width: 18.5rem) {
-  .cmcp-brand > span { display: none; }
-}
 @container cmcp (max-width: 16rem) {
-  .cmcp-status-text, .cmcp-toolbar .cmcp-toolbtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .cmcp-toolbar .cmcp-toolbtn span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .cmcp-header { height: auto; }
   .cmcp-toolbar, .cmcp-header, .cmcp-composer-row { flex-wrap: wrap; }
-  .cmcp-toolbtn:not(.cmcp-toolbtn-iconic) { padding-inline: 0.25rem; }
   .cmcp-composer .cmcp-chip { flex: 1 0 55%; }
   .cmcp-composer .cmcp-spacer { flex-basis: 10%; }
   .cmcp-hist-row { flex-wrap: wrap; justify-content: end; }

@@ -309,6 +309,19 @@
       "civitai_api": "CivitAI API",
       "civitai_download": "CivitAI download"
     },
+    "failed_run": {
+      "did_not_start": "The run didn't start",
+      "fix_it": "Fix it",
+      "fix_request": "Fix this run",
+      "missing_node": "{node} isn't installed.",
+      "missing_value": "{node} needs “{input}”, but nothing is set.",
+      "no_outputs": "Nothing in this workflow saves or shows a result.",
+      "not_available": "{node}: “{value}” isn't available for {input}.",
+      "other_workflow": "Open the workflow that failed, then press Fix it.",
+      "show_node": "Show node",
+      "stopped": "The run stopped",
+      "stopped_at": "The run stopped at {node}"
+    },
     "failure_shell": {
       "building_the_panel_threw_so_nothing_was": "Building the panel threw, so nothing was rendered. This is a fault in the panel itself — it is NOT a connection problem, and reinstalling ComfyUI or the pack will not change it. The details below are what was actually observed; nothing here is a diagnosis of the cause.",
       "please_report_this_at_with_the_text": "Please report this at {url} with the text above, your ComfyUI frontend version, and your browser.",
@@ -442,8 +455,6 @@
       "bridge_pairing_unsigned": "Refused the bridge advertised to this pod: it has no pairing proof, so it may not come from your comfyui-mcp. Update comfyui-mcp and open the pod via its pairing link.",
       "bridge_url": "Bridge URL",
       "bridge_url_reconnecting": "Bridge URL → {url} (reconnecting).",
-      "build_a_flux_txt2img_graph_and": "Build a Flux txt2img graph and run it",
-      "build_and_edit_the_live_graph_generate": "Build and edit the live graph, generate images & audio, run the workflow and read its errors, or find models on Civitai — every graph edit undoes with Ctrl+Z.",
       "cancel": "Cancel",
       "cancel_this_message": "Cancel this message",
       "cancelled_not_rewinding_the_conversation_or_resending": "Cancelled — not rewinding the conversation or resending. Your edited message is in the composer.",
@@ -513,6 +524,8 @@
       "connect_to_backend_to_load_models": "Connect to {backend} to load its models",
       "connected_auto_matched": " (auto-matched)",
       "connected_lowercase": "connected",
+      "connected_no_sign_in_found": "{name} is connected, but no sign-in for it was found on the agent's computer. Keep it, or use one that's ready.",
+      "connected_now": "Connected now",
       "connected_slots": "Connected {from} → {to}",
       "connecting_button": "Connecting…",
       "connection": "Connection",
@@ -602,7 +615,6 @@
       "failed_lowercase": "failed",
       "fastest": "fastest",
       "features": "Features",
-      "find_a_good_flux_lora_on_civitai": "Find a good Flux LoRA on Civitai and add it",
       "fit_the_canvas_to_the_graph": "fit the canvas to the graph",
       "flagged_by_litegraph_but_no_source_explained": "Flagged by LiteGraph but no source explained it — it may be stale; re-run to refresh, or check the node's widget values.",
       "found_errors": "Found errors — {findings}",
@@ -613,7 +625,6 @@
       "friendly_api_key": "{friendly} API key",
       "gemini": "Gemini",
       "general": "General",
-      "generate_a_30s_lofi_piano_track": "Generate a 30s lofi piano track",
       "github_copilot": "GitHub Copilot",
       "glm_z_ai": "GLM (z.ai)",
       "glm_z_ai_coding_plan_hosted": "GLM (z.ai coding plan, hosted)",
@@ -653,7 +664,6 @@
       "kimi_k3": "Kimi K3",
       "kimi_k3_moonshot_hosted": "Kimi K3 (Moonshot, hosted)",
       "kimi_k3_moonshot_is_a_hosted_api": "Kimi K3 (Moonshot) is a hosted API — no CLI, no login flow. Enable it by setting your Moonshot API key (create one at https://platform.moonshot.ai/console/api-keys):\n  • API Keys (▾ menu next to “connected”) → set MOONSHOT_API_KEY — masked input, stored by the orchestrator in ~/.comfyui-mcp (0600), never in ComfyUI settings. Applies immediately.\n  • Or set the MOONSHOT_API_KEY environment variable and (re)start the orchestrator.\nThen pick Kimi K3 here again and Connect.",
-      "label_is_at_your_canvas": "{label} is at your canvas",
       "launcher_could_not_start_mcp": "The companion launcher could not start MCP. Reinstall it or use the manual command in Connect settings.",
       "launcher_installed_but_unreachable": "Autostart is on, but the companion launcher is not responding. Reinstall it or start MCP manually:",
       "launcher_ready_mcp_starts_with_panel": "The companion launcher is ready. MCP will open in a terminal when this panel needs it.",
@@ -665,7 +675,6 @@
       "lm_studio_local": "LM Studio (local)",
       "lm_studio_local_free": "LM Studio (local, free)",
       "loading": "Loading…",
-      "local": "Local",
       "local_wifi": "Local wifi",
       "locked_set": "🔒 set",
       "locked_set_on": "🔒 set {date}",
@@ -704,7 +713,6 @@
       "moved_group_with": " with {carried}",
       "moved_node_to": "Moved node {node_id} to [{pos}]",
       "moved_rail_to": "Moved {rail} rail to [{pos}]",
-      "multiple_ready_providers_found": "Multiple ready providers were found. Choose which one this panel should use.",
       "n_carried_nested_groups_one": "{count} nested group",
       "n_carried_nested_groups_other": "{count} nested groups",
       "n_carried_nodes_one": "{count} node",
@@ -909,7 +917,6 @@
       "run_blocked": "Run blocked",
       "run_blocked_by_node_errors": "Run blocked by node errors",
       "run_outcome_uncertain": "Run outcome uncertain",
-      "run_the_workflow_and_tell_me_if": "Run the workflow and tell me if it errors",
       "running": "Running",
       "running_lowercase": "running",
       "runpod": "RunPod",
@@ -1055,8 +1062,7 @@
       "workflow_saved_as": "Saved as “{workflow}”",
       "workflow_snapshot": "Workflow snapshot",
       "working": "Working…",
-      "your_agent_inline": "your agent",
-      "your_agent_is_at_your_canvas": "Your agent is at your canvas"
+      "your_agent_inline": "your agent"
     },
     "run_scope_guard": {
       "run_to_node_scope_was_not_applied": "run-to-node scope was not applied; nothing was queued"
@@ -1120,9 +1126,27 @@
       "civitai": "CivitAI",
       "close": "Close",
       "media": "Media",
-      "runpod": "RunPod",
+      "narrower": "Make narrower",
       "search": "Search…",
-      "training": "Training"
+      "training": "Training",
+      "wider": "Make wider"
+    },
+    "start": {
+      "better_model": "Find a better model for this",
+      "broken_body": "Some nodes in this graph aren't installed, so it can't run yet.",
+      "cloud": "Cloud",
+      "empty_body": "Your graph is empty. Say what you want and the agent builds it.",
+      "explain": "Explain this workflow",
+      "find_model": "Find a good portrait model on CivitAI",
+      "fix_missing": "Fix what's missing and run it",
+      "larger": "Make the result larger and sharper",
+      "make_music": "Make a 30 second piano track",
+      "make_picture": "Make a picture from text",
+      "photo_to_video": "Turn a photo into a short video",
+      "placeholder": "Ask for anything",
+      "ready_body": "Say what to change in the open workflow, or ask about it.",
+      "run_and_fix": "Run it and fix anything that fails",
+      "title": "What should we make?"
     },
     "training_ui": {
       "1_2_h_on_a_4090_the": "~1–2 h on a 4090. The real thing.",
@@ -1280,6 +1304,29 @@
       "video_character": "Video Character",
       "waiting_for_n_uploads_one": "Waiting for {count} upload…",
       "waiting_for_n_uploads_other": "Waiting for {count} uploads…"
+    },
+    "turn_changes": {
+      "active": "active",
+      "added": "Added",
+      "added_node": "Added {node}",
+      "agent_still_working": "Stop the agent or let it finish before going back.",
+      "bypassed": "bypassed",
+      "changed_this_turn": "Changed this turn",
+      "connected": "Connected {from} to {node}",
+      "disconnected": "Disconnected {from} from {node}",
+      "empty": "empty",
+      "go_back": "Go back",
+      "go_back_anyway": "Go back anyway",
+      "graph_changed_since": "The graph has changed since then. Going back removes those changes too.",
+      "keep": "Keep",
+      "kept": "Kept",
+      "more": "+{n} more",
+      "muted": "muted",
+      "node_from_to": "{node}: {from} → {to}",
+      "removed_node": "Removed {node}",
+      "renamed": "Renamed {from} to {to}",
+      "value_from_to": "{node}: {widget} {from} → {to}",
+      "went_back": "Went back"
     }
   }
 }

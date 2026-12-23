@@ -58,11 +58,11 @@ test('the tab re-registers after the bridge dies and respawns', async ({
 
   try {
     const port = mockBridge.port
-    await expect(panel.statusPill).toHaveText(/connected/i, { timeout: 20_000 })
+    await expect(panel.statusText).toHaveText(/connected/i, { timeout: 20_000 })
 
     // The orchestrator dies with ComfyUI; its port is dead until a fresh one spawns.
     await mockBridge.close()
-    await expect(panel.statusPill).not.toHaveText(/^connected$/i, { timeout: 30_000 })
+    await expect(panel.statusText).not.toHaveText(/^connected$/i, { timeout: 30_000 })
 
     // …and a new one comes up on the same port.
     const revived = new MockBridge({ port })
@@ -81,7 +81,7 @@ test('the tab re-registers after the bridge dies and respawns', async ({
           message: 'the panel must re-hello the revived bridge without a page reload'
         })
         .toBeGreaterThan(0)
-      await expect(panel.statusPill).toHaveText(/connected/i, { timeout: 30_000 })
+      await expect(panel.statusText).toHaveText(/connected/i, { timeout: 30_000 })
 
       // And it must re-register for the SAVED workflow, on the composed route. A
       // re-hello carrying the bare file path would be the #693 collision; one carrying
@@ -156,7 +156,7 @@ test('a ComfyUI restart under a LIVE bridge re-advertises the tab route', async 
   await panel.setBridgeUrl(mockBridge.url)
   await panel.openSidebar()
   await panel.connect()
-  await expect(panel.statusPill).toHaveText(/connected/i, { timeout: 20_000 })
+  await expect(panel.statusText).toHaveText(/connected/i, { timeout: 20_000 })
 
   const hellos: Record<string, unknown>[] = []
   mockBridge.onFrame((f) => {

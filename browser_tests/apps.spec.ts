@@ -13,10 +13,8 @@
 import { test, expect } from './fixtures/panelTest'
 import type { Page, Route } from '@playwright/test'
 
-// panel#793 — the Apps toolbar button is behind a flag that is `defaultValue:
-// false`, and the fixture strips panel settings for hermeticity. Without this
-// every test here spent 30s waiting to click a correctly-hidden button.
-// RunPod is listed too: two tests below drive the RunPod run path.
+// panel#793 — Apps and RunPod can be hidden in Settings, so these tests turn them
+// on explicitly rather than lean on the default.
 test.use({
   panelFlags: ['comfyui-mcp.featureFlag.apps', 'comfyui-mcp.featureFlag.runpod'],
 })

@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "Mostrar Apps",
-    "tooltip": "Muestra el botón Apps en la barra de herramientas: la capa de micro-apps (convertir un flujo de trabajo en una app de un clic, ejecutarla en local o en un pod, publicarla y explorar las de otros). Desactivado por defecto; la opción también se envía a la app móvil conectada."
+    "tooltip": "Muestra el botón Apps en la barra de herramientas: la capa de micro-apps (convertir un flujo de trabajo en una app de un clic, ejecutarla en local o en un pod, publicarla y explorar las de otros). Activado por defecto; la opción también se envía a la app móvil conectada."
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "Mostrar Entrenamiento",
-    "tooltip": "Muestra el botón Entrenamiento en la barra de herramientas: el asistente de entrenamiento de LoRA (reunir, etiquetar, lanzar y seguir el dataset). Desactivado por defecto; la opción también se envía a la app móvil conectada."
+    "tooltip": "Muestra el botón Entrenamiento en la barra de herramientas: el asistente de entrenamiento de LoRA (reunir, etiquetar, lanzar y seguir el dataset). Activado por defecto; la opción también se envía a la app móvil conectada."
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "Mostrar RunPod / Local",
-    "tooltip": "Muestra el botón de host RunPod / Local en la barra de herramientas: desplegar, iniciar, detener o conectar un pod con GPU en la nube, o volver a lo local. Desactivado por defecto; la opción también se envía a la app móvil conectada."
+    "tooltip": "Muestra el botón de host RunPod / Local en la barra de herramientas: desplegar, iniciar, detener o conectar un pod con GPU en la nube, o volver a lo local. Activado por defecto; la opción también se envía a la app móvil conectada."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Multimedia generada en el chat",

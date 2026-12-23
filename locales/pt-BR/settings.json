@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "Mostrar Apps",
-    "tooltip": "Mostra o botão Apps na barra de ferramentas — a camada de micro-apps (converter um workflow em um app de um clique, rodar localmente ou em um pod, publicar/explorar). Desligado por padrão; a flag também é enviada a um app de celular conectado."
+    "tooltip": "Mostra o botão Apps na barra de ferramentas — a camada de micro-apps (converter um workflow em um app de um clique, rodar localmente ou em um pod, publicar/explorar). Ligado por padrão; a flag também é enviada a um app de celular conectado."
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "Mostrar Treino",
-    "tooltip": "Mostra o botão Treino na barra de ferramentas — o assistente de treinamento de LoRA (juntar/legendar/lançar/monitorar o dataset). Desligado por padrão; a flag também é enviada a um app de celular conectado."
+    "tooltip": "Mostra o botão Treino na barra de ferramentas — o assistente de treinamento de LoRA (juntar/legendar/lançar/monitorar o dataset). Ligado por padrão; a flag também é enviada a um app de celular conectado."
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "Mostrar RunPod / Local",
-    "tooltip": "Mostra o botão de host RunPod / Local na barra de ferramentas — criar/iniciar/parar/conectar um pod com GPU na nuvem, ou voltar para o local. Desligado por padrão; a flag também é enviada a um app de celular conectado."
+    "tooltip": "Mostra o botão de host RunPod / Local na barra de ferramentas — criar/iniciar/parar/conectar um pod com GPU na nuvem, ou voltar para o local. Ligado por padrão; a flag também é enviada a um app de celular conectado."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Mídia gerada no chat",

@@ -37,15 +37,15 @@
   },
   "comfyui-mcp_featureFlag_apps": {
     "name": "Show Apps",
-    "tooltip": "Show the Apps button in the toolbar — the micro-app layer (convert a workflow into a one-click app, run it locally or on a pod, publish/explore). Off by default; the flag is also sent to a connected mobile app."
+    "tooltip": "Show the Apps button in the toolbar — the micro-app layer (convert a workflow into a one-click app, run it locally or on a pod, publish/explore). On by default; the flag is also sent to a connected mobile app."
   },
   "comfyui-mcp_featureFlag_training": {
     "name": "Show Training",
-    "tooltip": "Show the Training button in the toolbar — the LoRA training wizard (dataset gather/label/launch/monitor). Off by default; the flag is also sent to a connected mobile app."
+    "tooltip": "Show the Training button in the toolbar — the LoRA training wizard (dataset gather/label/launch/monitor). On by default; the flag is also sent to a connected mobile app."
   },
   "comfyui-mcp_featureFlag_runpod": {
     "name": "Show RunPod / Local",
-    "tooltip": "Show the RunPod / Local host button in the toolbar — deploy/start/stop/connect a cloud GPU pod, or switch back to local. Off by default; the flag is also sent to a connected mobile app."
+    "tooltip": "Show the RunPod / Local host button in the toolbar — deploy/start/stop/connect a cloud GPU pod, or switch back to local. On by default; the flag is also sent to a connected mobile app."
   },
   "comfyui-mcp_chatMedia": {
     "name": "Generated media in chat",

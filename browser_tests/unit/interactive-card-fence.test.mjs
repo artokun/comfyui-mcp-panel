@@ -574,6 +574,9 @@ function buildLifecycle() {
             STALE_WORKING_GUARD_MS, now, bridgeOutage } = deps;
     let agentWorking = false;
     let liveTurnThreadId = null;
+    let turnChanges = null;
+    const beginTurnChanges = () => {};
+    const finishTurnChanges = () => {};
     let lastMintedThreadId = null;
     let thread = null;
     let localEndAt = 0;

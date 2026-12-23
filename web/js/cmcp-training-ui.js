@@ -35,7 +35,6 @@ function injectCss() {
     .cmcp-tr-seg button { border:none; background:transparent; color:inherit; padding:.4rem .9rem; cursor:pointer; font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.0462); display:flex; align-items:center; gap:.4rem; }
     .cmcp-tr-seg button.active { background: var(--p-surface-700,#3f3f46); }
     .cmcp-tr-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:.75rem; padding:0 1.25rem 1rem; }
-    @media (max-width: 640px) { .cmcp-tr-grid { grid-template-columns:repeat(2,1fr); } }
     .cmcp-tr-card { background:var(--p-surface-800,#27272a); border:1px solid var(--p-surface-600,#3f3f46); border-radius:12px; padding:.75rem; display:flex; flex-direction:column; gap:.45rem; }
     .cmcp-tr-card.active { border-color: var(--p-primary-color,#94a3b8); }
     .cmcp-tr-icon { aspect-ratio:1.6; border-radius:10px; background:color-mix(in srgb, currentColor 8%, transparent); display:flex; align-items:center; justify-content:center; font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.9692); opacity:.8; }
@@ -46,6 +45,14 @@ function injectCss() {
     .cmcp-tr-badge.ok { background: color-mix(in srgb, #22c55e 18%, transparent); opacity:1; }
     .cmcp-tr-badge.err { background: color-mix(in srgb, #ef4444 18%, transparent); opacity:1; }
     .cmcp-tr-badge.warn { background: color-mix(in srgb, #eab308 18%, transparent); opacity:1; }
+    @container (max-width: 640px) { .cmcp-tr-grid { grid-template-columns:repeat(2,1fr); } }
+    /* In the drawer a card is a row: icon beside the words. */
+    @container (max-width: 460px) {
+      .cmcp-tr-grid { grid-template-columns:1fr; padding-inline:.25rem; }
+      .cmcp-tr-card { display:grid; grid-template-columns:2.5rem 1fr; column-gap:.75rem; }
+      .cmcp-tr-card > * { grid-column:2; }
+      .cmcp-tr-icon { grid-column:1; grid-row:1 / span 2; aspect-ratio:1; align-self:start; font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.3); }
+    }
     .cmcp-tr-foot { padding:0 1.25rem 1rem; font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.9846); opacity:.55; }
     .cmcp-tr-section { padding: .25rem 1.25rem; display:flex; flex-direction:column; gap:.6rem; }
     .cmcp-tr-row { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }

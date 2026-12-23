@@ -3155,7 +3155,7 @@ test("#349 direct paths: run, CivitAI load, and snapshot restore fence the live 
 
 test("#349 snapshots: capture is bound and restore rejects a snapshot from another workflow", () => {
   const src = readFileSync(PANEL_JS, "utf8");
-  const captureStart = src.indexOf("function captureGraphSnapshot(mid, label)");
+  const captureStart = src.indexOf("function takeGraphSnapshot(mid, label)");
   const captureSerialize = src.indexOf("const data = rootGraph.serialize();", captureStart);
   const captureFence = src.indexOf("assertGraphBoundToActiveWorkflow(graph, rootGraph, {", captureStart);
   assert.ok(captureStart >= 0 && captureFence > captureStart && captureFence < captureSerialize);
@@ -3170,9 +3170,14 @@ test("#349 snapshots: capture is bound and restore rejects a snapshot from anoth
     "snapshot capture must fall back to a valid flat activeState when tracker state is malformed",
   );
   assert.match(
-    src.slice(captureStart, src.indexOf("while (graphSnapshots.length", captureStart)),
-    /graphSnapshots\.push\(\{[^}]*data, workflowRef \}\)/,
+    src.slice(captureSerialize, src.indexOf("\n}\n", captureSerialize)),
+    /return \{[^}]*data, workflowRef \};/,
     "a captured snapshot must retain its workflow instance",
+  );
+  assert.match(
+    src,
+    /function captureGraphSnapshot\(mid, label\) \{\s*const snap = takeGraphSnapshot\(mid, label\);\s*if \(!snap\) return snap;\s*graphSnapshots\.push\(snap\);/,
+    "the restore ring holds only snapshots that passed the bound capture",
   );
 
   const restoreStart = src.indexOf("function restoreSnapshot(snap)");

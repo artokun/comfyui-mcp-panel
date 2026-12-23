@@ -61,7 +61,18 @@ export function providerDiscoveryDecision({
             entry.backend === selectedBackend && (reachable(entry) || entry.ready === true),
         )
       : undefined;
-  const candidates = offerable.filter((entry) => reachable(entry) || entry === savedEntry);
+  // Nobody has chosen yet, but one is already connected. If it works there is
+  // nothing to ask. If no sign-in was found for it, it still belongs in the list.
+  const connected =
+    savedEntry ??
+    offerable.find((entry) => entry.backend === selectedBackend && (reachable(entry) || entry.ready === true));
+  if (connected && !savedEntry && reachable(connected)) {
+    return { action: "keep", candidates: offerable.filter(reachable) };
+  }
+  const others = offerable.filter((entry) => reachable(entry));
+  const candidates = offerable.filter(
+    (entry) => reachable(entry) || entry === savedEntry || (entry === connected && others.length > 1),
+  );
   // Reachable AND chosen — nothing to decide, and no card.
   if (savedEntry && (reachable(savedEntry) || savedEntry.backend === "dsh")) return { action: "keep", candidates };
   if (candidates.length === 0) return { action: "none", candidates };

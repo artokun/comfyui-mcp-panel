@@ -38,7 +38,7 @@ test('a ready MiniMax backend renders a "MiniMax" provider chip with its hint', 
     await panel.setBridgeUrl(bridge.url)
     await panel.openSidebar()
     await panel.connect()
-    await expect(panel.statusPill).toContainText('connected')
+    await expect(panel.statusText).toContainText('connected')
 
     // The authoritative readiness frame: claude (the connected, selected backend —
     // so no auto-pick/switch fires) + a ready minimax. The Provider section renders

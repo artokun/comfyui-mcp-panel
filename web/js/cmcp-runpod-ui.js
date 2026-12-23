@@ -36,7 +36,7 @@ function injectStyle() {
   styleInjected = true;
   const css = `
 .cmcp-rp-modal{max-width:min(480px,92vw)!important;width:auto;}
-.cmcp-rp-body{display:flex;flex-direction:column;gap:0.75rem;min-width:min(440px,90vw);max-width:520px;}
+.cmcp-rp-body{display:flex;flex-direction:column;gap:0.75rem;width:min(100%,520px);}
 .cmcp-rp-host{display:flex;align-items:center;gap:0.5rem;padding:0.55rem 0.7rem;border-radius:8px;
   font-size:calc(var(--cmcp-fs, 0.8125rem) * 1.0462);font-weight:600;border:1px solid var(--p-content-border-color,#3f3f46);}
 .cmcp-rp-host.local{background:rgba(34,197,94,0.10);color:#22c55e;border-color:rgba(34,197,94,0.35);}
@@ -50,6 +50,8 @@ function injectStyle() {
 .cmcp-rp-warn{color:#f59e0b;}
 .cmcp-rp-actions{display:flex;flex-wrap:wrap;gap:0.4rem;}
 .cmcp-rp-actions .cmcp-btn{flex:1 1 auto;min-width:96px;}
+/* Deploying and connecting are the two real steps; the rest stay quiet. */
+.cmcp-rp-body .cmcp-btn:not(.cmcp-btn-primary){background:color-mix(in srgb,currentColor 12%,transparent);color:inherit;}
 .cmcp-rp-connect{display:flex;gap:0.4rem;}
 .cmcp-rp-connect input,.cmcp-rp-podselect{flex:1 1 auto;min-width:0;padding:0.4rem 0.55rem;border-radius:6px;
   border:1px solid var(--p-content-border-color,#3f3f46);background:var(--p-inputtext-background,#18181b);
