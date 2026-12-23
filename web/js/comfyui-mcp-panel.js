@@ -46775,6 +46775,7 @@ function buildPanel() {
           connectBtn.disabled = false;
           connectBtn.textContent = tr("panel.connect", "Connect");
           statusText.textContent = tr("panel.status_disconnected", "disconnected");
+          root.dataset.connection = "disconnected";
           dot.className = "cmcp-dot";
           showSettings(true);
           return;
@@ -46827,6 +46828,7 @@ function buildPanel() {
     connectBtn.disabled = false;
     connectBtn.textContent = tr("panel.connect", "Connect");
     statusText.textContent = tr("panel.status_disconnected", "disconnected");
+    root.dataset.connection = "disconnected";
     dot.className = "cmcp-dot";
     showSettings(true);
     try {

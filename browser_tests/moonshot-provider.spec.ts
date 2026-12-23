@@ -39,7 +39,7 @@ test('a ready Kimi K3 (moonshot) backend renders a "Kimi K3" provider chip with 
     await panel.setBridgeUrl(bridge.url)
     await panel.openSidebar()
     await panel.connect()
-    await expect(panel.statusPill).toContainText('connected')
+    await expect(panel.statusText).toContainText('connected')
 
     // The authoritative readiness frame: claude (the connected, selected backend —
     // so no auto-pick/switch fires) + a ready moonshot. The Provider section renders

@@ -21,7 +21,7 @@ test('DSH groups only intermediate messages and keeps usage with its session', a
     await panel.openSidebar()
     await panel.setBridgeUrl(bridge.url)
     await panel.connect()
-    await expect(panel.statusPill).toContainText('connected')
+    await expect(panel.statusText).toContainText('connected')
     const received = bridge.waitForUserMessage()
     await panel.sendMessage('Inspect this workflow')
     const { mid } = await received

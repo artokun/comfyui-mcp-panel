@@ -10,7 +10,8 @@
  *   - sidebar tab id .............. "comfyui-mcp.agent"  (data-testid or class
  *                                    "comfyui-mcp.agent-tab-button")
  *   - panel root .................. .cmcp-root
- *   - status pill (button) ........ .cmcp-status   (state word as text)
+ *   - status button .............. .cmcp-status
+ *   - state word ................. .cmcp-status-text (visually hidden when connected)
  *   - status dot .................. .cmcp-dot      (+ .connected / .connecting)
  *   - connection popover .......... .cmcp-conn-pop
  *   - bridge URL input ............ .cmcp-input    (inside .cmcp-advanced)
@@ -36,6 +37,7 @@ export type PanelStatus = 'connected' | 'connecting' | 'disconnected' | string
 export class PanelPage {
   readonly root: Locator
   readonly statusPill: Locator
+  readonly statusText: Locator
   readonly statusDot: Locator
   readonly connectionPopover: Locator
   readonly bridgeUrlInput: Locator
@@ -53,6 +55,7 @@ export class PanelPage {
   constructor(public readonly page: Page) {
     this.root = page.locator('.cmcp-root')
     this.statusPill = this.root.locator('.cmcp-status')
+    this.statusText = this.root.locator('.cmcp-status-text')
     this.statusDot = this.statusPill.locator('.cmcp-dot')
     this.connectionPopover = this.root.locator('.cmcp-conn-pop')
     this.bridgeUrlInput = this.connectionPopover.locator('.cmcp-advanced input.cmcp-input[id$="-url"]')
@@ -246,14 +249,14 @@ export class PanelPage {
     await this.connectionPopover.waitFor({ state: 'visible' })
   }
 
-  /** Current connection state word shown in the status pill. */
+  /** Current connection state word in the header. */
   async status(): Promise<PanelStatus> {
-    return (await this.statusPill.innerText()).trim().toLowerCase()
+    return (await this.statusText.textContent() ?? '').trim().toLowerCase()
   }
 
   async waitForStatus(state: PanelStatus, timeout = 20_000): Promise<void> {
     // A substring match for 'connected' also accepts 'disconnected'.
-    await expect(this.statusPill).toHaveText(state, { timeout })
+    await expect(this.statusText).toHaveText(state, { timeout })
   }
 
   /** Type a message into the composer and submit it (Enter). */
