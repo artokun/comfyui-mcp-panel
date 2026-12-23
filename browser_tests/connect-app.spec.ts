@@ -128,7 +128,7 @@ test.describe('the agent ended, ComfyUI kept running', () => {
 
     state.status = { running: false }
     await mockBridge.close()
-    await expect(notRunning(panel)).toBeVisible({ timeout: 10_000 })
+    await expect(notRunning(panel)).toBeVisible({ timeout: 15_000 })
     expect((await seen(page)).links).toEqual([])
     await panel.root.getByRole('button', { name: 'Connect', exact: true }).last().click()
     await expect(panel.root).toContainText('Finish in the ComfyUI MCP app', { timeout: 6000 })
@@ -152,6 +152,60 @@ test.describe('the agent ended, ComfyUI kept running', () => {
     await panel.goto()
     await pressConnect(page, panel)
     await expect.poll(() => panel.status(), { timeout: 8000 }).toBe('connected')
+    expect((await seen(page)).links).toEqual([])
+  })
+
+  test('after Disconnect, one press opens the app if the agent has ended', async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page, { app: true })
+    const state = { local: mockBridge.url as string | null, status: { running: true, bridge_url: mockBridge.url } as object }
+    await comfySays(page, state)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    await panel.openConnectionSettings()
+    await panel.root.getByRole('button', { name: 'Disconnect', exact: true }).click()
+    await mockBridge.close()
+    Object.assign(state, { local: null, status: { running: false } })
+    await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+    await expect(panel.root).toContainText('Finish in the ComfyUI MCP app', { timeout: 6000 })
+    expect((await seen(page)).links).toHaveLength(1)
+  })
+
+  test('after Disconnect, an agent back on another port is used, with no app', async ({ page, panel, mockBridge }) => {
+    await fakeDesktop(page, { app: true })
+    const state = { local: mockBridge.url, status: { running: true, bridge_url: mockBridge.url } }
+    await comfySays(page, state)
+    await panel.goto()
+    await panel.openSidebar() // connects by itself and fills in the address
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    await panel.openConnectionSettings()
+    await panel.root.getByRole('button', { name: 'Disconnect', exact: true }).click()
+    const next = new MockBridge()
+    await next.start()
+    try {
+      await mockBridge.close()
+      state.status.bridge_url = next.url
+      await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+      await expect.poll(() => panel.status(), { timeout: 8000 }).toBe('connected')
+      expect((await seen(page)).links).toEqual([])
+    } finally {
+      await next.close()
+    }
+  })
+
+  test('a slow agent on its own port is used, whatever holds the default port', async ({ page, panel }) => {
+    await fakeDesktop(page, { app: true })
+    const slow = 'ws://127.0.0.1:19500'
+    await page.routeWebSocket(/:19500\b/, (ws) => {
+      ws.onMessage((data) => {
+        if (JSON.parse(String(data)).type !== 'hello') return
+        setTimeout(() => ws.send(JSON.stringify({ type: 'models', models: [{ value: 'm', displayName: 'M' }], backend: 'claude' })), 4500)
+      })
+    })
+    await comfySays(page, { local: slow, status: { running: false, port_held_by_other_process: true } })
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
     expect((await seen(page)).links).toEqual([])
   })
 

@@ -45879,7 +45879,7 @@ function buildPanel() {
     // withholds the nudge; a genuine wedge takes the user reading the hint below and
     // restarting the agent by hand, which never fits inside that window.
     bridgeOutage.noteAgentGone();
-    showNotRunning();
+    showNotRunning(true); // an open socket that never answered is no agent either
   }
   function resetAutoReclaim() {
     autoReclaimsLeft = MAX_AUTO_RECLAIMS;
@@ -46285,25 +46285,31 @@ function buildPanel() {
     note(text)?.append(more);
   }
 
-  /** Whether an agent is there. `foreign`: ComfyUI found another program on the port, so
-   *  an open socket alone proves nothing. */
-  const answers = (foreign) => liveStatus === "connected" || (client.isConnected() && !foreign);
+  /** Whether an agent is there. `foreign`: another program may hold the port, so an open
+   *  socket alone proves nothing. (After Disconnect `liveStatus` is still "connected".) */
+  const answers = (foreign) => client.isConnected() && (!foreign || liveStatus === "connected");
 
   /** Whether the address just dialled answers. ComfyUI can't always tell: it may run on
    *  another computer or in a container. The tunnel of an https page takes longer. */
   async function answersSoon(foreign = false) {
     const tries = location.protocol === "https:" ? 25 : 15;
-    for (let i = 0; i < tries && !answers(foreign); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    // An open socket gets longer: a slow agent of ours can look like another program.
+    for (let i = 0; i < (client.isConnected() ? 30 : tries) && !answers(foreign); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     return answers(foreign);
   }
 
   /** The agent went away while this page was open. Says so if it doesn't come back. */
   async function noteAgentLeft() {
     if (!isLoopbackHostname(location.hostname)) return; // ComfyUI can't tell from there
-    await new Promise((resolve) => setTimeout(resolve, 5000)); // a restart takes a moment
-    if (liveStatus !== "connecting" || softReloadInFlight) return;
-    const plan = await planConnection();
-    if (liveStatus === "connecting" && !plan.running) showNotRunning(plan.foreign);
+    await new Promise((resolve) => setTimeout(resolve, 10_000)); // a restart or an update takes a moment
+    while (liveStatus === "connecting" && !softReloadInFlight) {
+      const plan = await planConnection();
+      if (plan.known) {
+        if (liveStatus === "connecting" && !plan.running) showNotRunning(plan.foreign);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000)); // ComfyUI itself is restarting
+    }
   }
 
   /** Opens the app, or downloads it, then connects once its agent answers. The
@@ -46313,13 +46319,14 @@ function buildPanel() {
   async function startWithApp(generation, { foreign = false, waited = false } = {}) {
     appGeneration = generation;
     const local = isLoopbackHostname(location.hostname);
-    unanswered = local;
-    if (!local && !waited) await answersSoon(foreign);
+    if (!waited && (!local || client.isConnected())) await answersSoon(foreign);
     if (generation !== launcherStartGeneration) return;
     if (answers(foreign)) {
       appGeneration = -1;
+      unanswered = false; // an earlier start may have set it
       return;
     }
+    unanswered = local;
     note(tr("app.opening", "Opening the ComfyUI MCP app…"));
     if (!(await hasApp(navigator))) {
       note(tr("app.no_build", "The ComfyUI MCP app doesn't run on this device. On a phone or tablet, open this ComfyUI on a computer instead. On a computer, start the agent with this command:"))
@@ -46377,13 +46384,19 @@ function buildPanel() {
     }
   }
 
+  /** The address the person typed or saved, not a default or one the panel filled in. */
+  function pinnedUrl() {
+    const url = urlInput.value.trim();
+    return url && url !== lastAutoUrl && !isDefaultBridgeUrl(url) ? url : "";
+  }
+
   async function planConnection() {
     const status = await readOrchestratorStatus();
     const advertised = await fetchAdvertisedBridge();
     // #1596 — advertised local and a live 9180 peer must be connected BEFORE
     // launcher /start. Spawning 9199 because 9199 is silent strands a session
     // still on 9180. tryUrls is the handshake list the plan requires first.
-    const pinned = urlInput.value.trim();
+    const pinned = pinnedUrl();
     const plan = connectEntryPlan({
       pinnedUrl: pinned,
       advertisedLocalUrl: advertised.local,
@@ -46393,9 +46406,11 @@ function buildPanel() {
     });
     // ComfyUI reports on its own computer. From another one, that agent can't be reached.
     const running = status?.running === true && isLoopbackHostname(location.hostname);
-    const elsewhere = status?.running === true && !running && !advertised.local && (!pinned || isDefaultBridgeUrl(pinned));
-    const foreign = !running && status?.port_held_by_other_process === true;
-    return { ...plan, running, elsewhere, foreign, hint: running || !!advertised.local || !!advertised.secure };
+    const elsewhere = status?.running === true && !running && !advertised.local && !pinned;
+    // ComfyUI checks the default ports, on its own computer.
+    const foreign = !running && status?.port_held_by_other_process === true
+      && isLoopbackHostname(location.hostname) && (!plan.url || isDefaultBridgeUrl(plan.url));
+    return { ...plan, running, elsewhere, foreign, known: typeof status?.running === "boolean", hint: running || !!advertised.local || !!advertised.secure };
   }
 
   /** Dials the agent the plan found and returns that dial, or null if it found none. */
@@ -46403,13 +46418,9 @@ function buildPanel() {
     if (plan.spawn) return null;
     // connectAgent persists a manual pin. Marking it as automatic here
     // would let a later advertisement replace it during a reconnect.
-    const wanted = urlInput.value.trim();
-    if (unanswered && plan.running && plan.url !== wanted) {
+    if (plan.url && (!pinnedUrl() || (unanswered && plan.running))) {
+      if (plan.url !== client.currentUrl()) client.setUrl(plan.url, { persist: false });
       urlInput.value = plan.url; // shown, not saved
-      client.setUrl(plan.url, { persist: false });
-      lastAutoUrl = plan.url;
-    } else if ((!wanted || isDefaultBridgeUrl(wanted)) && plan.url && plan.url !== client.currentUrl()) {
-      client.setUrl(plan.url, { persist: false });
       lastAutoUrl = plan.url;
     }
     return connectAgent();
@@ -46442,8 +46453,8 @@ function buildPanel() {
       await dial;
       let found = await answersSoon(plan.foreign);
       if (generation !== launcherStartGeneration) return;
-      const pinned = urlInput.value.trim();
-      if (!found && plan.running && (!pinned || isDefaultBridgeUrl(pinned))) {
+      // Without a press, an address the person saved is left alone.
+      if (!found && plan.running && (connectPressed || !pinnedUrl())) {
         unanswered = true; // the agent ComfyUI sees wins over the old address
         await connectToRunning(await planConnection());
         found = await answersSoon();
