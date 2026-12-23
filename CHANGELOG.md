@@ -6,25 +6,52 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-23
+
 ### Added
 - After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists every change with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have edited it since.
 - The empty chat reads the open workflow and offers matching suggestions: build something, fix missing nodes, or run and improve it. It stays until your first message.
 - When a run fails or ComfyUI refuses to start it, the chat says why in plain words. **Fix it** has the agent repair the workflow and run it again, and **Show node** moves the canvas to the problem.
-- [Calliope](https://github.com/artokun/Calliope/tree/panel-embed), a story-to-video app by Benji (Future Thinker), can open over the canvas beside the chat. Turn on **Show Calliope** in Settings › Features and open it from the rail; the panel installs and starts it for you. The panel's agent works in it: it writes the story, script and shots, manages workflows and the timeline, and you queue every render. Installing needs an updated comfyui-mcp.
+- [Calliope](https://github.com/artokun/Calliope/tree/panel-embed), a story-to-video app by Benji (Future Thinker), can open over the canvas beside the chat. Turn on **Show Calliope** in Settings › Features and open it from the rail; the panel installs and starts it for you. The panel's agent works in it: it writes the story, script and shots, manages workflows and the timeline, and you queue every render. Installing needs an updated comfyui-mcp. (#2470)
+- DeepSeek Harness sessions work in the panel, with execution details and token usage for each session. (#2440)
+- Card buttons and node names in replies take you to that node in the open workflow. (#2438)
+- The agent can check what a custom widget will send to the workflow and the prompt. (#2445)
 
 ### Changed
+- Redesigned the panel. Media, CivitAI, Apps, Training and Cloud sit in a labelled rail beside the chat, or in a row above it when the panel is narrow. (#2468)
 - The header shows the logo, the name ComfyUI-MCP Agent, and which AI is connected.
 - The panel no longer asks you to choose a provider when the connected one works. When it does ask, the connected one is listed and selected.
-- Redesigned the panel. Media, CivitAI, Apps, Training and Cloud sit in a labelled rail beside the chat, or in a row above it when the panel is narrow.
 - The tools open in a drawer beside the panel, so the canvas and workflow tabs stay in view. A button in the drawer makes it wider.
 - Apps, Training and Cloud show by default. Hide them in Settings › Features.
 - Deafen and Blind moved to the connection menu.
 - Connected is now a green dot; other states are still spelled out. Tool activity in the chat is quieter.
+- Long chats and long editing sessions stay responsive. (#2417) (#2444) (#2460) (#2461)
+- Emoji fall back to another font less often in ComfyUI Desktop on Windows. (#2450)
+- Long MiniMax H3 reference-to-video renders submitted by the agent use PyTorch attention instead of SageAttention. (#2447)
 
 ### Fixed
-- The note about what changed after a panel update appears again on installs from ComfyUI Manager and the Comfy Registry.
-- CivitAI sign-in and sign-out work when ComfyUI is open at a LAN address, a hostname or behind a proxy. With an updated comfyui-mcp running on the same computer as the browser, sign-in finishes by itself. Otherwise, paste the CivitAI window's 127.0.0.1 address into the panel.
+- The note about what changed after a panel update appears again on installs from ComfyUI Manager and the Comfy Registry. (#2469)
+- CivitAI sign-in and sign-out work when ComfyUI is open at a LAN address, a hostname or behind a proxy. With an updated comfyui-mcp running on the same computer as the browser, sign-in finishes by itself. Otherwise, paste the CivitAI window's 127.0.0.1 address into the panel. (#2467)
 - Lists in replies show their bullets and numbers again.
+- Reopened and imported workflows stay editable, including when ComfyUI reorders their links or adds an empty widget list. (#2433) (#2446) (#2449) (#2455)
+- Closing a workflow no longer discards an unsaved import, and an unchanged workflow you reopened can be closed on older ComfyUI. (#2451) (#2452)
+- Each workflow edit is its own step in ComfyUI's undo history, and node changes are saved on older ComfyUI. (#2453) (#2454)
+- Text edits are applied after the page renders and checked after writing, and changes you made by hand are kept. (#2428) (#2429)
+- Subgraph prompts stay separate through import, edits and reopening. Publishing a subgraph and reusing it in another workflow work again on ComfyUI frontend 1.61. (#2441) (#2457)
+- Primitive, Reroute and note nodes work again on ComfyUI frontend 1.61, and Impact Switch keeps its branches through rewiring, saving and reopening. (#2418) (#2436)
+- Running part of a workflow uses the graph you started from, and linked seeds advance without changing other branches. (#2419) (#2422) (#2434) (#2439)
+- Runs are matched to their own prompt, and a prompt ID is recovered if the reply is late. (#2420) (#2421)
+- Reconnecting clears old job progress, and earlier failures no longer interrupt current work. (#2430) (#2431) (#2432) (#2456)
+- The agent waits for the workflow you switched to, and a delayed zoom no longer jumps to another one. (#2423) (#2462)
+- A new workflow has its address before the first run, and the same workflow stays reachable after a page reload over plain HTTP. (#2416) (#2425)
+- Large workflows no longer time out while loading. (#2427)
+- Slow model refreshes no longer report installed files as missing, a loader's red outline clears once its model is found, and newly installed nodes are found when the node catalog misses them. (#2413) (#2414) (#2415)
+- The mask editor opens and saves the selected image inside a subgraph, and a mask reconnects after an earlier edit. (#2426) (#2442)
+- Sending media to a remote ComfyUI checks free space without listing the whole input folder. (#2443)
+- CivitAI recovers when a session expires early, and prompts, Likes, Favorites and shares stay with the account they started in. (#2448) (#2458) (#2459) (#2463) (#2465) (#2466)
+- Reloading a long chat during a save keeps the latest answer. (#2464)
+- A Claude version you picked stays selected while the provider still offers it. (#2437)
+- Retrying a restart replaces its expired question without losing your next answer. (#2435)
 
 ## [1.1.0] - 2026-12-22
 
