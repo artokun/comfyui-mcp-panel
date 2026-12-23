@@ -35,6 +35,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import socket
 import tempfile
@@ -274,6 +275,20 @@ def _redirect_host_ok(host):
     if any(h == base or h.endswith("." + base) for base in _DL_REDIRECT_HOSTS):
         return True
     return h.startswith(_R2_DELIVERY_PREFIX) and h.endswith(_R2_DELIVERY_SUFFIX)
+
+
+# What /media accepts from the browser and serves back.
+_MEDIA_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_MEDIA_TRANSFORM = re.compile(r"[A-Za-z0-9_=,-]{1,200}")
+_MEDIA_EXTS = frozenset({"jpeg", "jpg", "png", "webp", "gif", "mp4", "webm"})
+
+
+# Served from ComfyUI's own origin, so only plain picture and video types: never a
+# page, a script or a vector image that can carry one.
+_MEDIA_TYPES = frozenset({
+    "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+    "video/mp4", "video/webm", "application/octet-stream",
+})
 
 
 def _ip_public(ip_str):
@@ -801,38 +816,59 @@ def register(routes, web, app=None):
     @routes.get("/comfyui_mcp_panel/civitai/media")
     async def _civitai_media(request):
         # ?uuid=&transform=&ext=  → stream the CDN bytes with bot-gate headers.
+        # Each value is one plain path segment, so it cannot change the URL's path.
         uuid = request.query.get("uuid", "")
         transform = request.query.get("transform", "width=450")
         ext = request.query.get("ext", "jpeg")
-        if not uuid:
-            return web.Response(status=400, text="uuid required")
+        if not _MEDIA_ID.fullmatch(uuid) or not _MEDIA_TRANSFORM.fullmatch(transform) or ext not in _MEDIA_EXTS:
+            return web.Response(status=400, text="uuid, transform or ext is not valid")
         url = "{}/{}/{}/x.{}".format(_CDN_BASE, uuid, transform, ext)
         async with _session() as session:
             try:
-                async with session.get(url, headers=_API_HEADERS) as resp:
-                    if resp.status != 200:
-                        return web.Response(status=resp.status)
-                    ctype = resp.headers.get("Content-Type", "application/octet-stream")
-                    # Bound memory: refuse an over-cap body up front, and read in
-                    # chunks so a length-less/lying upstream can't stream past the
-                    # cap into an unbounded buffer. Media (thumbs + full images) is
-                    # comfortably under _MEDIA_CAP; abuse is truncated to a 413.
-                    if (resp.content_length or 0) > _MEDIA_CAP:
-                        return web.Response(status=413, text="media too large")
-                    chunks = []
-                    total = 0
-                    async for chunk in resp.content.iter_chunked(1 << 16):
-                        total += len(chunk)
-                        if total > _MEDIA_CAP:
+                for _ in range(4):
+                    async with session.get(url, headers=_API_HEADERS, allow_redirects=False) as resp:
+                        if resp.status in _REDIRECTS:
+                            # The CDN sends most images on to CivitAI's storage. Follow
+                            # only there, by the same rule as /download.
+                            target = resp.url.join(URL(resp.headers.get("Location", "")))
+                            if (
+                                target.scheme != "https"
+                                or not _redirect_host_ok(target.host)
+                                or not await _resolves_public(target.host)
+                            ):
+                                return web.Response(status=502, text="CivitAI redirected the image to a host this proxy will not follow")
+                            url = target
+                            continue
+                        if resp.status != 200:
+                            return web.Response(status=resp.status)
+                        ctype = resp.headers.get("Content-Type", "application/octet-stream").split(";")[0].strip().lower()
+                        if ctype not in _MEDIA_TYPES:
+                            return web.Response(status=502, text="CivitAI did not return an image or video")
+                        # Bound memory: refuse an over-cap body up front, and read in
+                        # chunks so a length-less/lying upstream can't stream past the
+                        # cap into an unbounded buffer. Media (thumbs + full images) is
+                        # comfortably under _MEDIA_CAP; abuse is truncated to a 413.
+                        if (resp.content_length or 0) > _MEDIA_CAP:
                             return web.Response(status=413, text="media too large")
-                        chunks.append(chunk)
-                    return web.Response(
-                        body=b"".join(chunks),
-                        content_type=ctype.split(";")[0],
-                        headers={"Cache-Control": "public, max-age=86400"},
-                    )
+                        chunks = []
+                        total = 0
+                        async for chunk in resp.content.iter_chunked(1 << 16):
+                            total += len(chunk)
+                            if total > _MEDIA_CAP:
+                                return web.Response(status=413, text="media too large")
+                            chunks.append(chunk)
+                        return web.Response(
+                            body=b"".join(chunks),
+                            content_type=ctype,
+                            headers={
+                                "Cache-Control": "public, max-age=86400",
+                                "X-Content-Type-Options": "nosniff",
+                            },
+                        )
+                return web.Response(status=502, text="CivitAI redirected the image too many times")
             except Exception as e:
-                return web.Response(status=502, text=str(e))
+                _log.warning("civitai media failed: %s", e)
+                return web.Response(status=502, text="could not load the image from CivitAI")
 
     # Model-version file download (the Workflows tab's "load onto canvas").
     # The /api JSON passthrough is text-only, so binary zips need a byte route.
