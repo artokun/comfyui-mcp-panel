@@ -18,11 +18,11 @@
 // first and uses the tunnel when it does not open.
 //
 // WHAT IS SENT WHERE. The token goes to a loopback port on the browser's own computer
-// and nowhere else. The port comes from `local_url`, which the advertise route does not
-// sign, so only the origin (host and port) is taken from it: no path, no query. Someone
-// who can post to the pod can therefore pick the loopback PORT and nothing more, and
-// already reads the token from the same route, so they learn nothing new. Nothing is
-// built at all until the tunnel URL has verified under this browser's pairing code.
+// and nowhere else. A bridge that asks for a proof (`proof=1`) puts its port in the URL
+// that is signed, as `local`, and only that port is dialled, so nobody else can pick
+// where the proof goes. An older bridge has only `local_url`, which is not signed: from
+// it just the host and port are taken, and no proof is ever sent there. Nothing is built
+// at all until the tunnel URL has verified under this browser's pairing code.
 //
 // ONE KNOWN LIMIT. A listener that takes any token cannot be told apart from the paired
 // comfyui-mcp. If the browser's computer runs its own token-less (local-mode)
@@ -47,12 +47,18 @@ export const DIRECT_LOCAL_RETRY_MS = 5 * 60 * 1000;
  */
 export function directLocalBridgeUrl({ secureUrl, localUrl } = {}) {
   if (typeof secureUrl !== "string" || !secureUrl.startsWith("wss://")) return null;
-  const local = acceptableLoopbackBridgeUrl(localUrl);
-  if (!local) return null;
   let token;
   let origin;
   try {
-    token = new URL(secureUrl).searchParams.get("token");
+    const { searchParams } = new URL(secureUrl);
+    token = searchParams.get("token");
+    const port = searchParams.get("local");
+    // A bridge that wants a proof names its port inside the signed URL.
+    const signed = searchParams.get("proof") === "1";
+    const local = acceptableLoopbackBridgeUrl(
+      signed ? (/^\d{1,5}$/.test(port ?? "") ? `ws://127.0.0.1:${port}` : null) : localUrl,
+    );
+    if (!local) return null;
     const parsed = new URL(local);
     origin = `ws://${parsed.host}`;
   } catch {

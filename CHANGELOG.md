@@ -6,6 +6,11 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-23
+
+### Security
+- When the agent runs on your computer and ComfyUI runs on another one, the panel now proves to the agent that your browser is the one you paired. (#2473)
+
 ## [1.2.1] - 2026-12-23
 
 ### Security
