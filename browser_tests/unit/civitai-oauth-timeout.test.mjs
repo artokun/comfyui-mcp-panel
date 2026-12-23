@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { signInToCivitai } from "../../web/js/lib/civitai-login.js";
+import { isLocalComfy, signInToCivitai } from "../../web/js/lib/civitai-login.js";
 
 const ui = readFileSync(new URL("../../web/js/cmcp-civitai-ui.js", import.meta.url), "utf8");
 const en = JSON.parse(readFileSync(new URL("../../locales/en/main.json", import.meta.url), "utf8"));
@@ -95,7 +95,70 @@ test("the popup must open before an attempt is created, and cannot visit an arbi
     assert.equal(popup.closed, true);
   }
   const local = fixture({ start: () => new Response(null, { status: 403 }) });
-  assert.equal((await local.run()).status, "local");
+  assert.equal((await local.run()).status, "rejected");
+});
+
+test("only loopback names count as the ComfyUI computer", () => {
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) assert.equal(isLocalComfy(host), true);
+  for (const host of ["192.168.1.50", "comfy.lan", "127.0.0.1.example.com"]) assert.equal(isLocalComfy(host), false);
+});
+
+test("a remote browser hands the return address to its own attempt and has ten minutes", async () => {
+  let complete;
+  const { calls, run } = fixture();
+  assert.equal((await run({ remote: true, onStarted: (fn) => { complete = fn; } })).status, "timeout");
+  assert.equal(calls.filter((c) => c.path.includes("/status")).length, 300);
+  assert.equal(await complete("http://127.0.0.1:5000/x?code=a"), true);
+  const sent = calls.at(-1);
+  assert.match(sent.path, /oauth\/complete$/);
+  assert.equal(sent.method, "POST");
+  assert.deepEqual(JSON.parse(sent.body), { attempt: "attempt-id", address: "http://127.0.0.1:5000/x?code=a" });
+});
+
+test("an address from another attempt is asked for again", async () => {
+  let complete;
+  const { api, run } = fixture({ status: () => Response.json({ signed_in: true }) });
+  await run({ remote: true, onStarted: (fn) => { complete = fn; } });
+  api.fetchApi = async () => new Response(null, { status: 422 });
+  assert.equal(await complete("wrong"), false);
+});
+
+test("a return caught on this computer finishes the sign-in and releases its port", async () => {
+  let deliver;
+  let stopped = 0;
+  let automatic;
+  let signedIn = false;
+  const { calls, popup, run } = fixture({ status: () => {
+    if (!signedIn) { signedIn = true; deliver("http://127.0.0.1:45678/x?code=a"); return Response.json({ pending: true }); }
+    return Response.json({ signed_in: true });
+  } });
+  const result = await run({
+    remote: true,
+    catchReturn: async (onAddress) => {
+      assert.equal(popup.url, undefined, "the port is open before CivitAI is");
+      deliver = onAddress;
+      return { port: 45678, stop() { stopped += 1; } };
+    },
+    onStarted: (_fn, info) => { automatic = info.automatic; },
+  });
+  assert.equal(result.status, "signed_in");
+  assert.equal(automatic, true);
+  assert.equal(stopped, 1);
+  assert.match(calls[0].path, /&callback_port=45678$/);
+  const sent = calls.find((c) => c.path.endsWith("/complete"));
+  assert.deepEqual(JSON.parse(sent.body), { attempt: "attempt-id", address: "http://127.0.0.1:45678/x?code=a" });
+});
+
+test("without a local receiver the address is pasted, and a local browser never asks for one", async () => {
+  for (const catchReturn of [async () => null, async () => { throw new Error("socket gone"); }]) {
+    let automatic;
+    const { calls, run } = fixture({ status: () => Response.json({ signed_in: true }) });
+    await run({ remote: true, catchReturn, onStarted: (_fn, info) => { automatic = info.automatic; } });
+    assert.equal(automatic, false);
+    assert.doesNotMatch(calls[0].path, /callback_port/);
+  }
+  const { run } = fixture({ status: () => Response.json({ signed_in: true }) });
+  await run({ catchReturn: () => assert.fail("asked on the ComfyUI computer") });
 });
 
 test("#2044 the long timeout message points to local sign-in and keeps the translated download card distinction", () => {
