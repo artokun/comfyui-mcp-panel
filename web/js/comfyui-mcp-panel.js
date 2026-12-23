@@ -42588,7 +42588,11 @@ function buildPanel() {
   // Queuing a run re-rolls the seeds that aren't fixed, which is nobody's edit. That is only
   // certain when nobody touched anything between the two events. Otherwise the new seed counts
   // as an edit: going back then asks once too often, and never drops a typed seed.
-  const TOUCHES = ["pointerdown", "pointerup", "keydown", "input", "wheel"];
+  // ComfyUI's number fields take their value on Enter's keyup, on blur, or while dragging.
+  const TOUCHES = [
+    "pointerdown", "pointermove", "pointerup", "wheel",
+    "keydown", "keyup", "input", "change", "blur", "focusout",
+  ];
   let runQueuing = null; // { data, workflowRef } from just before ComfyUI re-rolls
   const onRunQueuing = () => {
     runQueuing = null;
@@ -42599,7 +42603,10 @@ function buildPanel() {
       // not readable now
     }
   };
-  const onTouched = () => { runQueuing = null; };
+  const onTouched = (event) => {
+    if (event?.type === "pointermove" && !event.buttons) return; // passing over, not dragging
+    runQueuing = null;
+  };
   const onRunQueued = () => {
     const queued = runQueuing;
     if (!queued || queued.workflowRef !== activeWorkflowRef()) return;

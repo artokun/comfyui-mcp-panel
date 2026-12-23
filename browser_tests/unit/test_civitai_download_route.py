@@ -17,6 +17,7 @@ Run:
 """
 
 import asyncio
+import gzip
 import os
 import sys
 import unittest
@@ -84,6 +85,9 @@ def _build_app(mock_base):
         if vid == "4":
             return web.Response(text="<!DOCTYPE html><html>login</html>",
                                 content_type="text/html")
+        if vid == "14":
+            return web.Response(body=gzip.compress(JSON_BYTES), headers={"Content-Encoding": "gzip"},
+                                content_type="application/json")
         if vid in OTHER_FILES:
             return web.Response(body=OTHER_FILES[vid], content_type="application/octet-stream")
         return web.Response(status=404)
@@ -109,6 +113,20 @@ class DownloadRouteIntegration(unittest.TestCase):
                     resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=" + vid)
                     self.assertEqual(resp.status, 502, vid)
                     self.assertIn("workflow file", (await resp.json())["error"])
+            finally:
+                await client.close()
+
+        self._run(go())
+
+    def test_a_compressed_answer_arrives_whole(self):
+        async def go():
+            client = await self._client(None)
+            try:
+                resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=14")
+                self.assertEqual((resp.status, await resp.read()), (200, JSON_BYTES))
+                # An uncompressed one still says how long it is.
+                resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=10")
+                self.assertEqual(resp.headers["Content-Length"], str(len(JSON_BYTES)))
             finally:
                 await client.close()
 

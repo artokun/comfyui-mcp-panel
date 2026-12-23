@@ -1079,7 +1079,8 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
                         # truncated file.
                         out = web.StreamResponse(status=200, headers=_media_bytes.NOSNIFF)
                         out.content_type = "application/octet-stream"
-                        if resp.content_length:
+                        # A compressed answer is unpacked here, so its length is not ours.
+                        if resp.content_length and "Content-Encoding" not in resp.headers:
                             out.content_length = resp.content_length
                         await out.prepare(request)
                         streaming = True

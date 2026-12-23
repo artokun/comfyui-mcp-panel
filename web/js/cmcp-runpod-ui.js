@@ -167,14 +167,17 @@ function setLeftPods(ids) {
   leftHere = ids;
 }
 const forgetPod = (id) => setLeftPods(leftPods().filter((other) => other !== id));
-const NOT_RUNNING = /^(EXITED|TERMINATED|DEAD|PAUSED|CREATED)$/;
+const NOT_RUNNING = /^(EXITED|TERMINATED|DEAD|PAUSED)$/;
+/** The RunPod pod in this target's address, if it is one. */
+const podInAddress = (target) =>
+  String((!target?.is_local && target?.url) || "").match(/^https:\/\/([a-z0-9]+)-\d+\.proxy\.runpod\.net\b/i)?.[1];
 
 /** Remember the pods in these two frames: the watched one, and the one it renders on. */
 export function notePods(status, target) {
   const seen = leftPods();
   let ids = [...seen];
   const add = (id) => { if (!ids.includes(id)) ids.push(id); };
-  const rendersOn = String((!target?.is_local && target?.url) || "").match(/^https:\/\/([a-z0-9]+)-\d+\.proxy\.runpod\.net\b/i)?.[1];
+  const rendersOn = podInAddress(target);
   if (rendersOn) add(rendersOn);
   if (status?.watching && status.pod_id) {
     if (status.status === "RUNNING") add(status.pod_id);
@@ -317,13 +320,15 @@ export function createLocalContent(ctx, shell, opts = {}) {
     const s = getStatus?.();
     return (s && s.watching && s.pod_id) || selectedPodId();
   }
-  // The pod Stop acts on: the watched one while it runs, else the one "Use Local" left
-  // running. Never a pod the user merely typed or selected in the dropdown.
+  // The pod Stop acts on: the watched one while it runs or restarts, else the one "Use
+  // Local" left running. Never a pod the user merely typed or selected in the dropdown.
   function stoppablePodId() {
     const s = getStatus?.();
-    if (s && s.watching && s.pod_id && s.status === "RUNNING") return s.pod_id;
-    // The watched pod isn't running, whatever was remembered about it.
-    const left = leftPods().filter((id) => !(s && s.watching && s.pod_id === id));
+    const watched = s?.watching ? s.pod_id : null;
+    const stopped = !!watched && NOT_RUNNING.test(s.status);
+    if (watched && !stopped && (s.status === "RUNNING" || leftPods().includes(watched))) return watched;
+    // A watched pod that has stopped, whatever was remembered about it, costs nothing.
+    const left = leftPods().filter((id) => !(stopped && id === watched));
     return left.find((id) => knownRunning.has(id)) ?? left[0] ?? null;
   }
 
@@ -459,7 +464,9 @@ export function createLocalContent(ctx, shell, opts = {}) {
     localBtn.disabled = busy || !onPod;
     deployBtn.disabled = busy || !!asked;
     const watchedRuns = running && haveWatched;
-    billing.hidden = onPod || !(watchedRuns || (listed && stoppablePodId()));
+    // On a server of the user's own, a pod left running still costs money.
+    const onRunPod = onPod && (!t.url || !!podInAddress(t));
+    billing.hidden = onRunPod || !(watchedRuns || (listed && stoppablePodId()));
     billing.textContent = watchedRuns || knownRunning.has(stoppablePodId())
       ? tr("runpod_ui.pod_still_running_and_billing", "Your pod is still running and still costs money.")
       : tr("runpod_ui.pod_was_running_unchecked", "Your pod was running when you left it. RunPod couldn't be asked just now, so it may still cost money.");

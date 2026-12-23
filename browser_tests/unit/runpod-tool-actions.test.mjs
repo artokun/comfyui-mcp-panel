@@ -388,6 +388,35 @@ test("a pod seen running is remembered from the status alone, until RunPod says 
   assert.deepEqual(saved(), ["def456"]);
 });
 
+for (const status of ["RESTARTING", "CREATED"]) {
+  test(`a remembered pod that is ${status} keeps its notice, and Stop stops that one`, async (t) => {
+    const rows = `**A** \`abc123\` — ${status} · RTX 4090\n**B** \`def456\` — RUNNING · RTX 4090`;
+    const { calls, state, el, view, module, store } = await leavePod(t, rows);
+    module.notePods({ watching: true, pod_id: "def456", status: "RUNNING" }, null);
+    state.status = { watching: true, pod_id: "abc123", status };
+    module.notePods(state.status, state.target);
+    await gesture(calls, () => el.refreshBtn.click());
+    view.update();
+    assert.deepEqual(JSON.parse([...store.values()][0]).sort(), ["abc123", "def456"]);
+    assert.equal(el.billing.hidden, false);
+    assert.deepEqual((await gesture(calls, () => el.stopBtn.click()))[0].args, { action: "stop", pod_id: "abc123" });
+    state.status = { watching: true, pod_id: "abc123", status: "EXITED" };
+    view.update();
+    assert.deepEqual((await gesture(calls, () => el.stopBtn.click()))[0].args, { action: "stop", pod_id: "def456" });
+  });
+}
+
+test("the notice stays while rendering on a server that isn't a RunPod pod", async (t) => {
+  const { calls, state, el, view } = await leavePod(t);
+  state.target = { is_local: false, url: "http://192.0.2.10:8188" };
+  view.update();
+  assert.equal(el.billing.hidden, false);
+  assert.deepEqual((await gesture(calls, () => el.stopBtn.click()))[0].args, { action: "stop", pod_id: "abc123" });
+  state.target = { is_local: false, url: "https://abc123-8188.proxy.runpod.net" };
+  view.update();
+  assert.equal(el.billing.hidden, true, "that pod is in use, not left behind");
+});
+
 test("two pods left running: stopping one leaves the notice for the other", async (t) => {
   const both = "**A** `abc123` — RUNNING · RTX 4090\n**B** `def456` — RUNNING · RTX 4090";
   const { calls, state, el, view } = await leavePod(t, both);

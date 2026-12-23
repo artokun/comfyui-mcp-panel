@@ -243,6 +243,57 @@ test.describe('Go back', () => {
     await expect(card).toContainText('The graph has changed since then')
   })
 
+  // ComfyUI's number fields take a typed or dragged value at these moments, which can fall
+  // after the run was queued: Ctrl+Enter queues on keydown and the value lands on keyup.
+  for (const [name, event, before, meanwhile] of [
+    ['Enter is let go', 'keyup', (p: Page) => p.keyboard.down('Enter'), (p: Page) => p.keyboard.up('Enter')],
+    ['the field loses focus', 'blur', async () => {}, (p: Page) => p.evaluate(() => document.getElementById('seed-field')!.blur())],
+    ['the value is dragged', 'pointermove', (p: Page) => p.mouse.down(), (p: Page) => p.mouse.move(30, 12)],
+  ] as const) {
+    test(`a seed that lands when ${name}, after queuing, is never dropped without asking`, async ({ page, panel, mockBridge }) => {
+      await open(page, panel, mockBridge)
+      mockBridge.startTurn()
+      await setSteps(page, mockBridge, 28)
+      mockBridge.turnDone()
+      const card = openCard(panel)
+      await expect(card).toHaveCount(1)
+      await page.evaluate((type) => {
+        const field = document.createElement('input')
+        field.id = 'seed-field'
+        field.style.cssText = 'position:fixed;left:0;top:0;width:80px;height:24px;z-index:99999'
+        document.body.append(field)
+        field.focus()
+        field.addEventListener(type, (e) => {
+          if (type === 'pointermove' && !(e as PointerEvent).buttons) return
+          const { graph } = (window as any).comfyAPI.app.app
+          graph._nodes.find((n: any) => n.type === 'KSampler').widgets[0].value = 4242
+        })
+      }, event)
+      if (event === 'pointermove') await page.mouse.move(10, 12)
+      await before(page)
+      await run(page, true, () => meanwhile(page))
+      await page.mouse.up()
+      await page.evaluate(() => document.getElementById('seed-field')!.remove())
+      await card.getByRole('button', { name: 'Go back' }).click()
+      await expect(card).toContainText('The graph has changed since then')
+    })
+  }
+
+  test('moving the mouse while a run is being queued is not an edit', async ({ page, panel, mockBridge }) => {
+    await open(page, panel, mockBridge)
+    mockBridge.startTurn()
+    await setSteps(page, mockBridge, 28)
+    mockBridge.turnDone()
+    const card = openCard(panel)
+    await expect(card).toHaveCount(1)
+    await run(page, false, async () => {
+      await page.mouse.move(500, 300)
+      await page.mouse.move(520, 340)
+    })
+    await card.getByRole('button', { name: 'Go back' }).click()
+    await expect(card).toHaveCount(0)
+  })
+
   test('looking around is not an edit: selecting, panning, waiting and switching tabs', async ({ page, panel, mockBridge }) => {
     await open(page, panel, mockBridge)
     const start = await saved(page)
