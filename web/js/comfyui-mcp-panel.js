@@ -6781,6 +6781,7 @@ const SETTING_MOBILE_BETA = "comfyui-mcp.mobileAppBeta";
 const SETTING_FLAG_APPS = "comfyui-mcp.featureFlag.apps";
 const SETTING_FLAG_TRAINING = "comfyui-mcp.featureFlag.training";
 const SETTING_FLAG_RUNPOD = "comfyui-mcp.featureFlag.runpod";
+const SETTING_FLAG_CALLIOPE = "comfyui-mcp.featureFlag.calliope";
 // #1280 — inline chat videos autoplay+loop and hold decoded frames while on
 // screen. On by default; off paints a metadata-only placeholder (first frame +
 // filename) and leaves the full decode to the lightbox. Read at PAINT time, so
@@ -7829,6 +7830,22 @@ function panelSettingsList() {
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
         panelHooks.applyFlagRunpod?.(!!v);
+      },
+    },
+    {
+      id: SETTING_FLAG_CALLIOPE,
+      name: "Show Calliope",
+      get category() { return cat(tr("panel.features", "Features"), "Show Calliope"); },
+      sortOrder: 149,
+      tooltip:
+        "Show the Calliope button in the toolbar — a story-to-video app that opens over the canvas and works with " +
+        "your agent. Calliope is installed separately. Off by default.",
+      type: "boolean",
+      defaultValue: false,
+      onChange: (v) => {
+        // Not gated on settingsArmed: showing a button is safe at startup, and a change in
+        // the first seconds would otherwise be saved and leave the button hidden.
+        panelHooks.applyFlagCalliope?.(!!v);
       },
     },
     {
@@ -30173,7 +30190,7 @@ function noteActiveWorkflowMove() {
   }
 }
 
-function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
+function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onCalliopeCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
   let sock = null;
   let url = loadBridgeUrl();
   // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
@@ -31143,6 +31160,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           ) {
             if (!onTrainingCmd) throw new Error("This panel build can't drive the training wizard.");
             result = await onTrainingCmd(msg);
+          } else if (msg.cmd === "calliope") {
+            if (!onCalliopeCmd) throw new Error("This panel build can't open Calliope.");
+            result = await onCalliopeCmd(msg);
           } else if (msg.cmd === "ui_render") {
             // A2UI card render. Validation errors THROW so the agent gets a
             // retryable tool error instead of a broken card.
@@ -31634,7 +31654,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           "civitai_close", "civitai_read", "civitai_set_dock",
           "open_training", "training_get_state", "training_set_field",
           "training_goto_step", "training_set_target", "training_highlight",
-          "training_close", "training_set_dock",
+          "training_close", "training_set_dock", "calliope",
         ]);
         if (!SILENT_CMDS.has(msg.cmd)) {
           onCommand?.(msg.cmd, msg, reply);
@@ -37591,6 +37611,13 @@ function buildPanel() {
       imageViewUrl,
       uploadBlobToInput,
       bringChatForward: () => { try { openSidebarTab(); } catch {} },
+      // Put a tool's request in the chat as the user's own message.
+      askAgent: (text, { draft = false } = {}) => {
+        if (!draft) { submitForUser(text); return; }
+        input.value = input.value.trim() ? `${input.value}\n\n${text}` : text;
+        input.focus();
+        input.dispatchEvent(new Event("input"));
+      },
       isMuted: () => AGENT_MUTED,
       marked,
       DOMPurify,
@@ -37648,7 +37675,7 @@ function buildPanel() {
   // themed toggled state (cleared on close). The buttons are const-declared below,
   // but this only runs at tab-change time, by which point they're initialized.
   function setActiveToolbarTab(key) {
-    const map = { civitai: civitaiBtn, apps: appsBtn, training: trainingBtn, local: runpodBtn, media: mediaBtn };
+    const map = { civitai: civitaiBtn, apps: appsBtn, training: trainingBtn, local: runpodBtn, media: mediaBtn, calliope: calliopeBtn };
     for (const [k, btn] of Object.entries(map)) {
       if (!btn) continue;
       btn.classList.toggle("cmcp-toolbtn-active", k === key);
@@ -37879,7 +37906,10 @@ function buildPanel() {
   reflectRunpodHost();
 
   toolbar.setAttribute("role", "group");
-  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn);
+  const calliopeBtn = toolbarBtn("pi-video", "Calliope");
+  calliopeBtn.title = tr("calliope.tooltip", "Calliope — turn a story into a film with your agent, rendered by ComfyUI.");
+  calliopeBtn.addEventListener("click", () => toggleSidePanelTab("calliope", () => openSidePanelTab("calliope")));
+  toolbar.append(mediaBtn, civitaiBtn, appsBtn, trainingBtn, runpodBtn, calliopeBtn);
   // What the agent may hear and see is a setting, not a tool.
   const feedRow = document.createElement("div");
   feedRow.className = "cmcp-feed-gates";
@@ -37897,7 +37927,7 @@ function buildPanel() {
   }
   setActiveToolbarTab(null);
 
-  // Apps / Training / RunPod can each be hidden in Settings › Features. Inline display (not the `hidden`
+  // Apps / Training / RunPod / Calliope can each be hidden in Settings › Features. Inline display (not the `hidden`
   // attribute) for the same reason as the mobile-beta button — the button's own
   // `display` rule outranks `[hidden]`. The flag state is also relayed to a
   // connected mobile app on connect (see the flags push below), so its nav bar
@@ -37906,9 +37936,11 @@ function buildPanel() {
   panelHooks.applyFlagApps = flagVisibility(appsBtn);
   panelHooks.applyFlagTraining = flagVisibility(trainingBtn);
   panelHooks.applyFlagRunpod = flagVisibility(runpodBtn);
+  panelHooks.applyFlagCalliope = flagVisibility(calliopeBtn);
   panelHooks.applyFlagApps(getSetting(SETTING_FLAG_APPS) === true);
   panelHooks.applyFlagTraining(getSetting(SETTING_FLAG_TRAINING) === true);
   panelHooks.applyFlagRunpod(getSetting(SETTING_FLAG_RUNPOD) === true);
+  panelHooks.applyFlagCalliope(getSetting(SETTING_FLAG_CALLIOPE) === true);
 
   row.append(ring, ctxLabel, modelChip, spacer, attachBtn, micBtn, sendBtn);
   form.append(menuPop, modelPop, attachBar, input, row, fileInput);
@@ -42995,6 +43027,30 @@ function buildPanel() {
         case "training_set_target": return h.training.setTarget(msg.target);
         case "training_highlight": return h.training.highlight(Array.isArray(msg.refs) ? msg.refs : (msg.refs != null ? [msg.refs] : []));
         default: throw new Error(`unknown training cmd "${msg.cmd}"`);
+      }
+    },
+    // The agent's Calliope tool: open Calliope over the canvas and work in it.
+    async onCalliopeCmd(msg) {
+      if (msg.action === "open") {
+        // Unlike the other toolbar flags, this one turns the feature itself off.
+        if (getSetting(SETTING_FLAG_CALLIOPE) !== true) {
+          throw new Error("Calliope is turned off. The user can turn it on in ComfyUI's Settings › Comfy MCP Agent › Features › Show Calliope.");
+        }
+        const { calliope } = openSidePanelTab("calliope");
+        return msg.path ? calliope.navigate(String(msg.path)) : calliope.getState();
+      }
+      if (msg.action === "close") {
+        if (_sidePanelHandle?.activeTab?.() !== "calliope") return { ok: true, open: false };
+        return closeSidePanelHandle(_sidePanelHandle);
+      }
+      const calliope = _sidePanelHandle?.calliope;
+      if (!calliope) throw new Error('Calliope is not open. Use action "open" first.');
+      switch (msg.action) {
+        case "state": return calliope.getState();
+        case "tools": return calliope.listTools({ names: msg.names, group: msg.group });
+        case "call": return calliope.call({ tool: msg.tool, args: msg.args, projectId: msg.project_id, sessionId: msg.session_id });
+        case "look": return calliope.look(msg.job_id);
+        default: throw new Error(`unknown calliope action "${msg.action}"`);
       }
     },
     // The agent called panel_ui_render / panel_ui_update — A2UI cards in the chat.
@@ -48491,6 +48547,7 @@ function buildPanel() {
         workflow: getWorkflowTitle(),
         ...(viewing.scope === "subgraph" ? { subgraph: viewing.title } : {}),
       }),
+      _sidePanelHandle?.chatContext?.(),
     ].filter(Boolean).join("\n\n") || undefined;
     // The grounding save above re-keys this tab's route (tmp: → wf:<path>), and the
     // client refuses a user_message until that route has been advertised (#1095).

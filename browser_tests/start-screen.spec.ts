@@ -1,9 +1,12 @@
 import { test, expect } from './fixtures/panelTest'
 import { MockBridge } from './fixtures/MockBridge'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
+import { turnOnCalliope } from './fixtures/calliope'
 
 test.beforeEach(async ({ context }) => {
   await routeWorktreeSource(context)
+  // A Calliope running on this machine would open over the canvas instead of in the drawer.
+  await context.route(/^http:\/\/127\.0\.0\.1:(8247|5173)\//, (route) => route.abort())
 })
 
 test('the start screen stays through connecting and goes with the first message', async ({ panel, page }) => {
@@ -64,8 +67,9 @@ test('tools sit beside the chat when there is room, and open a drawer that leave
   const chat = (await panel.composerInput.boundingBox())!
   expect(rail.x).toBeGreaterThanOrEqual(chat.x + chat.width)
 
+  await turnOnCalliope(page)
   const drawer = page.locator('.cmcp-sidepanel')
-  for (const name of ['Media', 'CivitAI', 'Apps', 'Training', 'Cloud']) {
+  for (const name of ['Media', 'CivitAI', 'Apps', 'Training', 'Cloud', 'Calliope']) {
     await tools.getByText(name, { exact: true }).click()
     await expect(drawer.locator('.cmcp-sp-title')).toHaveText(name)
     await expect.poll(async () => Math.round((await drawer.boundingBox())!.width)).toBe(380)

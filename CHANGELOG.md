@@ -10,6 +10,7 @@ All notable changes to this project are documented here. This project adheres to
 - After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists every change with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have edited it since.
 - The empty chat reads the open workflow and offers matching suggestions: build something, fix missing nodes, or run and improve it. It stays until your first message.
 - When a run fails or ComfyUI refuses to start it, the chat says why in plain words. **Fix it** has the agent repair the workflow and run it again, and **Show node** moves the canvas to the problem.
+- [Calliope](https://github.com/artokun/Calliope/tree/panel-embed), a story-to-video app by Benji (Future Thinker), can open over the canvas beside the chat. Turn on **Show Calliope** in Settings › Features and open it from the rail; the panel installs and starts it for you. The panel's agent works in it: it writes the story, script and shots, manages workflows and the timeline, and you queue every render. Installing needs an updated comfyui-mcp.
 
 ### Changed
 - The header shows the logo, the name ComfyUI-MCP Agent, and which AI is connected.

@@ -27,4 +27,4 @@
  * GENERATED VALUE — do not hand-edit. Re-vendor and run `npm run check:tool-vocabulary`,
  * which prints the replacement line when this goes stale.
  */
-export const VENDORED_VOCABULARY_HASH = "184e53142944516b15294367c7fefcd8869aeb451d0de4744cee96a8764b7693";
+export const VENDORED_VOCABULARY_HASH = "9931247e15a0b60bc511cd7b6284f363bb264905460bdf97603bd3901837b91f";
