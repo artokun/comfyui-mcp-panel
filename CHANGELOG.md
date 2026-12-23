@@ -6,6 +6,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Security
+- The CivitAI image route follows redirects only to CivitAI's own storage at a public address, and serves only images and videos.
+- Only the ComfyUI page itself can ask for the full paths of training images.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

@@ -120,6 +120,8 @@ jobs:
           python browser_tests/unit/test_civitai_oauth.py
           python browser_tests/unit/test_civitai_api_route.py
           python browser_tests/unit/test_civitai_download_route.py
+          python browser_tests/unit/test_civitai_media_route.py
+          python browser_tests/unit/test_training_routes.py
 
       # The Media Manager moves (and, from the Trash tab only, deletes) files on the
       # ComfyUI host. Its value is what it refuses: traversal, absolute paths,

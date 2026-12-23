@@ -124,11 +124,17 @@ def _newest_outputs(root: str, pattern: str, limit: int) -> list:
     return [item for _mtime, _i, item in sorted(heap, key=lambda x: -x[0])]
 
 
-def register(routes, web):
-    """Register the training-wizard routes on ``PromptServer.instance.routes``."""
+def register(routes, web, cross_origin_denial=None):
+    """Register the training-wizard routes on ``PromptServer.instance.routes``.
+
+    ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
+    the request; ``None`` lets it through)."""
 
     @routes.post("/comfyui_mcp_panel/training/resolve-paths")
     async def _resolve_paths(request):
+        # The reply holds full paths on this machine, which another site must not read.
+        if cross_origin_denial is not None and cross_origin_denial(request) is not None:
+            return web.json_response({"error": "cross_origin_denied"}, status=403)
         try:
             spec = await request.json()
         except Exception:

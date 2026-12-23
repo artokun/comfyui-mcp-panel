@@ -1312,7 +1312,7 @@ def _register_routes():
     try:
         from .py import training_routes
 
-        training_routes.register(routes, web)
+        training_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("training routes not registered: {}".format(_e))
 
