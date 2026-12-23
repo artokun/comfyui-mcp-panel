@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+- CivitAI sign-in and sign-out work when ComfyUI is open at a LAN address, a hostname or behind a proxy. After approving in the CivitAI window, paste that window's 127.0.0.1 address into the panel. There is no need to switch to localhost.
+
 ## [1.1.0] - 2026-12-22
 
 ### Fixed

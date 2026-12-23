@@ -221,6 +221,67 @@ class LocalOAuth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.ui.get(ROOT + "/start?origin=" + self.origin)).status, 405)
         self.assertFalse(self.path.exists())
 
+    async def lan(self, path, **kwargs):
+        # The peer is loopback here, so a LAN page is told apart by its host.
+        headers = {"Host": "192.168.1.50:8188", "Origin": "http://192.168.1.50:8188"}
+        headers.update(kwargs.pop("headers", {}))
+        return await self.ui.post(ROOT + path, headers=headers, **kwargs)
+
+    async def test_lan_browser_completes_with_the_pasted_return_address(self):
+        login = await (await self.lan("/start?stay_signed_in=1")).json()
+        params = {k: v[0] for k, v in parse_qs(urlparse(login["authorize_url"]).query).items()}
+        # Civitai only accepts the registered loopback return, never the LAN host.
+        self.assertEqual(urlparse(params["redirect_uri"]).hostname, "127.0.0.1")
+        good = params["redirect_uri"] + "?" + urlencode({"code": "fixture-code", "state": params["state"]})
+        port = urlparse(good).port
+        for attempt, address in (
+            ("other", good), (None, good), (login["attempt"], None), (login["attempt"], ""),
+            (login["attempt"], good.replace(params["state"], "wrong")),
+            (login["attempt"], good + "&state=second"),
+            (login["attempt"], good.replace("127.0.0.1", "example.org")),
+            (login["attempt"], good.replace(str(port), "1")),
+            (login["attempt"], good.replace("/callback", "/other")),
+            (login["attempt"], "http://[bad"),
+        ):
+            reply = await self.lan("/complete", json={"attempt": attempt, "address": address})
+            self.assertEqual(reply.status, 422, address)
+        self.assertEqual(self.exchange, [])
+        self.assertTrue((await self.status(login["attempt"]))["pending"])
+        reply = await self.lan("/complete", json={"attempt": login["attempt"], "address": " " + good[7:] + "\n"})
+        self.assertEqual(reply.status, 200)
+        self.assertNotIn("fixture-", await reply.text())
+        self.assertEqual(len(self.exchange), 1)
+        self.assertEqual(self.exchange[0]["redirect_uri"], params["redirect_uri"])
+        self.assertTrue((await self.status())["signed_in"])
+        await self.assert_retired(params)
+        again = await self.lan("/complete", json={"attempt": login["attempt"], "address": good})
+        self.assertEqual(again.status, 422)
+        self.assertEqual((await self.lan("/logout")).status, 200)
+        self.assertFalse(self.path.exists())
+
+    async def test_lan_refused_exchange_ends_the_attempt(self):
+        login = await (await self.lan("/start")).json()
+        params = {k: v[0] for k, v in parse_qs(urlparse(login["authorize_url"]).query).items()}
+        self.outcome = 400
+        reply = await self.lan("/complete", json={
+            "attempt": login["attempt"],
+            "address": params["redirect_uri"] + "?" + urlencode({"code": "x", "state": params["state"]}),
+        })
+        self.assertEqual(reply.status, 400)
+        self.assertNotIn("fixture-provider-error", await reply.text())
+        self.assertFalse((await self.status(login["attempt"]))["pending"])
+
+    async def test_lan_sign_in_still_requires_comfyuis_own_page(self):
+        for headers in (
+            {"Origin": "http://example.org"}, {"Origin": "null"}, {"Origin": ""},
+            {"Origin": "http://192.168.1.50:9999"}, {"Sec-Fetch-Site": "same-site"},
+        ):
+            for path in ("/start", "/complete", "/cancel", "/logout"):
+                self.assertEqual((await self.lan(path, headers=headers)).status, 403, (path, headers))
+        # A TLS proxy forwards the public host while ComfyUI itself sees http.
+        proxied = await self.lan("/start", headers={"Host": "comfy.example.org", "Origin": "https://comfy.example.org"})
+        self.assertEqual(proxied.status, 200)
+
     async def test_wrong_host_invalid_and_duplicate_states_do_not_claim_the_listener(self):
         _, params = await self.start()
         self.assertEqual((await self.callback(params, Host="example.org")).status, 400)

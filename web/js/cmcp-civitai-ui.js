@@ -39,7 +39,7 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
-import { signInToCivitai } from "./lib/civitai-login.js";
+import { isLocalComfy, signInToCivitai } from "./lib/civitai-login.js";
 import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
 
@@ -2206,6 +2206,39 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       if (isOpen && request === statusRequest && typeof signedIn === "boolean") setSignedIn(signedIn);
     } catch { /* An offline status check is not a sign-out. */ }
   }
+  // CivitAI returns to 127.0.0.1, which is the wrong computer when ComfyUI is
+  // open over the network. Take the address from that window instead.
+  function showReturnStep(wrap, complete) {
+    const form = el("form", "cmcp-cv-frow");
+    const input = el("input", "cmcp-cv-search");
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = "http://127.0.0.1:…";
+    input.setAttribute("aria-label", tr("civitai_ui.return_address", "Address from the CivitAI window"));
+    const finish = el("button", "cmcp-btn cmcp-btn-primary", tr("civitai_ui.finish_sign_in", "Finish sign-in"));
+    finish.type = "submit";
+    const note = el("div", "cmcp-cv-lb-muted");
+    note.setAttribute("role", "status");
+    form.append(input, finish);
+    wrap.append(form, note);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!input.value.trim() || finish.disabled) return;
+      finish.disabled = true;
+      note.textContent = tr("civitai_ui.finishing_sign_in", "Finishing sign-in…");
+      try {
+        if (await complete(input.value)) { input.value = ""; return; }
+        note.textContent = tr("civitai_ui.wrong_return_address",
+          "That address is not from this sign-in. Copy the whole address from the CivitAI window, starting with http://127.0.0.1.");
+      } catch {
+        note.textContent = tr("civitai_ui.return_not_sent", "Could not reach ComfyUI. Try again.");
+      }
+      finish.disabled = false;
+    });
+    input.focus();
+  }
+
   async function accountFlow() {
     await refreshAuth();
     if (!isOpen) return;
@@ -2301,18 +2334,23 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       sheet.body.appendChild(wrap);
       return;
     }
-    const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"));
+    const remote = !isLocalComfy();
+    let controller;
+    // Only the remote sheet stays open during sign-in, so dismissing it cancels.
+    const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"),
+      () => { if (remote) controller?.abort(); });
     const wrap = el("div", "cmcp-cv-filters");
-    wrap.appendChild(el("div", null, tr(
-      "civitai_ui.local_sign_in",
-      "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI.",
-    )));
+    wrap.appendChild(el("div", null, remote
+      ? tr("civitai_ui.remote_sign_in",
+        "Sign in to CivitAI in a new window. CivitAI then sends that window to a 127.0.0.1 page that may not load. That is expected: copy its full address and paste it here. The session is stored on the ComfyUI computer, and everyone who can open this ComfyUI shares it.")
+      : tr("civitai_ui.local_sign_in",
+        "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI.")));
     const label = el("label", "cmcp-cv-frow");
     const stay = el("input");
     stay.type = "checkbox";
-    label.append(stay, document.createTextNode(tr(
-      "civitai_ui.stay_signed_in", "Stay signed in on this computer if CivitAI allows it",
-    )));
+    label.append(stay, document.createTextNode(remote
+      ? tr("civitai_ui.stay_signed_in_remote", "Stay signed in on the ComfyUI computer if CivitAI allows it")
+      : tr("civitai_ui.stay_signed_in", "Stay signed in on this computer if CivitAI allows it")));
     const submit = el("button", "cmcp-btn cmcp-btn-primary",
       tr("civitai_ui.continue_sign_in", "Continue to CivitAI"));
     wrap.append(label, submit);
@@ -2322,15 +2360,19 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       let popup;
       try { popup = window.open("about:blank", "_blank", "width=520,height=720"); }
       catch { /* handled like a blocked window below */ }
-      sheet.close();
+      if (!remote) sheet.close();
       _loginController?.abort();
-      const controller = new AbortController();
+      controller = new AbortController();
       _loginController = controller;
+      label.remove();
+      submit.remove();
       const result = await signInToCivitai(ctx.api, popup, {
-        staySignedIn: stay.checked, signal: controller.signal,
+        staySignedIn: stay.checked, signal: controller.signal, remote,
+        onStarted: remote ? (complete) => showReturnStep(wrap, complete) : undefined,
       });
       if (!isOpen || _loginController !== controller) return;
       _loginController = null;
+      if (remote) sheet.close();
       if (result.status === "signed_in") {
         setSignedIn(true, "local");
         toast(stay.checked && !result.refreshable
@@ -2338,11 +2380,14 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
           : tr("civitai_ui.signed_in_to_civitai", "Signed in to CivitAI."));
       } else if (result.status === "blocked") {
         toast(tr("civitai_ui.allow_popup", "Allow pop-ups for ComfyUI and try signing in again."), { ms: 12000 });
-      } else if (result.status === "local") {
+      } else if (result.status === "rejected") {
         toast(tr("civitai_ui.sign_in_failed", "Sign-in failed: {error}", {
-          error: tr("civitai_ui.open_locally",
-            "Open ComfyUI on this computer using localhost or 127.0.0.1, then sign in again."),
+          error: tr("civitai_ui.origin_rejected",
+            "ComfyUI could not confirm that the request came from its own page. If you use a proxy, open ComfyUI at its direct address."),
         }), { ms: 15000 });
+      } else if (remote && result.status !== "cancelled") {
+        toast(tr("civitai_ui.remote_sign_in_failed",
+          "CivitAI sign-in did not complete. Start again and paste the new 127.0.0.1 address before it expires."), { ms: 20000 });
       } else if (result.status !== "cancelled") {
         toast(
           tr(

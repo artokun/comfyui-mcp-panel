@@ -12,6 +12,8 @@ Routes (all under ``/comfyui_mcp_panel/civitai``):
                            follows civitai's 307 to the signed CDN URL here,
                            dropping the Authorization header on the hop.
   POST     /oauth/start    Begin PKCE sign-in with a single-use loopback callback.
+  POST     /oauth/complete Finish sign-in from a pasted return address, for a
+                           browser that cannot reach the loopback callback.
   POST     /oauth/cancel   Retire a pending sign-in for this browser attempt.
   GET      /oauth/status   Whether a valid session exists.
   POST     /oauth/logout   Drop the stored session.
@@ -36,7 +38,7 @@ import secrets
 import socket
 import tempfile
 import time
-from urllib.parse import urlencode, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 _log = logging.getLogger("comfyui_mcp_panel.civitai")
 
@@ -404,11 +406,13 @@ async def _valid_access_token(session, *, verify_access=False):
 # accepts a free loopback port with the registered scheme and path (RFC 8252
 # §7.3). ComfyUI's origin middleware stays in force on every ComfyUI route.
 _LOGIN_TTL = 240
+# A remote browser also has to copy the return address back into the panel.
+_REMOTE_LOGIN_TTL = 600
 _LOGIN_HOST = "127.0.0.1"
 
 
 def _local_login_request(request):
-    """Start, cancel and logout originate in the local ComfyUI browser only."""
+    """Whether the browser and ComfyUI share a machine, so loopback reaches both."""
     try:
         remote = ipaddress.ip_address(request.remote)
         mapped = getattr(remote, "ipv4_mapped", None)
@@ -422,6 +426,29 @@ def _local_login_request(request):
             and target.hostname in ("127.0.0.1", "localhost", "::1")
             and target.username is None and target.password is None
             and origin.lower() == (request.scheme + "://" + request.host).lower()
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _login_request(request):
+    """Start, complete, cancel and logout come from a page this ComfyUI served.
+
+    The page may be open on another computer (LAN address, hostname, TLS proxy).
+    Browsers omit Sec-Fetch-Site on plain-HTTP LAN origins but always send Origin
+    on a POST, so Origin is required and must name the host that was contacted.
+    The scheme is not compared: behind a TLS proxy ComfyUI itself sees http."""
+    if _local_login_request(request):
+        return True
+    try:
+        origin = request.headers.get("Origin", "")
+        target = urlparse(origin)
+        return (
+            request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+            and target.scheme in ("http", "https")
+            and bool(target.hostname)
+            and target.username is None and target.password is None
+            and origin.lower() == (target.scheme + "://" + request.host).lower()
         )
     except (TypeError, ValueError):
         return False
@@ -484,7 +511,7 @@ class _LoopbackLogin:
         if self.retiring:
             await asyncio.gather(*self.retiring, return_exceptions=True)
 
-    async def begin(self, stay_signed_in):
+    async def begin(self, stay_signed_in, ttl=None):
         async with self.lock:
             if self.current:
                 self._retire(self.current)
@@ -512,7 +539,7 @@ class _LoopbackLogin:
                 flow["redirect"] = "http://" + flow["authority"] + _CALLBACK_PATH
                 flow["runner"] = runner
                 loop = asyncio.get_running_loop()
-                flow["expires"] = loop.time() + _LOGIN_TTL
+                flow["expires"] = loop.time() + (_LOGIN_TTL if ttl is None else ttl)
                 flow["timer"] = loop.call_at(flow["expires"], self._retire, flow)
                 self.current = flow
             except BaseException:
@@ -534,17 +561,42 @@ class _LoopbackLogin:
         return self.current is flow and asyncio.get_running_loop().time() < flow["expires"]
 
     async def _callback(self, flow, request):
-        # Only this origin's exact GET route exists on the listener. Wrong
-        # states cannot consume the pending attempt or cause a token request.
-        states = request.query.getall("state", [])
-        if (request.host != flow["authority"] or not self._active(flow) or flow["claimed"]
-                or len(states) != 1 or not secrets.compare_digest(states[0].encode(), flow["state"].encode())):
+        # Only this origin's exact GET route exists on the listener.
+        if request.host != flow["authority"]:
             return _login_page(self.web, 400)
+        query = {key: request.query.getall(key) for key in request.query}
+        return _login_page(self.web, await self._redeem(flow, query) or 400)
+
+    async def complete(self, attempt, address):
+        """Redeem a return address the user pasted. None means it is not this
+        attempt's address, which leaves the attempt open for another try."""
+        flow = self.current
+        if (not flow or not isinstance(attempt, str) or not isinstance(address, str)
+                or not secrets.compare_digest(attempt.encode(), flow["attempt"].encode())):
+            return None
+        address = address.strip()
+        if "://" not in address:  # some browsers hide the scheme when copying
+            address = "http://" + address
+        try:
+            target = urlparse(address)
+            query = parse_qs(target.query, keep_blank_values=True)
+        except ValueError:
+            return None
+        if (target.scheme, target.netloc, target.path) != ("http", flow["authority"], _CALLBACK_PATH):
+            return None
+        return await self._redeem(flow, query)
+
+    async def _redeem(self, flow, query):
+        # Wrong states cannot consume the pending attempt or cause a token request.
+        states = query.get("state", [])
+        if (not self._active(flow) or flow["claimed"] or len(states) != 1
+                or not secrets.compare_digest(states[0].encode(), flow["state"].encode())):
+            return None
         flow["claimed"] = True
         try:
-            codes = request.query.getall("code", [])
-            if "error" in request.query or len(codes) != 1 or not codes[0]:
-                return _login_page(self.web, 400)
+            codes = query.get("code", [])
+            if "error" in query or len(codes) != 1 or not codes[0]:
+                return 400
             async with self.session_factory() as session:
                 async with session.post(
                     _OAUTH_EXCHANGE_URL,
@@ -558,19 +610,18 @@ class _LoopbackLogin:
                     allow_redirects=False,
                 ) as resp:
                     if resp.status != 200:
-                        return _login_page(self.web, 400)
+                        return 400
                     tokens = _session_tokens(await resp.json())
             if tokens and not flow["stay"]:
                 tokens["refresh"] = None
             async with self.token_lock:
                 if not tokens or not self._active(flow) or not _save_tokens(tokens):
-                    return _login_page(self.web, 400)
-            return _login_page(self.web, 200)
+                    return 400
+            return 200
         except Exception:
-            return _login_page(self.web, 502)
+            return 502
         finally:
             self._retire(flow)
-
 
 
 def register(routes, web, app=None):
@@ -873,18 +924,40 @@ def register(routes, web, app=None):
 
     @routes.post("/comfyui_mcp_panel/civitai/oauth/start")
     async def _oauth_start(request):
-        if not _local_login_request(request):
-            return _proxy_error(web, "sign in from ComfyUI on this computer using localhost or 127.0.0.1", 403)
+        if not _login_request(request):
+            return _proxy_error(web, "sign in from the page this ComfyUI serves", 403)
         try:
-            login = await login_flow.begin(request.query.get("stay_signed_in") == "1")
+            login = await login_flow.begin(
+                request.query.get("stay_signed_in") == "1",
+                None if _local_login_request(request) else _REMOTE_LOGIN_TTL,
+            )
         except Exception:
             return _proxy_error(web, "could not start the local CivitAI callback", 503)
         return web.json_response(login, headers={"Cache-Control": "no-store"})
 
+    @routes.post("/comfyui_mcp_panel/civitai/oauth/complete")
+    async def _oauth_complete(request):
+        if not _login_request(request):
+            return _proxy_error(web, "sign in from the page this ComfyUI serves", 403)
+        if request.content_length is None or request.content_length > 8192:
+            return _proxy_error(web, "invalid return address", 422)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return _proxy_error(web, "invalid return address", 422)
+        status = await login_flow.complete(body.get("attempt"), body.get("address"))
+        if status is None:
+            return _proxy_error(web, "that address does not belong to this sign-in", 422)
+        if status != 200:
+            return _proxy_error(web, "CivitAI did not complete the sign-in", status)
+        return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
+
     @routes.post("/comfyui_mcp_panel/civitai/oauth/cancel")
     async def _oauth_cancel(request):
-        if not _local_login_request(request):
-            return _proxy_error(web, "local sign-in required", 403)
+        if not _login_request(request):
+            return _proxy_error(web, "sign in from the page this ComfyUI serves", 403)
         await login_flow.cancel(request.query.get("attempt", ""))
         return web.json_response({"ok": True})
 
@@ -906,8 +979,8 @@ def register(routes, web, app=None):
     @routes.post("/comfyui_mcp_panel/civitai/oauth/logout")
     async def _oauth_logout(request):
         nonlocal last_media_rotation, rejected_write
-        if not _local_login_request(request):
-            return _proxy_error(web, "local sign-out required", 403)
+        if not _login_request(request):
+            return _proxy_error(web, "sign out from the page this ComfyUI serves", 403)
         await login_flow.cancel()
         async with token_lock:
             if not _clear_tokens():
