@@ -23,10 +23,11 @@ const CHECK = join(ROOT, "scripts/check-tool-vocabulary.mjs");
 // 37 core / 94 panel — no published comfyui-mcp produces this. Panel 0.15.59–0.15.110
 // advertised it, so every hello warned and "update BOTH" was impossible (#1927).
 const STALE_37_94_HASH = "23ca43f48ed05fe2e611d6ba1a6c522ca93410667d8e09ad90bf5c79d0f6c6ec";
-// Published comfyui-mcp 0.52.56–0.52.139 (and current @latest): 38/96/160.
+// comfyui-mcp 1.2.0, the first release with panel_calliope: 38/97/160. Publish it
+// before the panel release that carries this pin.
 // Update this pin when re-vendoring; it is the hash a real build produces, not a
 // forever-constant.
-const PUBLISHED_MCP_HASH = "184e53142944516b15294367c7fefcd8869aeb451d0de4744cee96a8764b7693";
+const PUBLISHED_MCP_HASH = "9931247e15a0b60bc511cd7b6284f363bb264905460bdf97603bd3901837b91f";
 
 test("#236 the hello carries the vendored vocabulary hash", () => {
   const hello = buildHelloPayload({
@@ -98,18 +99,19 @@ test("#1927 the vendored artefact recomputes to the published hash and carries t
   assert.equal(expected, PUBLISHED_MCP_HASH);
   assert.equal(vocab.vocabularyHash, PUBLISHED_MCP_HASH);
   assert.equal(vocab.counts.core, 38);
-  assert.equal(vocab.counts.panel, 96);
+  assert.equal(vocab.counts.panel, 97);
   assert.equal(vocab.counts.dead, 160);
   assert.ok(vocab.core.includes("kitchen"));
   assert.ok(vocab.panel.includes("panel_kitchen"));
+  assert.ok(vocab.panel.includes("panel_calliope"));
   assert.ok(vocab.panel.includes("panel_configure_app_mode"));
 });
 
 test("#1927 check-tool-vocabulary passes on the re-vendored artefact", () => {
   const result = spawnSync(process.execPath, [CHECK], { cwd: ROOT, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stderr, /184e53142944/);
-  assert.match(result.stderr, /38 core \/ 96 panel/);
+  assert.match(result.stderr, /9931247e15a0/);
+  assert.match(result.stderr, /38 core \/ 97 panel/);
 });
 
 test("#1927 check-tool-vocabulary fails when the advertised hash is the 37/94 ghost", () => {
