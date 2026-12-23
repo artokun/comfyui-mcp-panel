@@ -7843,7 +7843,8 @@ function panelSettingsList() {
       type: "boolean",
       defaultValue: false,
       onChange: (v) => {
-        if (suppressSettingOnChange || !settingsArmed) return;
+        // Not gated on settingsArmed: showing a button is safe at startup, and a change in
+        // the first seconds would otherwise be saved and leave the button hidden.
         panelHooks.applyFlagCalliope?.(!!v);
       },
     },

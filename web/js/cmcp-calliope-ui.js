@@ -153,7 +153,7 @@ export function createCalliopeContent(ctx, shell) {
     url.searchParams.set("embed", location.origin);
     frame = el("iframe", "cmcp-cal-frame");
     frame.title = "Calliope";
-    frame.allow = "clipboard-write; fullscreen";
+    frame.allow = "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";
     frameOrigin = found.address;
     frame.src = url.href;
     failed = null;

@@ -485,7 +485,14 @@ for (const path of codeFiles) {
 // never reaches coreHits — it is classified `unverifiable` instead, and the
 // identifier-shaped scan below reports the codepoints. An earlier version filtered
 // coreHits for non-ASCII, which was dead code that read like coverage.
-const badCore = coreHits.filter((h) => !CORE.has(h.name));
+/**
+ * Requests the orchestrator answers itself and never offers as a tool, so they are in no
+ * vocabulary. Tied to the one file that makes each: anywhere else the name is a mistake.
+ */
+const PANEL_REQUESTS = new Map([
+  ["calliope_app", "web/js/cmcp-calliope-ui.js"], // install and start Calliope; older orchestrators refuse it
+]);
+const badCore = coreHits.filter((h) => !CORE.has(h.name) && PANEL_REQUESTS.get(h.name) !== h.path);
 if (badCore.length > 0) {
   errors.push(
     [
