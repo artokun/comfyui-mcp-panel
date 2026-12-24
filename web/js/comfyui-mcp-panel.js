@@ -7214,8 +7214,7 @@ function stallSettingSeconds() {
 }
 
 // Optional remote ComfyUI URL (panel setting). Blank → drive the local ComfyUI.
-// Sent on every /connect so the orchestrator spawns its MCP against the remote
-// server; validated + normalized server-side in __init__.py (_coerce_comfyui_url).
+// Sent to the agent when it connects. The panel's own server doesn't check it.
 function remoteUrlSetting() {
   const v = getSetting(SETTING_REMOTE_URL);
   return typeof v === "string" ? v.trim() : "";
