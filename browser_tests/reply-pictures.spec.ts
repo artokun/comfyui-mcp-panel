@@ -15,6 +15,14 @@ const CDN = 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/0a1b2c3d-1111-2222
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==', 'base64')
 
+test.use({
+  // The config's own rule, which keeps real agents out of reach, stays in.
+  launchOptions: async ({ launchOptions }, use) => use({
+    ...launchOptions,
+    args: (launchOptions.args ?? []).map((arg) => arg.replace(/^(--host-resolver-rules=.*)$/, '$1,MAP comfy.test 127.0.0.1'))
+  })
+})
+
 /** A picture and a video that this ComfyUI really made. */
 async function results() {
   const prompt = {
