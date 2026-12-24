@@ -45756,7 +45756,7 @@ function buildPanel() {
 
   saveBtn.addEventListener("click", () => {
     const url = urlInput.value.trim();
-    client.setUrl(url, { persist: url !== lastAutoUrl });
+    client.setUrl(url, { persist: !url || url !== lastAutoUrl }); // empty: back to the default
     appendSystem(tr("panel.reconnecting_to_url", "Reconnecting to {url}…", { url: redactBridgeUrl(client.currentUrl()) }));
   });
 

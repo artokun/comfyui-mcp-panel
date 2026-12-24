@@ -6,39 +6,12 @@
 import { createHmac } from 'node:crypto'
 import type { Locator, Page } from '@playwright/test'
 import { MockBridge } from './fixtures/MockBridge'
+import { fakeDesktop, seen } from './fixtures/fakeDesktop'
 import { expect, test } from './fixtures/panelTest'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 const PORT = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:8188').port
 test.use({ launchOptions: { args: ['--host-resolver-rules=MAP comfy.test 127.0.0.1'] } })
-
-type Seen = { links: string[]; opened: string[] }
-
-async function fakeDesktop(page: Page, { app = false, popups = true } = {}) {
-  await page.addInitScript(
-    ({ app, popups }) => {
-      const seen: Seen = { links: [], opened: [] }
-      Object.assign(window, { __seen: seen })
-      window.open = ((url: string) => {
-        seen.opened.push(String(url))
-        return popups ? ({} as Window) : null
-      }) as typeof window.open
-      const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!
-      Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
-        ...src,
-        set(url: string) {
-          if (!String(url).startsWith('comfyui-mcp:')) return src.set!.call(this, url)
-          seen.links.push(String(url))
-          if (app) setTimeout(() => window.dispatchEvent(new Event('blur')), 50)
-        }
-      })
-    },
-    { app, popups }
-  )
-  // Never reach a real agent on the machine running this.
-  await page.routeWebSocket(/:(919\d|9180)\b/, (ws) => ws.close())
-}
-const seen = (page: Page) => page.evaluate(() => (window as unknown as { __seen: Seen }).__seen)
 
 test.beforeEach(async ({ context }) => {
   await routeWorktreeSource(context)
@@ -196,6 +169,28 @@ test.describe('the agent ended, ComfyUI kept running', () => {
 
   const savedAddress = (page: Page) => page.evaluate(() => localStorage.getItem('comfyui-mcp.panel.bridgeUrl'))
 
+  /** An address the person saved earlier, in the browser and in ComfyUI's settings. Later
+   *  changes are kept over a reload. */
+  async function savedBefore(page: Page, url: string) {
+    const mine: Record<string, unknown> = { 'comfyui-mcp.autostartMcp': false, 'comfyui-mcp.bridgeUrl.single': url }
+    await page.addInitScript((u) => {
+      if (sessionStorage.getItem('savedBefore')) return
+      sessionStorage.setItem('savedBefore', '1')
+      localStorage.setItem('comfyui-mcp.panel.bridgeUrl', u)
+    }, url)
+    await page.route(/\/api\/settings(\/[^/?]+)?$/, async (route) => {
+      const id = new URL(route.request().url()).pathname.split('/api/settings/')[1]
+      if (route.request().method() !== 'GET') {
+        const body = JSON.parse(route.request().postData() ?? 'null')
+        Object.assign(mine, id ? { [decodeURIComponent(id)]: body } : body)
+        return route.fulfill({ json: {} })
+      }
+      const json = await (await route.fetch()).json()
+      const others = Object.entries(json).filter(([key]) => !key.startsWith('comfyui-mcp.'))
+      return route.fulfill({ json: { ...Object.fromEntries(others), ...mine } })
+    })
+  }
+
   test('two restarts on other ports: the open page follows, and saves none of them', async ({ page, panel, mockBridge }) => {
     test.setTimeout(90_000)
     await fakeDesktop(page, { app: true })
@@ -234,13 +229,7 @@ test.describe('the agent ended, ComfyUI kept running', () => {
     const saved = 'ws://127.0.0.1:19501'
     await fakeDesktop(page, { app: true })
     await page.routeWebSocket(/:19501\b/, (ws) => ws.close())
-    await page.addInitScript((url) => localStorage.setItem('comfyui-mcp.panel.bridgeUrl', url), saved)
-    await page.route('**/api/settings', async (route) => {
-      if (route.request().method() !== 'GET') return route.fallback()
-      const json = await (await route.fetch()).json()
-      for (const key of Object.keys(json)) if (key.startsWith('comfyui-mcp.')) delete json[key]
-      return route.fulfill({ json: { ...json, 'comfyui-mcp.autostartMcp': false, 'comfyui-mcp.bridgeUrl.single': saved } })
-    })
+    await savedBefore(page, saved)
     const state = { local: mockBridge.url, status: { running: true, bridge_url: mockBridge.url } }
     await comfySays(page, state)
     await panel.goto()
@@ -260,6 +249,26 @@ test.describe('the agent ended, ComfyUI kept running', () => {
     } finally {
       await next.close()
     }
+  })
+
+  test('emptying the address and pressing Reconnect goes back to the default for good', async ({ page, panel }) => {
+    await page.routeWebSocket(/^wss?:\/\/127\.0\.0\.1:(9199|19501)\b/, (ws) => ws.close())
+    await savedBefore(page, 'ws://127.0.0.1:19501')
+    await comfySays(page, { local: null, status: { running: false } })
+    await panel.goto()
+    await panel.openSidebar()
+    await panel.openConnectionSettings()
+    await panel.root.getByText('Advanced', { exact: false }).first().click()
+    const field = panel.bridgeUrlInput
+    await expect(field).toHaveValue('ws://127.0.0.1:19501')
+    await field.fill('')
+    await panel.root.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    expect(await savedAddress(page)).toBe('ws://127.0.0.1:9199')
+    await page.waitForTimeout(500) // ComfyUI stores it too
+    await page.reload()
+    await panel.openSidebar()
+    await panel.openConnectionSettings()
+    await expect(field).toHaveValue('ws://127.0.0.1:9199')
   })
 
   test('a slow agent on its own port is used, whatever holds the default port', async ({ page, panel }) => {
