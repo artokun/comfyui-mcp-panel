@@ -8,8 +8,8 @@
 
 > ### 📦 On ComfyUI-Manager & the [Comfy Registry](https://registry.comfy.org/nodes/comfyui-agent-panel) as `comfyui-agent-panel`
 > The polished public release — native ComfyUI design system, live activity cards for every
-> agent edit, and multi-tab support. Search **`comfyui-agent-panel`** in ComfyUI-Manager to install,
-> or see the [docs](https://comfyui-mcp.artokun.io/docs/panel).
+> agent edit, and multi-tab support. See [Install](#install) for which version to choose,
+> or the [docs](https://comfyui-mcp.artokun.io/docs/panel).
 
 **An autonomous AI agent embedded in the ComfyUI sidebar that drives your canvas — now on EITHER
 Claude or ChatGPT (your own subscription, no API key).**
@@ -76,9 +76,8 @@ Every provider shares one orchestrator on one loopback port (default
 
 ## Quickstart
 
-1. **Install the pack** — search `comfyui-agent-panel` in ComfyUI-Manager, or
-   `git clone https://github.com/artokun/comfyui-mcp-panel` into
-   `ComfyUI/custom_nodes`. Restart ComfyUI; an **Agent** tab (💬) appears in the sidebar.
+1. **Install the pack** from ComfyUI Manager or with git, as described under
+   [Install](#install). Restart ComfyUI; an **Agent** tab (💬) appears in the sidebar.
 2. **Sign in to your provider once** so the agent can run on your subscription (Node ≥ 22):
    - Claude (via the Claude CLI): `claude` (or `claude setup-token`)
    - ChatGPT (via the Codex CLI): `codex login`
@@ -91,7 +90,18 @@ Every provider shares one orchestrator on one loopback port (default
 
 ## Install
 
-**Via ComfyUI-Manager** (recommended): search for `comfyui-agent-panel` and install.
+**Via ComfyUI Manager:**
+
+1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
+2. Click the version number and choose the entry with the highest version number (1.2.2 or
+   newer). Go by the number, not by the word **Latest**: depending on your ComfyUI version,
+   the right entry is called **Latest (1.2.2)** or just **1.2.2**. The entry that is already
+   selected can be an old version.
+3. Press **Install**, then **Apply Changes**.
+4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
+
+Manager shows a warning triangle, because the Comfy Registry hasn't finished reviewing
+this version. If Manager doesn't allow the install, use git.
 
 **Via git:**
 
@@ -100,7 +110,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/artokun/comfyui-mcp-panel
 ```
 
-Restart ComfyUI. A new **Agent** tab (💬) appears in the sidebar.
+Restart ComfyUI and reload the page. A new **Agent** tab (💬) appears in the sidebar.
 
 ## Connect
 
