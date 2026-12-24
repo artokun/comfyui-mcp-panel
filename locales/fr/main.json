@@ -865,6 +865,7 @@
       "search_models_across_connected_providers": "Rechercher des modèles parmi les fournisseurs connectés…",
       "search_models_across_connected_providers_2": "Rechercher des modèles parmi les fournisseurs connectés",
       "second_copy": "Deux copies de ce panneau sont installées. Gardez custom_nodes/{own}. Fermez ComfyUI, renommez custom_nodes/{other} en {other}.disabled, puis relancez ComfyUI.",
+      "second_copy_link": "custom_nodes/{own} et custom_nodes/{other} sont le même dossier ; l'un est un lien vers l'autre. Fermez ComfyUI, renommez uniquement le lien en ajoutant .disabled à son nom, puis relancez ComfyUI.",
       "secret_request": "demande de secret",
       "see_thinking": "Voir le raisonnement",
       "send": "Envoyer",

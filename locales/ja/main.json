@@ -785,6 +785,7 @@
       "search_models_across_connected_providers": "接続中のプロバイダー全体からモデルを検索…",
       "search_models_across_connected_providers_2": "接続中のプロバイダー全体からモデルを検索",
       "second_copy": "このパネルが 2 つインストールされています。 custom_nodes/{own} は残してください。ComfyUI を終了し、 custom_nodes/{other} の名前を {other}.disabled に変更してから、ComfyUI をもう一度起動してください。",
+      "second_copy_link": "custom_nodes/{own} と custom_nodes/{other} は同じフォルダーで、一方はもう一方へのリンクです。ComfyUI を終了し、リンクの名前にだけ .disabled を付けてから、ComfyUI をもう一度起動してください。",
       "secret_request": "シークレットの要求",
       "see_thinking": "思考を見る",
       "send": "送信",

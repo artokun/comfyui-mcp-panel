@@ -193,3 +193,13 @@ test("copyToRename: the running copy stays, unless it is only a link to the othe
   assert.deepEqual(copyToRename("a", ["b"], { a: "elsewhere" }), { keep: "a", rename: "b" });
   assert.deepEqual(copyToRename("a", ["b", "c"], { c: "b" }), { keep: "a", rename: "c" }, "a link first");
 });
+
+test("copyToRename: no folder is picked when it isn't certain which one is the link", () => {
+  const unsure = { keep: "a", rename: "b", unsure: true };
+  assert.deepEqual(copyToRename("a", ["b"], { a: null, b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["b"], { a: null }), unsure, "the server couldn't look at all");
+  assert.deepEqual(copyToRename("a", ["b"], { b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["c", "b"], { a: null, b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["b", "c"], { b: null }), { keep: "a", rename: "c" }, "one that is certain first");
+  assert.deepEqual(copyToRename("a", ["b"], null), { keep: "a", rename: "b" });
+});

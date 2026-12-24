@@ -110,7 +110,7 @@ export function describeDuplicatePanelCopies({ outcome, self, prior } = {}) {
   const theirs = `custom_nodes/${dirOf(prior)}`;
   const remedy =
     `Close ComfyUI, rename one of the two panel folders (${mine} or ${theirs}) so that its ` +
-    `name ends in .disabled, and start ComfyUI again — ` +
+    `name ends in .disabled, and start ComfyUI again. If one is only a link to the other, rename the link — ` +
     `until then the two copies fight over the same browser tab, and graph writes are ` +
     `refused as if the panel were out of date (#1269).`;
   if (outcome === "took-over") {
@@ -148,7 +148,7 @@ export function describeUnguardedDuplicatePanelCopy({ self } = {}) {
     `[comfyui-mcp-panel] another copy of the panel pack is registered alongside this one ` +
     `(${mine}, panel ${self?.version ?? "unknown"}) — check custom_nodes for a second panel ` +
     `install (e.g. both comfyui-mcp-panel and comfyui-agent-panel), close ComfyUI, rename that ` +
-    `folder so that its name ends in .disabled, and start ComfyUI again. Two copies fight over the same browser tab, and graph writes are refused as ` +
+    `folder so that its name ends in .disabled, and start ComfyUI again. If one is only a link to the other, rename the link. Two copies fight over the same browser tab, and graph writes are refused as ` +
     `if the panel were out of date (#1269).`
   );
 }
@@ -169,13 +169,19 @@ export function otherPanelFolders(scripts, ownUrl) {
 }
 
 /**
- * Which copy stays and which one to rename. `links`: folders that are only a link to
- * another one in custom_nodes, from the server. Renaming the folder behind a link would
- * leave a dead link and no panel, so then the link is the one to rename.
+ * Which copy stays and which one to rename. `links`, from the server: the entries in
+ * custom_nodes that are only a link, with the folder behind each. Renaming that folder
+ * would leave a dead link and no panel, so then the link is the one to rename. `null`
+ * means it isn't certain which one is the link: then `unsure`, and no folder is picked.
  */
-export function copyToRename(own, others, links = {}) {
-  if (others.includes(links[own])) return { keep: links[own], rename: own };
-  return { keep: own, rename: others.find((folder) => links[folder]) ?? others[0] };
+export function copyToRename(own, others, links) {
+  const known = links ?? {};
+  if (others.includes(known[own])) return { keep: known[own], rename: own };
+  const link = others.find((folder) => known[folder]);
+  if (link) return { keep: own, rename: link };
+  const separate = known[own] === null ? undefined : others.find((folder) => known[folder] !== null);
+  if (separate) return { keep: own, rename: separate };
+  return { keep: own, rename: others.find((folder) => known[folder] === null) ?? others[0], unsure: true };
 }
 
 /** A folder as the person sees it on disk, from the way an address spells it. */

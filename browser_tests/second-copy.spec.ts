@@ -3,11 +3,12 @@
  */
 import { expect, test } from './fixtures/panelTest'
 
-for (const second of ['none', 'folder', 'link'] as const) {
+for (const second of ['none', 'folder', 'link', 'unsure'] as const) {
   const title = {
     none: 'one copy says nothing',
     folder: 'a second copy is named',
-    link: 'the running copy is a link to the other one: the link is the one to rename'
+    link: 'the running copy is a link to the other one: the link is the one to rename',
+    unsure: 'one is a link, but which one is not certain: neither is named as the one to rename'
   }[second]
   test(title, async ({ page, panel }) => {
     let own = ''
@@ -22,17 +23,24 @@ for (const second of ['none', 'folder', 'link'] as const) {
     await page.route('**/extensions/another-panel/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
     await page.route('**/comfyui_mcp_panel/version*', async (route) => {
       const response = await route.fetch()
-      const links = second === 'link' ? { linked_copies: { [own]: 'another-panel' } } : {}
+      const links = second === 'link' ? { linked_copies: { [own]: 'another-panel' } }
+        : second === 'unsure' ? { linked_copies: { [own]: null, 'another-panel': null } } : {}
       await route.fulfill({ response, json: { ...(await response.json()), ...links } })
     })
     await panel.goto()
-    const message = page.getByText('Two copies of this panel')
+    const message = page.getByText(second === 'unsure' ? 'are the same folder' : 'Two copies of this panel')
     if (second === 'none') {
       await page.waitForTimeout(5000)
       await expect(message).toHaveCount(0)
       return
     }
     await expect(message.first()).toBeVisible({ timeout: 15_000 })
+    if (second === 'unsure') {
+      await expect(message.first()).toContainText(
+        `custom_nodes/${own} and custom_nodes/another-panel are the same folder; one is a link to the other. ` +
+        'Close ComfyUI, rename only the link by adding .disabled to its name, then start ComfyUI again.')
+      return
+    }
     const [keep, rename] = second === 'link' ? ['another-panel', own] : [own, 'another-panel']
     await expect(message.first()).toContainText(
       `Keep custom_nodes/${keep}. Close ComfyUI, rename custom_nodes/${rename} to ${rename}.disabled, then start ComfyUI again.`)

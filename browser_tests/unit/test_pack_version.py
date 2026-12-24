@@ -11,9 +11,12 @@ Dev-only. Run from the repo root:
 """
 
 import os
+import stat
 import sys
 import tempfile
+import types
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py"))
 
@@ -129,14 +132,107 @@ class PanelLinks(unittest.TestCase):
 
     def test_a_link_to_a_link(self):
         self.link("first", os.path.join("..", "outside"))
+        self.link("second", "first/")
+        self.link("third", os.path.join("..", "outside"))
+        for own in ("first", "second", "third"):
+            self.assertEqual(self.links(own), {"second": "first"})
+
+    def test_a_link_to_a_link_to_the_folder_beside_it(self):
+        self.link("first", "real")
         self.link("second", "first")
-        self.assertEqual(self.links("second"), {"second": "first"})
+        self.assertEqual(self.links("real"), {"first": "real", "second": "real"})
+
+    def test_a_junction_is_known_by_its_tag_and_its_target_is_never_read(self):
+        """What Python sees on Windows: no symbolic link, but a folder with this tag."""
+        self.link("junction", "real")
+        lstat = os.lstat
+
+        def as_on_windows(path, *args, **options):
+            entry = lstat(path, *args, **options)
+            if not stat.S_ISLNK(entry.st_mode):
+                return entry
+            return types.SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=0xA0000003,
+                                         st_ino=entry.st_ino, st_dev=entry.st_dev)
+
+        with patch("os.lstat", as_on_windows), patch("os.readlink", side_effect=AssertionError):
+            for own in ("real", "junction"):
+                self.assertEqual(self.links(own), {"junction": "real"})
+
+    def test_unknown_when_neither_is_seen_as_a_link(self):
+        self.link("alias", "real")
+        with patch.object(pv, "_is_link", return_value=False):
+            self.assertEqual(self.links("real"), {"real": None, "alias": None})
+
+    def test_a_disk_without_file_numbers(self):
+        self.link("alias", "real")
+        real_stat = os.stat
+
+        def no_numbers(path, *args, **options):
+            entry = real_stat(path, *args, **options)
+            return types.SimpleNamespace(st_mode=entry.st_mode, st_ino=0, st_dev=entry.st_dev)
+
+        with patch("os.stat", no_numbers):
+            self.assertEqual(self.links("real"), {"alias": "real"})
+
+    def test_every_error_is_caught_and_never_names_a_folder_to_rename(self):
+        self.link("alias", "real")
+        for call in ("os.stat", "os.lstat", "os.listdir"):
+            for error in (PermissionError(13, "no"), OSError(1920, "no"), ValueError("no"), RuntimeError("no")):
+                with self.subTest(call=call, error=error), patch(call, side_effect=error):
+                    self.assertEqual(set(self.links("real").values()), {None})
+        self.link("first", os.path.join("..", "outside"))
+        self.link("second", "first")
+        with patch("os.readlink", side_effect=OSError(1, "no")):
+            self.assertEqual(self.links("second"), {"first": None, "second": None})
 
     def test_custom_nodes_is_a_link_itself(self):
         self.link("alias", os.path.join(self.nodes, "real"))
         linked = self.nodes + "-link"
         os.symlink(self.nodes, linked)
         self.assertEqual(pv.linked_copies(os.path.join(linked, "alias")), {"alias": "real"})
+
+
+
+@unittest.skipUnless(os.name == "nt", "junctions exist on Windows only")
+class Junctions(unittest.TestCase):
+    """Real ones, which need no privilege."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.nodes = os.path.join(folder.name, "custom_nodes")
+        self.outside = os.path.join(folder.name, "outside")
+        self.real = os.path.join(self.nodes, "real")
+        for path in (self.real, os.path.join(self.nodes, "other-pack"), self.outside):
+            os.makedirs(path)
+
+    def junction(self, name, target):
+        path = os.path.join(self.nodes, name)
+        import _winapi
+
+        _winapi.CreateJunction(target, path)
+        self.addCleanup(os.rmdir, path)  # removes the junction only, before the folders go
+
+    def links(self, own):
+        return pv.linked_copies(os.path.join(self.nodes, own))
+
+    def test_a_junction_to_the_folder_beside_it_from_either_side(self):
+        self.junction("junction", self.real)
+        for own in ("real", "junction"):
+            self.assertEqual(self.links(own), {"junction": "real"})
+
+    def test_junctions_to_other_places_are_not_named(self):
+        self.junction("to-other", os.path.join(self.nodes, "other-pack"))
+        self.junction("checkout", self.outside)
+        self.junction("checkout-too", self.outside)
+        self.assertEqual(self.links("real"), {})
+        self.assertEqual(self.links("checkout"), {})
+
+    def test_a_junction_to_a_junction(self):
+        self.junction("first", self.outside)
+        self.junction("second", os.path.join(self.nodes, "first"))
+        for own in ("first", "second"):
+            self.assertEqual(self.links(own), {"second": "first"})
 
 
 if __name__ == "__main__":
