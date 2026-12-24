@@ -87,3 +87,35 @@ def installed_pack_version():
     """Version of the pack this module ships in (pyproject.toml at pack root)."""
     pack_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return read_pack_version(os.path.join(pack_root, "pyproject.toml"))
+
+
+def linked_copies(pack_root=None):
+    """The folders beside this pack that are only a link to another folder there with
+    this same pack in it: ``{link: folder}``, names only.
+
+    ComfyUI loads such a pack twice. The panel then asks for the link to be renamed,
+    because renaming the folder behind it would leave a dead link. A Windows junction
+    counts as a link: ``os.readlink`` reads both.
+    """
+    own = pack_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    parent = os.path.dirname(own)
+
+    def real(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    try:
+        names = {os.path.normcase(name): name for name in os.listdir(parent)}
+    except OSError:
+        return {}
+    links = {}
+    for name in names.values():
+        path = os.path.join(parent, name)
+        try:
+            target = os.path.normpath(os.path.join(parent, os.readlink(path)))
+            if real(path) == real(own) and real(os.path.dirname(target)) == real(parent):
+                sibling = names.get(os.path.normcase(os.path.basename(target)))
+                if sibling and sibling != name:
+                    links[name] = sibling
+        except (OSError, ValueError):
+            continue
+    return links

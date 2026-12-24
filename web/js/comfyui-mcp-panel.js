@@ -121,6 +121,7 @@ import {
   folderName,
   installDirFromBundleUrl,
   otherPanelFolders,
+  copyToRename,
   countExtensionsNamed,
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
@@ -50228,7 +50229,7 @@ function registerExtensionWhenReady(tries = 0) {
   }
 }
 
-/** Two copies of the panel in custom_nodes: name the one to take out. Changes nothing.
+/** Two copies of the panel in custom_nodes: name the one to rename. Changes nothing.
  *  Not in the chat, because the older copy can be the one that ComfyUI started. */
 async function warnAboutSecondCopy() {
   try {
@@ -50240,20 +50241,20 @@ async function warnAboutSecondCopy() {
       toast = comfyApp?.extensionManager?.toast;
     }
     if (!toast?.add) return;
-    const response = await resolveComfyApi(globalThis, comfyApp).fetchApi("/extensions");
-    const others = otherPanelFolders(await response.json(), import.meta.url);
+    const api = resolveComfyApi(globalThis, comfyApp);
+    const others = otherPanelFolders(await (await api.fetchApi("/extensions")).json(), import.meta.url);
     if (!others.length) return;
+    const { linked_copies: links } = await api.fetchApi("/comfyui_mcp_panel/version", { cache: "no-store" })
+      .then((response) => response.json()).catch(() => ({}));
+    const { keep, rename } = copyToRename(folderName(installDirFromBundleUrl(import.meta.url)), others, links);
     await applyPanelLocale();
     if (!panelCopyArbitration.active()) return; // a newer copy says it
     toast.add({
       severity: "warn",
       summary: "ComfyUI-MCP",
       detail: tr("panel.second_copy",
-        "Two copies of this panel are installed. Keep custom_nodes/{own}. Move {other} out of custom_nodes (folder or link), then restart ComfyUI.",
-        {
-          own: folderName(installDirFromBundleUrl(import.meta.url)),
-          other: others.map((folder) => `custom_nodes/${folder}`).join(", "),
-        }),
+        "Two copies of this panel are installed. Keep custom_nodes/{own}. Close ComfyUI, rename custom_nodes/{other} to {other}.disabled, then start ComfyUI again.",
+        { own: keep, other: rename }),
     }); // no `life`: it stays until the person closes it
   } catch {
     // Only a hint. The panel works without it.

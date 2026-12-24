@@ -904,7 +904,7 @@
       "search_chats": "Поиск чатов…",
       "search_models_across_connected_providers": "Поиск моделей у подключённых провайдеров…",
       "search_models_across_connected_providers_2": "Поиск моделей у подключённых провайдеров",
-      "second_copy": "Установлены две копии этой панели. Оставьте custom_nodes/{own}. Переместите {other} из custom_nodes в другое место (папку или ссылку) и перезапустите ComfyUI.",
+      "second_copy": "Установлены две копии этой панели. Оставьте custom_nodes/{own}. Закройте ComfyUI, переименуйте custom_nodes/{other} в {other}.disabled и снова запустите ComfyUI.",
       "secret_request": "запрос секрета",
       "see_thinking": "Посмотреть размышления",
       "send": "Отправить",

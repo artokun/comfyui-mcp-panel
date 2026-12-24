@@ -109,7 +109,8 @@ export function describeDuplicatePanelCopies({ outcome, self, prior } = {}) {
   const mine = `custom_nodes/${dirOf(self)}`;
   const theirs = `custom_nodes/${dirOf(prior)}`;
   const remedy =
-    `Remove one of the two panel installs (${mine} and ${theirs}) and restart ComfyUI — ` +
+    `Close ComfyUI, rename one of the two panel folders (${mine} or ${theirs}) so that its ` +
+    `name ends in .disabled, and start ComfyUI again — ` +
     `until then the two copies fight over the same browser tab, and graph writes are ` +
     `refused as if the panel were out of date (#1269).`;
   if (outcome === "took-over") {
@@ -146,8 +147,8 @@ export function describeUnguardedDuplicatePanelCopy({ self } = {}) {
   return (
     `[comfyui-mcp-panel] another copy of the panel pack is registered alongside this one ` +
     `(${mine}, panel ${self?.version ?? "unknown"}) — check custom_nodes for a second panel ` +
-    `install (e.g. both comfyui-mcp-panel and comfyui-agent-panel), remove it, and restart ` +
-    `ComfyUI. Two copies fight over the same browser tab, and graph writes are refused as ` +
+    `install (e.g. both comfyui-mcp-panel and comfyui-agent-panel), close ComfyUI, rename that ` +
+    `folder so that its name ends in .disabled, and start ComfyUI again. Two copies fight over the same browser tab, and graph writes are refused as ` +
     `if the panel were out of date (#1269).`
   );
 }
@@ -165,6 +166,16 @@ export function otherPanelFolders(scripts, ownUrl) {
     .map(installDirFromBundleUrl)
     .filter((folder) => folder !== own);
   return [...new Set(folders)].map(folderName);
+}
+
+/**
+ * Which copy stays and which one to rename. `links`: folders that are only a link to
+ * another one in custom_nodes, from the server. Renaming the folder behind a link would
+ * leave a dead link and no panel, so then the link is the one to rename.
+ */
+export function copyToRename(own, others, links = {}) {
+  if (others.includes(links[own])) return { keep: links[own], rename: own };
+  return { keep: own, rename: others.find((folder) => links[folder]) ?? others[0] };
 }
 
 /** A folder as the person sees it on disk, from the way an address spells it. */

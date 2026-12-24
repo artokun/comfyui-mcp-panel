@@ -864,7 +864,7 @@
       "search_chats": "Buscar conversas…",
       "search_models_across_connected_providers": "Buscar modelos nos provedores conectados…",
       "search_models_across_connected_providers_2": "Buscar modelos nos provedores conectados",
-      "second_copy": "Há duas cópias deste painel instaladas. Mantenha custom_nodes/{own}. Mova {other} para fora de custom_nodes (pasta ou link) e reinicie o ComfyUI.",
+      "second_copy": "Há duas cópias deste painel instaladas. Mantenha custom_nodes/{own}. Feche o ComfyUI, renomeie custom_nodes/{other} para {other}.disabled e abra o ComfyUI de novo.",
       "secret_request": "pedido de segredo",
       "see_thinking": "Ver o raciocínio",
       "send": "Enviar",

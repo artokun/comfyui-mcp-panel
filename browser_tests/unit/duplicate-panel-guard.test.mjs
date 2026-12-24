@@ -22,6 +22,7 @@ import {
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
   installDirFromBundleUrl,
+  copyToRename,
   otherPanelFolders,
   PANEL_EXTENSION_NAME,
 } from "../../web/js/lib/duplicate-panel-guard.js";
@@ -104,7 +105,7 @@ test("describeDuplicatePanelCopies: names BOTH install directories and the remed
   assert.match(msg, /0\.11\.43/);
   assert.match(msg, /0\.15\.1/);
   assert.match(msg, /standing down/);
-  assert.match(msg, /Remove one of the two panel installs/);
+  assert.match(msg, /rename one of the two panel folders/);
   const takeover = describeDuplicatePanelCopies({
     outcome: "took-over",
     self: { version: "0.15.1", url: "/extensions/comfyui-mcp-panel/x.js" },
@@ -120,7 +121,8 @@ test("describeUnguardedDuplicatePanelCopy: names the cause without claiming the 
   assert.match(msg, /another copy of the panel pack is registered/);
   assert.match(msg, /comfyui-mcp-panel/);
   assert.match(msg, /0\.15\.1/);
-  assert.match(msg, /remove it, and restart/);
+  assert.match(msg, /ends in \.disabled, and start ComfyUI again/);
+  assert.doesNotMatch(msg, /remove|move it/i);
 });
 
 test("countExtensionsNamed: our own registration is one; above one is a duplicate pack", () => {
@@ -182,4 +184,12 @@ test("#1269 wiring invariants: module-scope arbitration, guarded registration, s
     backstop > src.indexOf("if (!panelCopyArbitration.active()) {", helper),
     "the backstop runs only for the copy that survived arbitration",
   );
+});
+
+test("copyToRename: the running copy stays, unless it is only a link to the other one", () => {
+  assert.deepEqual(copyToRename("a", ["b"]), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b"], { b: "a" }), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b"], { a: "b" }), { keep: "b", rename: "a" });
+  assert.deepEqual(copyToRename("a", ["b"], { a: "elsewhere" }), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b", "c"], { c: "b" }), { keep: "a", rename: "c" }, "a link first");
 });

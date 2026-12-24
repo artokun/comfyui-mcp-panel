@@ -784,7 +784,7 @@
       "search_chats": "搜索对话…",
       "search_models_across_connected_providers": "在已连接的服务商中搜索模型…",
       "search_models_across_connected_providers_2": "在已连接的服务商中搜索模型",
-      "second_copy": "此面板安装了两个副本。请保留 custom_nodes/{own}。请将 {other} (文件夹或链接)移出 custom_nodes ,然后重启 ComfyUI。",
+      "second_copy": "此面板安装了两个副本。请保留 custom_nodes/{own}。请关闭 ComfyUI,将 custom_nodes/{other} 重命名为 {other}.disabled ,然后重新启动 ComfyUI。",
       "secret_request": "密钥请求",
       "see_thinking": "查看思考过程",
       "send": "发送",

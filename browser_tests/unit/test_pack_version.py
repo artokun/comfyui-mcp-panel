@@ -96,5 +96,48 @@ class ReadPackVersion(unittest.TestCase):
         self.assertTrue(version.strip())
 
 
+@unittest.skipIf(os.name == "nt", "making symbolic links needs a privilege on Windows")
+class PanelLinks(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.nodes = os.path.join(folder.name, "custom_nodes")
+        for path in ("custom_nodes/real", "custom_nodes/other-pack", "outside"):
+            os.makedirs(os.path.join(folder.name, path))
+
+    def link(self, name, target):
+        os.symlink(target, os.path.join(self.nodes, name))
+
+    def links(self, own):
+        return pv.linked_copies(os.path.join(self.nodes, own))
+
+    def test_no_link(self):
+        self.assertEqual(self.links("real"), {})
+
+    def test_a_link_to_the_folder_beside_it_from_either_side(self):
+        self.link("absolute", os.path.join(self.nodes, "real"))
+        self.link("relative", "real/")
+        for own in ("real", "absolute", "relative"):
+            self.assertEqual(self.links(own), {"absolute": "real", "relative": "real"})
+
+    def test_links_to_other_packs_or_to_a_checkout_elsewhere_are_not_named(self):
+        self.link("to-other", "other-pack")
+        self.link("checkout", os.path.join("..", "outside"))
+        self.link("dead", "gone")
+        self.assertEqual(self.links("real"), {})
+        self.assertEqual(self.links("checkout"), {})
+
+    def test_a_link_to_a_link(self):
+        self.link("first", os.path.join("..", "outside"))
+        self.link("second", "first")
+        self.assertEqual(self.links("second"), {"second": "first"})
+
+    def test_custom_nodes_is_a_link_itself(self):
+        self.link("alias", os.path.join(self.nodes, "real"))
+        linked = self.nodes + "-link"
+        os.symlink(self.nodes, linked)
+        self.assertEqual(pv.linked_copies(os.path.join(linked, "alias")), {"alias": "real"})
+
+
 if __name__ == "__main__":
     unittest.main()
