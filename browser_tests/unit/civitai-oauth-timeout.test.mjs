@@ -161,7 +161,7 @@ test("without a local receiver the address is pasted, and a local browser never 
   await run({ catchReturn: () => assert.fail("asked on the ComfyUI computer") });
 });
 
-test("#2044 the long timeout message points to local sign-in and keeps the translated download card distinction", () => {
+test("#2044 the timeout message points to local sign-in and keeps the translated download card distinction", () => {
   const message = en.comfyuiMcpPanel.civitai_ui.sign_in_timed_out;
   assert.match(message, /127\.0\.0\.1/);
   assert.match(message, /\{card\} cannot sign the browser in/);
@@ -170,5 +170,88 @@ test("#2044 the long timeout message points to local sign-in and keeps the trans
   const start = ui.indexOf("civitai_ui.sign_in_timed_out");
   assert.ok(start > 0);
   assert.match(ui.slice(start, start + 650), /card: tr\("panel.api_keys"/);
-  assert.match(ui.slice(start, start + 650), /\{ ms: \d{5,} \}/);
+});
+
+// A busy ComfyUI: with real timers, because the limits under test are real ones.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a start answered after half a minute, and every status after 15 s, still signs in", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const timeouts = [];
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    const c = new AbortController();
+    setTimeout(() => c.abort(new DOMException("slow", "TimeoutError")), ms);
+    return c.signal;
+  });
+  const after = (ms, value, signal) => new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    setTimeout(() => resolve(Response.json(value)), ms);
+  });
+  const said = [];
+  const popup = { opener: {}, location: { replace(url) { popup.url = url; } }, close() {} };
+  const api = { fetchApi: (path, { signal }) => path.includes("/start")
+    ? after(30000, { attempt: "a", authorize_url: authorize }, signal)
+    : after(15000, { signed_in: true, refreshable: true }, signal) };
+  const done = signInToCivitai(api, popup, {
+    signal: new AbortController().signal, now: () => 0, onSlow: (slow) => said.push(slow),
+  });
+  for (let s = 0; s < 60; s++) { t.mock.timers.tick(1000); await settle(); }
+  assert.deepEqual(await done, { status: "signed_in", refreshable: true });
+  assert.deepEqual(said, [true, false, true, false]);
+});
+
+test("cancelling a start that is still unanswered returns at once, and retires it when it arrives", async () => {
+  let answer;
+  const { calls, controller, popup, run } = fixture({ start: () => new Promise((resolve) => { answer = resolve; }) });
+  const done = run();
+  await settle();
+  controller.abort();
+  assert.equal((await done).status, "cancelled");
+  assert.equal(popup.closed, true);
+  assert.equal(calls.length, 1);
+
+  // Sent now, the late first start would end this one on ComfyUI.
+  const next = fixture({ status: () => Response.json({ signed_in: true }) });
+  const second = next.run();
+  await settle();
+  assert.equal(next.calls.length, 0);
+  answer(Response.json({ attempt: "late", authorize_url: authorize }));
+  assert.equal((await second).status, "signed_in");
+  assert.match(calls.at(-1).path, /cancel\?attempt=late$/);
+});
+
+test("a failure names its reason", async () => {
+  for (const [start, reason] of [
+    [() => { throw new TypeError("offline"); }, "unreachable"],
+    [() => { throw new DOMException("slow", "TimeoutError"); }, "no_answer"],
+    [() => new Response(null, { status: 503 }), "refused"],
+  ]) assert.equal((await fixture({ start }).run()).reason, reason);
+  assert.equal((await fixture({ status: () => Response.json({ pending: false }) }).run()).reason, "ended");
+});
+
+test("every window loses its link to this page before CivitAI loads in it", async (t) => {
+  const { signInWindow } = await import("../../web/js/lib/civitai-login.js");
+  const loads = [];
+  let cut = true;
+  const open = () => {
+    let opener = {};
+    return {
+      closed: false, focus() {},
+      get opener() { return opener; },
+      set opener(value) { if (!cut) throw new Error("refused"); opener = value; },
+      location: { replace(url) { loads.push([url, opener]); } },
+    };
+  };
+  globalThis.window = { open };
+  t.after(() => { delete globalThis.window; });
+  const popup = signInWindow("Opening");
+  assert.equal(popup.open(), true);
+  assert.deepEqual(loads, []);
+  popup.location.replace(authorize);
+  popup.show(); // the same sign-in in a new window
+  assert.deepEqual(loads, [[authorize, null], [authorize, null]]);
+  cut = false; // a link that cannot be cut means no CivitAI
+  popup.show();
+  assert.equal(loads.length, 2);
 });
