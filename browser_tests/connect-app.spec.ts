@@ -453,6 +453,8 @@ test.describe('ComfyUI on another computer', () => {
 test.describe('ComfyUI behind https on another computer', () => {
   const ORIGIN = 'https://comfy.test'
   test.use({ baseURL: ORIGIN })
+  // A request may still be on its way through the route below when the test ends.
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
 
   async function open(page: Page, key?: string) {
     await fakeDesktop(page, { app: true })
