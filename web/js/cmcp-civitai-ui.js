@@ -39,7 +39,8 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
-import { isLocalComfy, signInToCivitai } from "./lib/civitai-login.js";
+import { isLocalComfy, signInToCivitai, signInWindow } from "./lib/civitai-login.js";
+import { createMediaHold } from "./lib/media-hold.js";
 import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
 
@@ -142,6 +143,7 @@ function injectCss() {
   .cmcp-cv-owned { position: absolute; top: .3rem; right: .3rem; background: rgba(34,197,94,.92);
     color: #04120a; font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.7385); font-weight: 700; padding: .12rem .35rem; border-radius: 4px; }
   .cmcp-cv-loading { text-align: center; padding: 1rem; color: var(--p-text-muted-color,#a1a1aa); }
+  .cmcp-cv-signin .cmcp-btn { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; }
   .cmcp-cv-progress { position: absolute; top: 0; left: 0; right: 0; height: 2px;
     background: var(--p-primary-color, #3a7bd5); opacity: .0; transition: opacity .2s; }
   .cmcp-cv-progress.on { opacity: 1; animation: cmcp-cv-pulse 1s ease-in-out infinite; }
@@ -428,6 +430,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   let statusRequest = 0;
   let accountChannel = null;
   let _loginController = null;
+  let _showLogin = null; // set while a sign-in runs: brings its window back
+  let _accountOpening = false;
+  const media = createMediaHold();
   let _activeLightboxClose = null; // openViewer's teardown (owns its own doc keydown listener)
   // Live lightbox snapshot for panel_civitai_results (#1964). A function so
   // version-pill clicks / media paging are visible without a second write —
@@ -869,7 +874,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       // Both image and video cards show a still (video thumbnailUrl is a jpeg
       // poster); hover on a video swaps in the muted transcoded clip.
       const img = document.createElement("img");
-      img.loading = "lazy"; img.src = it.thumbnailUrl;
+      img.loading = "lazy"; media.set(img, it.thumbnailUrl);
       img.addEventListener("error", () => { card.style.display = "none"; });
       card.appendChild(img);
       if (it.type === "video") {
@@ -878,7 +883,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         card.addEventListener("mouseenter", () => {
           if (vid) return;
           vid = document.createElement("video");
-          vid.src = it.fullUrl; vid.muted = true; vid.loop = true; vid.playsInline = true;
+          media.set(vid, it.fullUrl); vid.muted = true; vid.loop = true; vid.playsInline = true;
           vid.autoplay = true;
           card.appendChild(vid);
           vid.play().catch(() => {});
@@ -900,7 +905,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     card.dataset.id = String(m.id);
     card.dataset.kind = "model";
     const img = document.createElement("img");
-    img.loading = "lazy"; img.src = m.coverUrl;
+    img.loading = "lazy"; media.set(img, m.coverUrl);
     img.addEventListener("error", () => { card.style.display = "none"; });
     card.append(img, el("span", "cmcp-cv-badge", m.type));
     if (owned(m.fileName)) card.appendChild(el("span", "cmcp-cv-owned", tr("civitai_ui.in_library", "✓ In library")));
@@ -1109,11 +1114,11 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         stage.appendChild(el("span", "cmcp-cv-gatedlabel", levelLabel(it.nsfwLevel)));
       } else if (it.type === "video") {
         const vid = document.createElement("video");
-        vid.src = it.fullUrl; vid.controls = true; vid.autoplay = true; vid.loop = true;
+        media.set(vid, it.fullUrl); vid.controls = true; vid.autoplay = true; vid.loop = true;
         vid.playsInline = true;
         stage.appendChild(vid);
       } else {
-        const img = document.createElement("img"); img.src = it.fullUrl; stage.appendChild(img);
+        const img = document.createElement("img"); media.set(img, it.fullUrl); stage.appendChild(img);
       }
       stage.append(prevBtn, nextBtn, closeBtn2);
       prevBtn.style.display = idx <= 0 ? "none" : "";
@@ -1683,7 +1688,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         const carousel = el("div", "cmcp-cv-grid"); carousel.style.marginTop = ".5rem";
         version.examples.slice(0, 12).forEach((ex) => {
           const c = el("div", "cmcp-cv-card");
-          const img = document.createElement("img"); img.loading = "lazy"; img.src = ex.thumbnailUrl;
+          const img = document.createElement("img"); img.loading = "lazy"; media.set(img, ex.thumbnailUrl);
           c.appendChild(img);
           c.addEventListener("click", () => showGenInfo(ex));
           carousel.appendChild(c);
@@ -2240,7 +2245,13 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   }
 
   async function accountFlow() {
-    await refreshAuth();
+    if (_showLogin) { _showLogin(); return; }
+    if (_accountOpening) return;
+    _accountOpening = true;
+    // A slow ComfyUI must not make this button look dead: go on with what is known.
+    const read = refreshAuth();
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    _accountOpening = false;
     if (!isOpen) return;
     if (state.signedIn) {
       const epoch = authEpoch;
@@ -2336,18 +2347,28 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     }
     const remote = !isLocalComfy();
     let controller;
-    // Only the remote sheet stays open during sign-in, so dismissing it cancels.
-    const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"),
-      () => { if (remote) controller?.abort(); });
+    let open = true;
+    const endLogin = () => { _loginController = null; _showLogin = null; media.release(); };
+    // The sheet shows how the sign-in is going, so dismissing it cancels.
+    const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"), () => {
+      open = false;
+      if (controller && _loginController === controller) endLogin();
+      controller?.abort();
+    });
+    // The answer came after all, and the account is signed in already.
+    void read.then(() => {
+      if (isOpen && open && !_loginController && state.signedIn) { sheet.close(); void accountFlow(); }
+    });
     const wrap = el("div", "cmcp-cv-filters");
     // Null unless comfyui-mcp runs beside this browser and can take the return.
     const catchReturn = remote ? ctx.civitaiLocalReturn?.() ?? null : null;
     const pasteHelp = tr("civitai_ui.paste_help",
       "CivitAI sends that window to a 127.0.0.1 page that may not load. That is expected: copy its full address and paste it here.");
-    const intro = el("div", null, remote
+    const introText = remote
       ? tr("civitai_ui.remote_sign_in", "Sign in to CivitAI in a new window.")
       : tr("civitai_ui.local_sign_in",
-        "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI."));
+        "Open CivitAI in a new window to sign in. Use a browser on the same computer as ComfyUI.");
+    const intro = el("div", null, introText);
     wrap.appendChild(intro);
     if (remote) {
       if (!catchReturn) wrap.appendChild(el("div", null, pasteHelp));
@@ -2360,69 +2381,115 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     label.append(stay, document.createTextNode(remote
       ? tr("civitai_ui.stay_signed_in_remote", "Stay signed in on the ComfyUI computer if CivitAI allows it")
       : tr("civitai_ui.stay_signed_in", "Stay signed in on this computer if CivitAI allows it")));
+    const progress = el("div");
+    progress.setAttribute("role", "status");
+    const returnStep = el("div", "cmcp-cv-filters");
     const submit = el("button", "cmcp-btn cmcp-btn-primary",
       tr("civitai_ui.continue_sign_in", "Continue to CivitAI"));
-    wrap.append(label, submit);
+    const show = el("button", "cmcp-btn", tr("civitai_ui.show_window", "Show the CivitAI window"));
+    const cancel = el("button", "cmcp-btn", tr("panel.cancel", "Cancel"));
+    cancel.addEventListener("click", () => sheet.close());
+    const running = el("div", "cmcp-cv-frow cmcp-cv-signin");
+    running.append(show, cancel);
+    wrap.append(progress, returnStep, label, submit);
     sheet.body.appendChild(wrap);
+
+    function whyNot(result) {
+      if (result.status === "blocked") {
+        return tr("civitai_ui.allow_popup", "Allow pop-ups for ComfyUI and try signing in again.");
+      }
+      if (result.status === "rejected") {
+        return tr("civitai_ui.sign_in_failed", "Sign-in failed: {error}", {
+          error: tr("civitai_ui.origin_rejected",
+            "ComfyUI could not confirm that the request came from its own page. If you use a proxy, open ComfyUI at its direct address."),
+        });
+      }
+      if (result.reason === "unreachable") {
+        return tr("civitai_ui.comfyui_not_reached", "ComfyUI could not be reached. Check that it is still running.");
+      }
+      if (result.reason === "no_answer") {
+        return tr("civitai_ui.comfyui_no_answer", "ComfyUI did not answer within 4 minutes.");
+      }
+      if (result.reason === "refused") {
+        return tr("civitai_ui.start_refused", "ComfyUI could not start the sign-in (error {code}).", { code: result.code });
+      }
+      if (result.reason === "ended") {
+        return tr("civitai_ui.sign_in_ended",
+          "The sign-in ended before it was confirmed: it was declined, CivitAI reported an error, or another sign-in was started.");
+      }
+      if (remote) {
+        return tr("civitai_ui.remote_sign_in_failed",
+          "CivitAI sign-in did not complete. Start again and paste the new 127.0.0.1 address before it expires.");
+      }
+      return tr(
+        "civitai_ui.sign_in_timed_out",
+        "CivitAI sign-in did not complete. Try again in a browser on the ComfyUI computer and allow the return to 127.0.0.1. The download token in {card} cannot sign the browser in.",
+        { card: tr("panel.api_keys", "API Keys") },
+      );
+    }
+
     submit.addEventListener("click", async () => {
+      if (_loginController) return;
+      const opening = tr("civitai_ui.opening_civitai", "Opening CivitAI…");
       // Keep window.open in the click itself so popup blockers see a user gesture.
-      let popup;
-      try { popup = window.open("about:blank", "_blank", "width=520,height=720"); }
-      catch { /* handled like a blocked window below */ }
-      if (!remote) sheet.close();
-      _loginController?.abort();
-      controller = new AbortController();
-      _loginController = controller;
+      const popup = signInWindow(opening);
+      const opened = popup.open();
+      const own = controller = new AbortController();
+      _loginController = own;
+      _showLogin = () => popup.show();
+      show.onclick = _showLogin;
+      statusRequest++; // an older status answer must not end this sign-in
+      media.hold();
+      let step = opening;
+      const say = (text) => { progress.textContent = text; popup.say(text); };
+      intro.textContent = introText;
+      returnStep.replaceChildren();
       label.remove();
-      submit.remove();
-      const result = await signInToCivitai(ctx.api, popup, {
-        staySignedIn: stay.checked, signal: controller.signal, remote,
+      submit.replaceWith(running);
+      say(step);
+      const result = await signInToCivitai(ctx.api, opened ? popup : null, {
+        staySignedIn: stay.checked, signal: own.signal, remote,
         catchReturn,
-        onStarted: remote ? (complete, { automatic }) => {
-          if (!automatic) {
+        onSlow: (slow) => {
+          const still = tr("civitai_ui.still_answering", "ComfyUI is still answering…");
+          // Once CivitAI is open, what to do there matters more.
+          say(!slow ? step : step === opening ? still : `${step} ${still}`.trim());
+        },
+        onStarted: (complete, { automatic }) => {
+          if (remote && !automatic) {
             // An older comfyui-mcp did not answer, so say now what was not said above.
             if (catchReturn) intro.textContent = pasteHelp;
-            showReturnStep(wrap, complete);
+            say(step = "");
+            showReturnStep(returnStep, complete);
             return;
           }
-          intro.textContent = tr("civitai_ui.finish_in_window",
-            "Sign in and approve in the CivitAI window. This panel finishes the rest.");
+          say(step = tr("civitai_ui.finish_in_window",
+            "Sign in and approve in the CivitAI window. This panel finishes the rest."));
+          if (!remote) return;
           const other = el("details");
           other.append(el("summary", null, tr("civitai_ui.window_shows_error", "The window shows an error")),
             el("div", "cmcp-cv-lb-muted", tr("civitai_ui.paste_instead", "Copy its full address and paste it here.")));
-          wrap.appendChild(other);
+          returnStep.appendChild(other);
           showReturnStep(other, complete, false);
-        } : undefined,
+        },
       });
-      if (!isOpen || _loginController !== controller) return;
-      _loginController = null;
-      if (remote) sheet.close();
+      if (!isOpen || _loginController !== own) return;
+      endLogin();
       if (result.status === "signed_in") {
+        sheet.close();
         setSignedIn(true, "local");
         toast(stay.checked && !result.refreshable
           ? tr("civitai_ui.session_only", "Signed in. CivitAI did not grant a refresh token. Sign in again when this session expires.")
           : tr("civitai_ui.signed_in_to_civitai", "Signed in to CivitAI."));
-      } else if (result.status === "blocked") {
-        toast(tr("civitai_ui.allow_popup", "Allow pop-ups for ComfyUI and try signing in again."), { ms: 12000 });
-      } else if (result.status === "rejected") {
-        toast(tr("civitai_ui.sign_in_failed", "Sign-in failed: {error}", {
-          error: tr("civitai_ui.origin_rejected",
-            "ComfyUI could not confirm that the request came from its own page. If you use a proxy, open ComfyUI at its direct address."),
-        }), { ms: 15000 });
-      } else if (remote && result.status !== "cancelled") {
-        toast(tr("civitai_ui.remote_sign_in_failed",
-          "CivitAI sign-in did not complete. Start again and paste the new 127.0.0.1 address before it expires."), { ms: 20000 });
-      } else if (result.status !== "cancelled") {
-        toast(
-          tr(
-            "civitai_ui.sign_in_timed_out",
-            "CivitAI sign-in did not complete. Try again in a browser on the ComfyUI computer and allow the return to 127.0.0.1. The download token in {card} cannot sign the browser in.",
-            { card: tr("panel.api_keys", "API Keys") },
-          ),
-          { ms: 20000 },
-        );
+        return;
       }
-    }, { once: true });
+      // The reason stays here until the user tries again or closes the sheet.
+      returnStep.replaceChildren();
+      progress.textContent = whyNot(result);
+      submit.textContent = tr("civitai_ui.try_again", "Try again");
+      running.replaceWith(label, submit);
+      submit.focus();
+    });
     submit.focus();
   }
 
