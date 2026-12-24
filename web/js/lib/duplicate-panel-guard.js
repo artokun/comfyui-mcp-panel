@@ -151,3 +151,23 @@ export function describeUnguardedDuplicatePanelCopy({ self } = {}) {
     `if the panel were out of date (#1269).`
   );
 }
+
+/**
+ * The folders in custom_nodes that hold another copy of this panel, read from ComfyUI's
+ * own list of loaded scripts (`GET /extensions`). Works for copies of any age, and also
+ * when the other copy has stood down without a word to this one.
+ */
+export function otherPanelFolders(scripts, ownUrl) {
+  const own = installDirFromBundleUrl(ownUrl);
+  if (!own || !Array.isArray(scripts)) return [];
+  const folders = scripts
+    .filter((path) => typeof path === "string" && /^\/extensions\/[^/]+\/js\/comfyui-mcp-panel\.js$/.test(path))
+    .map(installDirFromBundleUrl)
+    .filter((folder) => folder !== own);
+  return [...new Set(folders)].map(folderName);
+}
+
+/** A folder as the person sees it on disk, from the way an address spells it. */
+export function folderName(folder) {
+  try { return decodeURIComponent(folder); } catch { return folder; }
+}

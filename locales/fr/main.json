@@ -855,6 +855,7 @@
       "search_chats": "Rechercher des conversations…",
       "search_models_across_connected_providers": "Rechercher des modèles parmi les fournisseurs connectés…",
       "search_models_across_connected_providers_2": "Rechercher des modèles parmi les fournisseurs connectés",
+      "second_copy": "ComfyUI charge plusieurs copies de ce panneau. Cette page utilise celle de custom_nodes/{own}. Déplacez {other} hors du dossier custom_nodes, qu'il s'agisse d'un dossier ou d'un lien, puis redémarrez ComfyUI.",
       "secret_request": "demande de secret",
       "see_thinking": "Voir le raisonnement",
       "send": "Envoyer",

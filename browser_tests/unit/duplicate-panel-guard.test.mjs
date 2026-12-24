@@ -22,6 +22,7 @@ import {
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
   installDirFromBundleUrl,
+  otherPanelFolders,
   PANEL_EXTENSION_NAME,
 } from "../../web/js/lib/duplicate-panel-guard.js";
 
@@ -133,6 +134,22 @@ test("countExtensionsNamed: our own registration is one; above one is a duplicat
     ),
     2,
   );
+});
+
+test("otherPanelFolders: every other loaded copy, by the folder name on disk", () => {
+  const own = "http://127.0.0.1:8188/extensions/comfyui-agent-panel/js/comfyui-mcp-panel.js?v=1";
+  const mine = "/extensions/comfyui-agent-panel/js/comfyui-mcp-panel.js";
+  assert.deepEqual(otherPanelFolders([mine, "/extensions/core/x.js"], own), []);
+  assert.deepEqual(otherPanelFolders([
+    mine,
+    "/extensions/comfyui-mcp-panel/js/comfyui-mcp-panel.js",
+    "/extensions/comfyui-mcp-panel/js/lib/comfyui-mcp-panel.js",
+    "/extensions/my%20panel/js/comfyui-mcp-panel.js",
+    "/extensions/100%/js/comfyui-mcp-panel.js",
+    null,
+  ], own), ["comfyui-mcp-panel", "my panel", "100%"]);
+  assert.deepEqual(otherPanelFolders({ error: "no" }, own), []);
+  assert.deepEqual(otherPanelFolders([mine], "blob:x"), []);
 });
 
 // The wiring is browser plumbing (module scope / registration / setup), so its

@@ -775,6 +775,7 @@
       "search_chats": "搜索对话…",
       "search_models_across_connected_providers": "在已连接的服务商中搜索模型…",
       "search_models_across_connected_providers_2": "在已连接的服务商中搜索模型",
+      "second_copy": "ComfyUI 加载了此面板的多个副本。此页面使用的是 custom_nodes/{own} 中的副本。请将 {other}(无论是文件夹还是链接)移出 custom_nodes 文件夹,然后重启 ComfyUI。",
       "secret_request": "密钥请求",
       "see_thinking": "查看思考过程",
       "send": "发送",

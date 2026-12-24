@@ -815,6 +815,7 @@
       "search_chats": "جست‌وجوی گفت‌وگوها…",
       "search_models_across_connected_providers": "جست‌وجوی مدل در همهٔ سرویس‌دهنده‌های متصل…",
       "search_models_across_connected_providers_2": "جست‌وجوی مدل در همهٔ سرویس‌دهنده‌های متصل",
+      "second_copy": "ComfyUI بیش از یک نسخه از این پنل را بارگذاری می‌کند. این صفحه از نسخهٔ custom_nodes/{own} استفاده می‌کند. {other} را، چه پوشه باشد چه پیوند، از پوشهٔ custom_nodes بیرون ببرید و سپس ComfyUI را دوباره راه‌اندازی کنید.",
       "secret_request": "درخواست رمز",
       "see_thinking": "دیدن روند اندیشیدن",
       "send": "فرستادن",
