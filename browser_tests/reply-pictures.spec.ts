@@ -9,6 +9,7 @@ import { COMFY_BASE_URL } from './global-workflow-litter'
 
 const HERE = COMFY_BASE_URL.replace(/\/$/, '')
 const POD = 'https://abc123-8188.proxy.example'
+const LAN = `http://comfy.test:${new URL(HERE).port}`
 const FOREIGN = 'https://pictures.example'
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==', 'base64')
@@ -31,10 +32,11 @@ async function results() {
   return { picture: view('2'), video: view('3') }
 }
 
-/** Serves the page under a pod's https address. */
-async function asPod(page: Page) {
-  await page.route(`${POD}/**`, async (route) => {
-    const real = await route.fetch({ url: route.request().url().replace(POD, HERE) }).catch(() => null)
+/** Serves the page under another address: a pod's https one, or one on the network. */
+async function servedAs(base: string, page: Page) {
+  await page.context().grantPermissions(['local-network-access']) // else Chrome asks before it dials
+  await page.route(`${base}/**`, async (route) => {
+    const real = await route.fetch({ url: route.request().url().replace(base, HERE) }).catch(() => null)
     if (!real) return route.abort()
     if (!/\/api\/settings$/.test(route.request().url()) || route.request().method() !== 'GET') return route.fulfill({ response: real })
     const json = Object.fromEntries(Object.entries(await real.json()).filter(([k]) => !k.startsWith('comfyui-mcp.')))
@@ -44,7 +46,7 @@ async function asPod(page: Page) {
   await page.route('**/comfyui_mcp_panel/bridge_url*', (route) => route.fulfill({ json: { url: null } }))
 }
 
-for (const [where, base] of [['this computer', HERE], ['a pod', POD]] as const) {
+for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a pod', POD]] as const) {
   test.describe(`ComfyUI on ${where}`, () => {
     test.use({ baseURL: base })
     test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
@@ -56,10 +58,7 @@ for (const [where, base] of [['this computer', HERE], ['a pod', POD]] as const) 
         foreign.push({ url: route.request().url(), headers: await route.request().allHeaders() })
         await route.fulfill({ contentType: 'text/html', body: '<title>foreign</title>' })
       })
-      if (base === POD) {
-        await asPod(page)
-        await context.grantPermissions(['local-network-access']) // else Chrome asks before it dials
-      }
+      if (base !== HERE) await servedAs(base, page)
       await page.route('**/comfyui_mcp_panel/civitai/media*', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
       await panel.goto()
       await panel.setBridgeUrl(mockBridge.url)
@@ -115,16 +114,33 @@ for (const [where, base] of [['this computer', HERE], ['a pod', POD]] as const) 
   })
 }
 
-test.describe('page open at localhost', () => {
-  test.use({ baseURL: HERE.replace('127.0.0.1', 'localhost') })
-  test('a result written with 127.0.0.1 still loads', async ({ page, panel, mockBridge }) => {
-    const made = await results()
-    await panel.goto()
-    await panel.setBridgeUrl(mockBridge.url)
-    await panel.openSidebar()
-    await panel.connect()
-    mockBridge.say(`Pictures:\n\n![result](${HERE}${made.picture})`)
-    const img = panel.agentBubbles.filter({ hasText: 'Pictures:' }).locator('img[alt="result"]')
-    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+const LOCALHOST = HERE.replace('127.0.0.1', 'localhost')
+for (const base of [HERE, LOCALHOST, LAN, POD]) {
+  test.describe(`page open at ${base.replace(/:\d+$/, '')}`, () => {
+    test.use({ baseURL: base })
+    test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
+
+    test('a result loads from the page, whichever address the agent wrote', async ({ context, page, panel, mockBridge }) => {
+      const made = await results()
+      const elsewhere: string[] = []
+      context.on('request', (request) => {
+        if (/\/view\?/.test(request.url()) && new URL(request.url()).origin !== base) elsewhere.push(request.url())
+      })
+      if (base === LAN || base === POD) await servedAs(base, page)
+      await panel.goto()
+      await panel.setBridgeUrl(mockBridge.url)
+      await panel.openSidebar()
+      await panel.connect()
+      const written = [HERE, LOCALHOST, LAN, POD, 'http://192.168.1.9:8188', 'http://127.0.0.1:8188']
+      mockBridge.say(['Pictures:', ...written.flatMap((from, i) => [`![view${i}](${from}${made.picture})`, `![api${i}](${from}/api${made.picture})`]),
+        `<video controls src="${LAN}${made.video}"></video>`].join('\n\n'))
+      const reply = panel.agentBubbles.filter({ hasText: 'Pictures:' })
+      for (const alt of written.flatMap((_, i) => [`view${i}`, `api${i}`])) {
+        const img = reply.locator(`img[alt="${alt}"]`)
+        await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { message: alt }).toBe(64)
+      }
+      await expect.poll(() => reply.locator('video').evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(64)
+      expect(elsewhere).toEqual([])
+    })
   })
-})
+}
