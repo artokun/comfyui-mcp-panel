@@ -35,6 +35,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import threading
 import uuid as uuid_module
 
 try:
@@ -44,9 +46,13 @@ except ImportError:  # loaded by file path in the unit tests
 
 logger = logging.getLogger(__name__)
 
-# Caps: prompt.json can legitimately hold embedded images (base64) so it's
-# roomier than a pure-graph file; thumbnails are served back to browsers.
-_MAX_JSON_BYTES = 16 * 1024 * 1024
+# Caps, so that saving apps can't fill the disk. One app is roomier than a pure graph
+# file: prompt.json can legitimately hold embedded images (base64). Thumbnails are
+# served back to browsers.
+_MAX_APP_BYTES = 24 * 1024 * 1024
+_APP_TOO_BIG = "this app is too large: at most {} MB are allowed".format(_MAX_APP_BYTES >> 20)
+_MAX_APPS = 500
+_MAX_ALL_BYTES = 1024 * 1024 * 1024
 _MAX_THUMB_BYTES = 5 * 1024 * 1024
 _THUMB_TYPE_ERROR = "the thumbnail must be a {} image".format(_media_bytes.IMAGE_NAMES)
 _MAX_NAME = 120
@@ -90,6 +96,63 @@ def _atomic_write(path: str, data: bytes) -> None:
     with open(tmp, "wb") as fh:
         fh.write(data)
     os.replace(tmp, path)
+
+
+class _TooBig(Exception):
+    """Over one of the caps; the message is for the caller."""
+
+
+# Held from the check of the caps to the end of the write, so that two requests at once
+# can't both use the last free place.
+_WRITING = threading.Lock()
+
+
+def _check_caps(root: str, bdir: str, files: dict) -> None:
+    """Raise ``_TooBig`` unless ``files`` (name -> bytes) may be written to ``bdir``.
+    A change that makes an app no larger is always allowed."""
+    others = apps = before = kept = 0
+    for app in os.scandir(root) if os.path.isdir(root) else ():
+        if not app.is_dir(follow_symlinks=False):
+            continue
+        sizes = {entry.name: entry.stat(follow_symlinks=False).st_size for entry in os.scandir(app.path)}
+        if app.path == bdir:
+            before = sum(sizes.values())
+            kept = sum(size for name, size in sizes.items() if name not in files)
+        else:
+            apps += 1
+            others += sum(sizes.values())
+    size = kept + sum(map(len, files.values()))
+    if size <= before:
+        return
+    if size > _MAX_APP_BYTES:
+        raise _TooBig(_APP_TOO_BIG)
+    if not before and apps >= _MAX_APPS:
+        raise _TooBig("there are already {} saved apps; delete one in the panel's Apps view first".format(apps))
+    if others + size > _MAX_ALL_BYTES:
+        raise _TooBig(
+            "the saved apps would take more than {} MB together; delete one in the panel's Apps "
+            "view first".format(_MAX_ALL_BYTES >> 20)
+        )
+
+
+def _write_new(root: str, bdir: str, files: dict) -> None:
+    """Save a new app. An existing one is never touched: ``FileExistsError``."""
+    with _WRITING:
+        if os.path.lexists(bdir):
+            raise FileExistsError(bdir)
+        _check_caps(root, bdir, files)
+        os.makedirs(bdir)
+        try:
+            for name, data in files.items():
+                _atomic_write(os.path.join(bdir, name), data)
+        except OSError:
+            # Half an app would keep its id taken.
+            shutil.rmtree(bdir, ignore_errors=True)
+            raise
+
+
+def _json_bytes(value) -> bytes:
+    return json.dumps(value).encode("utf-8")
 
 
 def _read_manifest(bdir: str) -> dict:
@@ -301,6 +364,21 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
 
     private = private_denial or cross_origin_denial
 
+    async def _body(request):
+        """``(body, None)``, or ``(None, response)`` for one that can't be used."""
+        if (request.content_length or 0) > _MAX_APP_BYTES:
+            return None, _too_big(_APP_TOO_BIG)
+        try:
+            body = await request.json()
+        except Exception:
+            return None, web.json_response({"error": "invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return None, web.json_response({"error": "the body must be an object"}, status=400)
+        return body, None
+
+    def _too_big(reason):
+        return web.json_response({"error": str(reason)}, status=413)
+
     def _failed(action, status):
         """A disk or parse failure. The details name paths on this machine, so
         they go to ComfyUI's log and the caller gets a plain sentence."""
@@ -339,12 +417,9 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
         refused = _refused(request)
         if refused is not None:
             return refused
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"error": "invalid JSON"}, status=400)
-        if not isinstance(body, dict):
-            return web.json_response({"error": "the body must be an object"}, status=400)
+        body, unusable = await _body(request)
+        if unusable is not None:
+            return unusable
         try:
             manifest = _sanitize_manifest(body.get("manifest"))
             prompt = _validate_prompt_json(body.get("prompt"))
@@ -378,35 +453,25 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
         def _write():
             root = _apps_root()
             bdir = _bundle_dir(root, manifest["id"])
-            if os.path.exists(bdir):
-                raise FileExistsError(manifest["id"])
-            os.makedirs(bdir)
             import datetime
 
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
             manifest.setdefault("version", 1)
             manifest["createdAt"] = now
             manifest["updatedAt"] = now
-            _atomic_write(
-                os.path.join(bdir, "manifest.json"),
-                json.dumps(manifest, indent=1).encode("utf-8"),
-            )
-            _atomic_write(
-                os.path.join(bdir, "prompt.json"),
-                json.dumps(prompt).encode("utf-8"),
-            )
+            files = {"manifest.json": _json_bytes(manifest), "prompt.json": _json_bytes(prompt)}
             if not hide:
-                _atomic_write(
-                    os.path.join(bdir, "workflow.json"),
-                    json.dumps(workflow).encode("utf-8"),
-                )
+                files["workflow.json"] = _json_bytes(workflow)
             if thumb_bytes is not None:
-                _atomic_write(os.path.join(bdir, "thumbnail.png"), thumb_bytes)
+                files["thumbnail.png"] = thumb_bytes
+            _write_new(root, bdir, files)
 
         try:
             await asyncio.to_thread(_write)
         except FileExistsError:
             return web.json_response({"error": "app id already exists"}, status=409)
+        except _TooBig as exc:
+            return _too_big(exc)
         except (ValueError, OSError):
             return _failed("save", 400)
         return web.json_response({"ok": True, "id": manifest["id"]})
@@ -481,12 +546,9 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
             bdir = _bundle_dir(_apps_root(), request.match_info["id"])
         except ValueError as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        try:
-            body = await request.json()
-        except Exception:
-            return web.json_response({"error": "invalid JSON"}, status=400)
-        if not isinstance(body, dict):
-            return web.json_response({"error": "the body must be an object"}, status=400)
+        body, unusable = await _body(request)
+        if unusable is not None:
+            return unusable
         try:
             patch = _sanitize_manifest(body.get("manifest") or {}, for_update=True)
         except ValueError as exc:
@@ -521,26 +583,27 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
 
             manifest["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
             wf_path = os.path.join(bdir, "workflow.json")
-            if manifest.get("hideWorkflow") and os.path.isfile(wf_path):
-                # Best-effort hide: drop the UI graph from disk entirely.
-                os.remove(wf_path)
+            files = {}
             if not manifest.get("hideWorkflow") and isinstance(body.get("workflow"), dict):
-                _atomic_write(wf_path, json.dumps(body["workflow"]).encode("utf-8"))
+                files["workflow.json"] = _json_bytes(body["workflow"])
             if isinstance(prompt, dict):
-                _atomic_write(
-                    os.path.join(bdir, "prompt.json"),
-                    json.dumps(prompt).encode("utf-8"),
-                )
+                files["prompt.json"] = _json_bytes(prompt)
             if thumb is not None:
-                _atomic_write(os.path.join(bdir, "thumbnail.png"), thumb)
-            _atomic_write(
-                os.path.join(bdir, "manifest.json"),
-                json.dumps(manifest, indent=1).encode("utf-8"),
-            )
+                files["thumbnail.png"] = thumb
+            files["manifest.json"] = _json_bytes(manifest)
+            with _WRITING:
+                _check_caps(os.path.dirname(bdir), bdir, files)
+                if manifest.get("hideWorkflow") and os.path.isfile(wf_path):
+                    # Best-effort hide: drop the UI graph from disk entirely.
+                    os.remove(wf_path)
+                for name, data in files.items():
+                    _atomic_write(os.path.join(bdir, name), data)
             return {**manifest, **_bundle_facts(bdir)}
 
         try:
             data = await asyncio.to_thread(_apply)
+        except _TooBig as exc:
+            return _too_big(exc)
         except (ValueError, OSError):
             return _failed("update", 400)
         if data is None:
@@ -560,9 +623,8 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
         def _remove():
             if not os.path.isdir(bdir):
                 return False
-            import shutil
-
-            shutil.rmtree(bdir)
+            with _WRITING:
+                shutil.rmtree(bdir)
             return True
 
         try:

@@ -498,6 +498,79 @@ class Apps(_Case):
         for method, path in (("POST", "/apps"), ("PUT", one), ("POST", one + "/run")):
             self.assertEqual((await self.ask(method, path, [1]))[0], 400)
 
+    async def test_saving_apps_cannot_fill_the_disk(self):
+        apps = sys.modules[self.pack.__name__ + ".py.apps_routes"]
+        root = os.path.join(self.base, "user", "comfyui-mcp-panel", "apps")
+
+        def body(number, text="x"):
+            return {
+                "manifest": {"id": APP_ID[:-1] + str(number), "name": "x", "hideWorkflow": True},
+                "prompt": {"1": {"class_type": "A", "inputs": {"text": text}}},
+            }
+
+        async def refused(method, path, sent, words):
+            before = sorted(os.listdir(root)) if os.path.isdir(root) else []
+            status, reply = await self.ask(method, path, sent)
+            self.assertEqual(status, 413, reply)
+            self.assertIn(words, reply["error"])
+            self.assertEqual(sorted(os.listdir(root)) if os.path.isdir(root) else [], before)
+
+        with patch.object(apps, "_MAX_APP_BYTES", 2000):
+            await refused("POST", "/apps", body(1, "x" * 3000), "too large")
+            # Small when sent, large on disk.
+            await refused("POST", "/apps", body(1, "\u00e9" * 500), "too large")
+            self.assertEqual((await self.ask("POST", "/apps", body(1, "x" * 900)))[0], 200)
+            one = "/apps/" + APP_ID[:-1] + "1"
+            await refused("PUT", one, {"prompt": body(1, "\u00e9" * 400)["prompt"]}, "too large")
+        with patch.object(apps, "_MAX_APPS", 2):
+            self.assertEqual((await self.ask("POST", "/apps", body(2)))[0], 200)
+            await refused("POST", "/apps", body(3), "already 2 saved apps")
+        with patch.object(apps, "_MAX_ALL_BYTES", 2500), patch.object(apps, "_MAX_APPS", 1):
+            await refused("PUT", one, {"prompt": body(1, "x" * 2500)["prompt"]}, "together")
+            # Somebody over a limit can still make an app smaller.
+            self.assertEqual((await self.ask("PUT", one, {"prompt": PROMPT}))[0], 200)
+        with patch.object(apps, "_MAX_ALL_BYTES", 2500):
+            await refused("POST", "/apps", body(3, "x" * 2000), "together")
+
+    async def test_many_new_apps_at_once_stay_within_the_limit(self):
+        apps = sys.modules[self.pack.__name__ + ".py.apps_routes"]
+        with patch.object(apps, "_MAX_APPS", 3):
+            answers = await asyncio.gather(*(
+                self.ask("POST", "/apps", {**self.BODY, "manifest": {
+                    "id": APP_ID[:-1] + str(n), "name": "x", "hideWorkflow": True}})
+                for n in range(10)
+            ))
+        self.assertEqual(sorted(status for status, _ in answers), [200] * 3 + [413] * 7)
+
+    async def test_a_new_app_never_replaces_one(self):
+        root = os.path.join(self.base, "user", "comfyui-mcp-panel", "apps")
+
+        def named(name, app_id=APP_ID):
+            return {**self.BODY, "manifest": {"id": app_id, "name": name, "hideWorkflow": True}}
+
+        answers = await asyncio.gather(*(self.ask("POST", "/apps", named(str(n))) for n in range(8)))
+        self.assertEqual(sorted(status for status, _ in answers), [200] + [409] * 7)
+        winner = next(str(n) for n, (status, _) in enumerate(answers) if status == 200)
+        for app_id in (APP_ID, APP_ID.upper()):
+            self.assertEqual((await self.ask("POST", "/apps", named("late", app_id)))[0], 409)
+        self.assertEqual((await self.ask("GET", "/apps/" + APP_ID))[1]["name"], winner)
+        self.assertEqual(os.listdir(root), [APP_ID])
+
+    async def test_a_new_app_that_cannot_be_written_leaves_nothing(self):
+        apps = sys.modules[self.pack.__name__ + ".py.apps_routes"]
+        real, written = apps._atomic_write, []
+
+        def full_disk(path, data):
+            if written:
+                raise OSError(28, "No space left on device", path)
+            written.append(path)
+            real(path, data)
+
+        with patch.object(apps, "_atomic_write", full_disk), self.assertLogs(level="WARNING"):
+            self.assertEqual((await self.ask("POST", "/apps", self.BODY))[0], 400)
+        self.assertEqual((await self.ask("GET", "/apps"))[1], {"apps": []})
+        self.assertEqual((await self.ask("POST", "/apps", self.BODY))[0], 200)
+
     async def test_run_status_comes_from_the_queue_without_a_request(self):
         queue = self.server.prompt_queue
         queue.running = [(0, "run-1", {}, {}, [])]
