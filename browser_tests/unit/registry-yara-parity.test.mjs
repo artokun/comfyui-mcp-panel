@@ -217,6 +217,7 @@ test("the shipped pack matches exactly the accepted exceptions", () => {
     ["web/changelog.json", net],
     ["__init__.py", env],
     ["py/apps_routes.py", env],
+    ["py/media_routes.py", env],
     ["py/model_download.py", env],
     ["py/training_routes.py", env],
     ["__init__.py", net],

@@ -43,6 +43,7 @@ import { isLocalComfy, READ_MS, signInToCivitai, signInWindow } from "./lib/civi
 import { createMediaHold } from "./lib/media-hold.js";
 import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
+import { sanitizeRichText } from "./lib/rich-text.js";
 
 // `label` is a GETTER: this array is built at module scope, which runs at IMPORT time —
 // before setup() awaits loadCatalog() — so a plain value would freeze the English fallback
@@ -1680,7 +1681,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         const desc = el("div", "cmcp-cv-detail");
         desc.style.cssText = "font-size:calc(var(--cmcp-fs, 0.8125rem) * 0.96);margin-top:.5rem";
         // CivitAI descriptions are HTML — sanitize and render directly.
-        desc.innerHTML = ctx.DOMPurify.sanitize(version.descriptionHtml || detail.descriptionHtml || "");
+        desc.innerHTML = sanitizeRichText(ctx.DOMPurify, version.descriptionHtml || detail.descriptionHtml || "");
         detailBody.appendChild(desc);
       }
       // official examples
@@ -2471,7 +2472,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
           }
           say(step = tr("civitai_ui.finish_in_window",
             "Sign in and approve in the CivitAI window. This panel finishes the rest."));
-          if (!remote) return;
+          // Also at localhost: through a tunnel or Docker, ComfyUI can still be elsewhere.
           const other = el("details");
           other.append(el("summary", null, tr("civitai_ui.window_shows_error", "The window shows an error")),
             el("div", "cmcp-cv-lb-muted", tr("civitai_ui.paste_instead", "Copy its full address and paste it here.")));

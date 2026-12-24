@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import types
@@ -37,6 +38,8 @@ GRAPH = '{"nodes": [], "links": []}'
 NEW_GRAPH = '{"nodes": [], "links": [], "version": 1}'
 MODEL = {"url": "https://1.1.1.1/a.safetensors", "folder": "loras", "filename": "a.safetensors"}
 
+OWNER_SETTINGS = ("COMFYUI_MCP_MODEL_DOWNLOAD", "COMFYUI_MCP_MEDIA_TRASH")
+
 # A caller on another computer, through a proxy on this one.
 FAR = {"Host": "comfy.example", "X-Forwarded-For": REMOTE}
 FOREIGN = (
@@ -51,7 +54,28 @@ FOREIGN = (
 OPEN = {
     ("GET", "/version"): "the installed version and what this caller may use",
     ("GET", "/status"): "whether an agent runs; paths on this computer only for this computer",
-    ("GET", "/civitai/oauth/status"): "says signed out to a caller that may not use the session",
+}
+
+# Routes that answer a program on another computer, each with its reason: comfyui-mcp
+# may run on another computer than ComfyUI. Every other route needs the page this
+# ComfyUI serves, or a program on this computer.
+SHARED = {
+    **OPEN,
+    ("GET", "/bridge_url"): "comfyui-mcp reads the local address; the tunnel is left out",
+    ("POST", "/advertise_bridge"): "comfyui-mcp says where it is; the browser checks the signature",
+    ("GET", "/apps"): "comfyui-mcp's app tools",
+    ("POST", "/apps"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}"): "comfyui-mcp's app tools",
+    ("POST", "/apps/{id}/run"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}/runs/{prompt_id}"): "comfyui-mcp's app tools",
+    ("GET", "/civitai/media"): "public CivitAI pictures",
+    ("GET", "/media/list"): "comfyui-mcp's media tools",
+    ("POST", "/media/trash"): "only when the owner allows it",
+    ("POST", "/media/restore"): "only when the owner allows it",
+    ("POST", "/models/download"): "only when the owner allows model downloads",
+    ("GET", "/models/download/{id}"): "only when the owner allows model downloads",
+    ("POST", "/models/download/{id}/cancel"): "only when the owner allows model downloads",
+    ("GET", "/models/downloads"): "only when the owner allows model downloads",
 }
 
 # A request for each route that gets past its input check, and the answer our own page
@@ -147,8 +171,9 @@ class _Routes(_Case):
         self.launcher = TestServer(app)
         await self.launcher.start_server()
         self.addAsyncCleanup(self.launcher.close)
-        # The owner of this ComfyUI allows model downloads, so those routes are reached too.
-        os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = "1"
+        # The owner of this ComfyUI allows all this, so those routes are reached too.
+        for name in OWNER_SETTINGS:
+            os.environ[name] = "1"
         await self.ask("GET", "/version")  # loads the last module of the pack
         self.page = {"Origin": self.own, "Sec-Fetch-Site": "same-origin"}
         self.fresh_files()
@@ -263,7 +288,7 @@ class EveryRoute(_Routes):
         self.addCleanup(linked.stop)
         self.assertIn("marker-link", (await self.send(await self.prepare(("GET", "/version")), self.page))[1])
         for allowed in ("", "1"):
-            os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = allowed
+            os.environ.update(dict.fromkeys(OWNER_SETTINGS, allowed))
             for route in self.routes():
                 for headers in (FAR, FOREIGN[0]):
                     with self.subTest(route=route, headers=headers, allowed=allowed):
@@ -271,6 +296,117 @@ class EveryRoute(_Routes):
                         for private in (self.base, _REPO):
                             self.assertNotIn(json.dumps(private)[1:-1], text)
                         self.assertNotIn("marker-", text)
+
+    async def test_another_computer_gets_an_answer_only_where_listed(self):
+        """information-disclosure, unauthenticated-side-effect"""
+        for route in self.routes():
+            with self.subTest(route=route):
+                request = await self.prepare(route)
+                before = self.state()
+                status, _ = await self.send(request, FAR)
+                if route in SHARED:
+                    self.assertNotEqual(status, 403)
+                else:
+                    self.assertEqual(status, 403)
+                    for was, now in zip(before, self.state()):
+                        self.assertEqual(now, was)
+
+    async def test_no_caller_chooses_which_site_is_contacted(self):
+        """server-side-request-forgery"""
+        for host in ("example.com", "127.0.0.1", "169.254.169.254", "huggingface.co.example.com"):
+            for headers in (self.page, FAR):
+                await self.prepare(("POST", "/models/download"))
+                sent = {**MODEL, "url": "https://{}/a.safetensors".format(host)}
+                self.refused.clear()
+                status, reply = await self.ask("POST", "/models/download", sent, headers)
+                self.assertEqual((status, reply["code"]), (400, "host_not_allowed"), host)
+                self.assertEqual(self.refused, [])  # not even looked up
+
+    async def test_the_owners_settings_are_off_by_default(self):
+        """unauthenticated-side-effect"""
+        os.environ.update(dict.fromkeys(OWNER_SETTINGS, ""))
+        far_page = {"Host": "comfy.example", "Origin": "http://comfy.example", "X-Forwarded-For": REMOTE}
+        for route, why in {**SHARED, ("POST", "/media/empty-trash"): "owner"}.items():
+            if "owner" not in why:
+                continue
+            for headers in (FAR, far_page):
+                with self.subTest(route=route, headers=headers):
+                    request = await self.prepare(route)
+                    before = self.state()
+                    status, _ = await self.send(request, headers)
+                    if headers is far_page and route[1] in ("/media/trash", "/media/restore"):
+                        self.assertEqual(status, 200)  # the Media view works from any computer
+                        continue
+                    self.assertEqual(status, 403)
+                    for was, now in zip(before, self.state()):
+                        self.assertEqual(now, was)
+
+    async def test_the_security_page_lists_every_route_with_its_check(self):
+        """SECURITY.md is for people who review the package, so it must match the code."""
+        with open(os.path.join(_REPO, "SECURITY.md"), encoding="utf-8") as page:
+            rows = [line.split("|") for line in page if re.match(r"\| `(GET|POST|PUT|DELETE) /", line)]
+        listed = {}
+        for row in rows:
+            for method, path in re.findall(r"`(GET|POST|PUT|DELETE) (/[^`]*)`", row[1]):
+                self.assertNotIn((method, path), listed)
+                listed[method, path] = row[2].strip()
+        self.assertEqual(sorted(listed), self.routes())
+        owners = {route for route, why in SHARED.items() if "owner" in why} | {("POST", "/media/empty-trash")}
+        for route, check in listed.items():
+            with self.subTest(route=route):
+                if route in OPEN:
+                    self.assertEqual(check, "none")
+                elif route in owners:
+                    self.assertEqual(check, "owner setting")
+                elif route in SHARED:
+                    self.assertEqual(check, "page")
+                else:
+                    here = route[1].startswith("/launcher/")
+                    self.assertIn(check, ("this computer only",) if here else ("private", "ComfyUI's page only"))
+
+    async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
+        """information-disclosure"""
+        proxy = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
+        tokens = {"access": "marker-a", "refresh": "marker-r", "exp": 9e12}
+        with patch.object(proxy, "_load_tokens", lambda: tokens):
+            _, text = await self.send(("GET", "/civitai/oauth/status", None), self.page)
+            self.assertTrue(json.loads(text)["signed_in"], text)
+            for headers in (FAR, *FOREIGN):
+                for route in self.routes():
+                    _, text = await self.send(await self.prepare(route), headers)
+                    self.assertNotIn('"signed_in": true', text, route)
+                    self.assertNotIn("marker-", text, route)
+
+    async def test_the_log_names_no_private_address_or_file(self):
+        """information-disclosure: ComfyUI serves its log to every caller."""
+        lines = []
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                lines.append(record.getMessage())
+
+        keep = Keep(level=logging.DEBUG)
+        root = logging.getLogger()
+        level = root.level
+        root.addHandler(keep)
+        root.setLevel(logging.DEBUG)
+        logging.disable(logging.NOTSET)
+        self.addCleanup(root.setLevel, level)
+        self.addCleanup(root.removeHandler, keep)
+        tunnel = {"url": "wss://marker-tunnel.example/?token=marker-token", "sig": "a" * 64}
+        with patch.object(self.pack, "_log", lines.append):
+            status, text = await self.send(("POST", "/advertise_bridge", tunnel), FAR)
+            self.assertEqual(status, 200, text)
+            for route in self.routes():
+                await self.send(await self.prepare(route), self.page)
+            # A download ends after its answer.
+            for _ in range(200):
+                await asyncio.sleep(0)
+        self.assertTrue([line for line in lines if "bridge advertised" in line])
+        self.assertTrue([line for line in lines if "model download" in line])
+        for line in lines:
+            self.assertNotIn("marker-", line)
+            self.assertNotIn(self.base, line)
 
     async def test_a_file_error_never_puts_its_path_in_an_answer(self):
         """information-disclosure"""
@@ -307,9 +443,8 @@ class StartCommand(_Case):
                             params={"comfyui_url": given} if where == "query" else {},
                         )
                         answer = await resp.json()
-                        # Its own field may repeat the address, and only the address.
-                        self.assertIn(answer.pop("comfyui_url", given), (given, self.pack._detect_comfyui_url()))
                         self.assertNotIn("marker", json.dumps(answer))
+                        self.assertNotIn("other.example", json.dumps(answer))
 
 
 def shipped_python():

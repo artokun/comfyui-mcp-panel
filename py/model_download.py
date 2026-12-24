@@ -27,6 +27,8 @@ so every rule below is a refusal by default:
   * POSTs must declare ``Content-Type: application/json`` and must not come from
     a foreign browser origin. Together those stop a web page the user merely
     visits from driving the route (the same gate ComfyUI-Manager uses).
+  * Only from the model sites in ``_MODEL_HOSTS``, and redirects only to those and
+    their download servers (``_DOWNLOAD_SERVERS``).
   * https only, on every hop; every hop must resolve to public addresses only,
     and the connection itself is pinned to an address that passed that check.
   * Only non-pickle weight formats (``_ALLOWED_EXTENSIONS``): a pickle checkpoint
@@ -113,6 +115,31 @@ _BASE_HEADERS = {
     # file itself, which they do not when the host compresses the body.
     "Accept-Encoding": "identity",
 }
+
+# Where a download may start, also with "www." in front: Hugging Face and the mirror our
+# docs name, CivitAI, GitHub releases and ModelScope.
+_MODEL_HOSTS = (
+    "huggingface.co",
+    "hf.co",
+    "hf-mirror.com",
+    "civitai.com",
+    "civitai.red",
+    "github.com",
+    "modelscope.cn",
+    "modelscope.ai",
+)
+_MODEL_SITES = "Hugging Face, CivitAI, GitHub releases and ModelScope"
+# Where those sites send a download on to. A leading dot stands for every subdomain.
+# CivitAI's storage is checked by civitai_proxy, which has its exact name.
+_DOWNLOAD_SERVERS = (
+    ".hf.co",
+    ".huggingface.co",
+    ".civitai.com",
+    ".modelscope.cn",
+    ".modelscope.ai",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
 
 _OPT_IN_ENV = "COMFYUI_MCP_MODEL_DOWNLOAD"
 _MAX_GB_ENV = "COMFYUI_MCP_MODEL_DOWNLOAD_MAX_GB"
@@ -208,7 +235,7 @@ def _request_is_local(request):
     return not any(headers.get(name) for name in _FORWARDING_HEADERS)
 
 
-def _access(request):
+def _access(request, same_machine):
     """``None`` when this caller may use the routes, else ``(code, message)``."""
     mode = _opt_in_mode()
     if mode == "on":
@@ -219,7 +246,7 @@ def _access(request):
             "Server-side model downloads are switched off on this ComfyUI "
             "({}=0).".format(_OPT_IN_ENV),
         )
-    if _request_is_local(request):
+    if _request_is_local(request) and same_machine(request):
         return None
     return (
         "opt_in_required",
@@ -227,24 +254,25 @@ def _access(request):
         "straight from the machine ComfyUI runs on. To allow them, set {}=1 in "
         "the environment ComfyUI starts with, then restart ComfyUI. Anyone who "
         "can reach this ComfyUI will then be able to make it download model "
-        "files ({}; https only) into its models folders.".format(
-            _OPT_IN_ENV, ", ".join(_ALLOWED_EXTENSIONS)
+        "files ({}; from {}) into its models folders.".format(
+            _OPT_IN_ENV, ", ".join(_ALLOWED_EXTENSIONS), _MODEL_SITES
         ),
     )
 
 
-def capability(request):
+def capability(request, same_machine=_request_is_local):
     """What this pack can do for THIS caller, for the version/status routes."""
     body = {
         "api": API_VERSION,
         "enabled": True,
         "extensions": list(_ALLOWED_EXTENSIONS),
         "schemes": list(_ALLOWED_SCHEMES),
+        "hosts": [prefix + host for host in _MODEL_HOSTS for prefix in ("", "www.")],
         "auth_headers": list(_ALLOWED_REQUEST_HEADERS),
         "max_bytes": _max_bytes(),
         "resume": True,
     }
-    denied = _access(request)
+    denied = _access(request, same_machine)
     if denied is not None:
         body["enabled"] = False
         body["reason"] = denied[0]
@@ -329,6 +357,36 @@ def _check_url(url, what="url"):
     return parts
 
 
+def _is_model_host(host):
+    host = (host or "").lower()
+    return (host[4:] if host.startswith("www.") else host) in _MODEL_HOSTS
+
+
+def _is_download_server(host):
+    host = (host or "").lower()
+    if any(host.endswith(s) if s.startswith(".") else host == s for s in _DOWNLOAD_SERVERS):
+        return True
+    return host.startswith(_ssrf._R2_DELIVERY_PREFIX) and host.endswith(_ssrf._R2_DELIVERY_SUFFIX)
+
+
+def _check_host(parts, redirected=False):
+    """Refuse a hop that isn't one of the known sites or their servers."""
+    host = parts.hostname
+    if parts.port in (None, 443) and (_is_model_host(host) or (redirected and _is_download_server(host))):
+        return
+    raise _Refusal(
+        400,
+        "host_not_allowed",
+        "This ComfyUI downloads models only from {sites}, and {what} '{host}'. Tell the user: "
+        "they can download the file themselves and put it into ComfyUI's models folder, on the "
+        "computer ComfyUI runs on, or install it with ComfyUI-Manager.".format(
+            sites=_MODEL_SITES,
+            what="this link was sent on to" if redirected else "this link goes to",
+            host=host if parts.port in (None, 443) else "{}:{}".format(host, parts.port),
+        ),
+    )
+
+
 async def _host_is_public(host):
     """Every address ``host`` resolves to is public. A seam of its own so the
     route tests can admit their loopback mock server."""
@@ -344,7 +402,7 @@ def _validate_spec(spec):
     if not isinstance(spec, dict):
         raise _Refusal(400, "bad_request", "the request body must be a JSON object")
     url = spec.get("url")
-    _check_url(url)
+    _check_host(_check_url(url))
 
     folder = spec.get("folder")
     if not _safe_segment(folder):
@@ -754,7 +812,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
                         "another site's page",
                     )
                 )
-        denied = _access(request)
+        denied = _access(request, same_machine)
         if denied is not None:
             return _error(_Refusal(403, denied[0], denied[1]))
         if mutating and request.content_type != "application/json":
@@ -905,6 +963,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
             start_over = False
             for _hop in range(_MAX_REDIRECTS + 1):
                 parts = _check_url(url, "a redirect target" if url != url0 else "url")
+                _check_host(parts, redirected=url != url0)
                 if not await _host_is_public(parts.hostname):
                     raise _Refusal(
                         400,
@@ -964,7 +1023,8 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
                 await _fetch(job, session)
             _finish(job, "done")
             _log.info(
-                "model download finished: %s (%d bytes)", job["_dest"], job["downloaded"]
+                "model download finished: %s/%s (%d bytes)",
+                job["folder"], job["filename"], job["downloaded"],
             )
         except asyncio.CancelledError:
             if job["_discard"]:
@@ -980,8 +1040,9 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
             # never logged: a signed link carries its credential in it.
             expected = isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError, OSError))
             _log.warning(
-                "model download failed for %s: %s",
-                job["_dest"],
+                "model download failed for %s/%s: %s",
+                job["folder"],
+                job["filename"],
                 type(error).__name__,
                 exc_info=not expected,
             )

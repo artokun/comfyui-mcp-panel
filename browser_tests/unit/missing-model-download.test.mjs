@@ -23,15 +23,16 @@ const CAP = {
   enabled: true,
   extensions: [".safetensors", ".sft", ".gguf"],
   schemes: ["https"],
+  hosts: ["huggingface.co", "civitai.com"],
 };
 const VAE = {
   name: "wan_vae.safetensors",
-  url: "https://example.com/repo/resolve/main/vae/wan_vae.safetensors",
+  url: "https://huggingface.co/a/repo/resolve/main/vae/wan_vae.safetensors",
   directory: "vae",
 };
 const LORA = {
   name: "speed.safetensors",
-  url: "https://example.com/repo/resolve/main/loras/speed.safetensors",
+  url: "https://huggingface.co/a/repo/resolve/main/loras/speed.safetensors",
   directory: "loras",
 };
 
@@ -112,6 +113,8 @@ test("declines — so the browser keeps the click — whatever the route would r
   assert.equal(reason({ ...VAE, url: "http://example.com/wan_vae.safetensors" }), "scheme");
   assert.equal(reason({ ...VAE, url: "https://user:pw@example.com/wan_vae.safetensors" }), "bad_url");
   assert.equal(reason({ ...VAE, url: "not a url" }), "bad_url");
+  assert.equal(reason({ ...VAE, url: "https://example.com/wan_vae.safetensors" }), "host");
+  assert.equal(reason({ ...VAE, url: "https://huggingface.co:8443/wan_vae.safetensors" }), "host");
   assert.equal(reason({ ...VAE, name: "model.ckpt" }), "extension");
   assert.equal(reason({ ...VAE, name: "../wan_vae.safetensors" }), "bad_name");
   assert.equal(reason({ ...VAE, name: ".hidden.safetensors" }), "bad_name");
@@ -162,7 +165,7 @@ test("'Download all' runs at most maxActive at once and finishes every model", a
   });
   const models = ["a", "b", "c", "d", "e"].map((n) => ({
     name: `${n}.safetensors`,
-    url: `https://example.com/${n}.safetensors`,
+    url: `https://huggingface.co/a/${n}.safetensors`,
     directory: "loras",
   }));
   for (const model of models) assert.equal(queue.enqueue(model, bodyFor(model)), true);

@@ -242,7 +242,7 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
 
     @routes.get("/comfyui_mcp_panel/training/file")
     async def _training_file(request):
-        refused = _refused(request, cross_origin_denial)
+        refused = _refused(request, private_denial or cross_origin_denial)
         if refused is not None:
             return refused
         raw = (request.query.get("path") or "").strip()
@@ -258,7 +258,7 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
 
     @routes.get("/comfyui_mcp_panel/training/list-outputs")
     async def _list_outputs(request):
-        refused = _refused(request, cross_origin_denial)
+        refused = _refused(request, private_denial or cross_origin_denial)
         if refused is not None:
             return refused
         try:

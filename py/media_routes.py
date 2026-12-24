@@ -34,6 +34,9 @@ endpoint on a server with no authentication of its own:
   * POSTs must declare ``Content-Type: application/json`` and must not come
     from a foreign browser origin (the pack's own same-origin check, passed in
     by the root module).
+  * Another computer needs the owner's leave: a program there for trash and
+    restore, and this page there for empty-trash (``COMFYUI_MCP_MEDIA_TRASH=1`` in
+    ComfyUI's environment). From this page, trash and restore work anywhere.
   * A batch is capped at ``_MAX_BATCH`` files and every file gets its own
     result (moved / missing / refused + reason), so one bad entry never hides
     what happened to the rest.
@@ -624,13 +627,47 @@ def _abs_variants(root, abs_real):
 # --- routes ------------------------------------------------------------------
 
 
-def register(routes, web, cross_origin_denial=None):
+_OPT_IN_ENV = "COMFYUI_MCP_MEDIA_TRASH"
+
+
+def _owner_allows():
+    return (os.environ.get(_OPT_IN_ENV) or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _opt_in_refusal(what):
+    return _Refusal(
+        403,
+        "opt_in_required",
+        "{what} To allow it, set {env}=1 in the environment ComfyUI starts with and restart "
+        "ComfyUI. On a pod, add it to the pod's environment variables. With Docker, start the "
+        "container with -e {env}=1. Everyone who can reach this ComfyUI can do it "
+        "then.".format(what=what, env=_OPT_IN_ENV),
+    )
+
+
+# comfyui-mcp hands the first one to the agent, so it says what to tell the user. The
+# Media view shows the second one.
+_AGENT_REFUSAL = (
+    "Nothing was moved: this ComfyUI doesn't let an agent on another computer use the trash. "
+    "Tell the user this: they can move and restore files themselves in the panel's Media view."
+)
+_EMPTY_REFUSAL = (
+    "Nothing was deleted: this ComfyUI doesn't let another computer empty the trash. It works in "
+    "a browser on ComfyUI's own computer, unless ComfyUI runs in Docker."
+)
+
+
+def register(routes, web, cross_origin_denial=None, private_denial=None, same_machine=None):
     """Register the Media Manager routes on ``PromptServer.instance.routes``.
 
-    ``cross_origin_denial`` is the pack's own same-origin check (a callable
-    taking the request and returning None or a reason); the root module passes
-    it in.
+    The root module passes in the pack's own checks. The two denials take the
+    request and return None or a reason; ``private_denial`` also refuses a program
+    on another computer. ``same_machine`` says whether the caller runs on this
+    computer. Without the last two, every caller needs the owner's setting.
     """
+
+    def _needs_setting(allowed):
+        return not allowed and not _owner_allows()
 
     def _error(refusal):
         return web.json_response(
@@ -748,9 +785,15 @@ def register(routes, web, cross_origin_denial=None):
             headers={"Cache-Control": "no-store"},
         )
 
+    def _move_gate(request):
+        refused = _gate(request, mutating=True)
+        if refused is None and _needs_setting(private_denial is not None and private_denial(request) is None):
+            refused = _error(_opt_in_refusal(_AGENT_REFUSAL))
+        return refused
+
     @routes.post("/comfyui_mcp_panel/media/trash")
     async def _trash(request):
-        refused = _gate(request, mutating=True)
+        refused = _move_gate(request)
         if refused is not None:
             return refused
         try:
@@ -780,7 +823,7 @@ def register(routes, web, cross_origin_denial=None):
 
     @routes.post("/comfyui_mcp_panel/media/restore")
     async def _restore(request):
-        refused = _gate(request, mutating=True)
+        refused = _move_gate(request)
         if refused is not None:
             return refused
         try:
@@ -813,6 +856,8 @@ def register(routes, web, cross_origin_denial=None):
                     "emptying the trash is only available from the Media Manager in the ComfyUI page",
                 )
             )
+        if _needs_setting(same_machine is not None and same_machine(request)):
+            return _error(_opt_in_refusal(_EMPTY_REFUSAL))
         try:
             body = await _json_body(request)
             items = _items(body, required=False)

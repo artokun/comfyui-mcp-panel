@@ -87,6 +87,7 @@ import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.j
 import { preferTextSymbols } from "./lib/chat-symbols.js";
 import { marked } from "./vendor/marked.esm.js";
 import DOMPurify from "./vendor/purify.es.js";
+import { addRichTextRules, sanitizeRichText } from "./lib/rich-text.js";
 import qrcodegen from "./vendor/qrcode.esm.js";
 import { computeLayout } from "./lib/layout-engine.js";
 import { missingAssetScanMayBeStale, missingAssetScopeNote } from "./lib/missing-asset-scope.js";
@@ -34475,12 +34476,9 @@ marked.setOptions({ gfm: true, breaks: true });
 // + rel makes them open in a new context (the desktop routes that to the default
 // browser); a delegated click handler (wireExternalLinks) is the belt-and-braces
 // that intercepts the click and opens externally even if _blank is ignored.
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName === "A") {
-    node.setAttribute("target", "_blank");
-    node.setAttribute("rel", "noopener noreferrer nofollow");
-  }
-});
+// The same rules keep the text from loading anything from another address by itself
+// (lib/rich-text.js).
+addRichTextRules(DOMPurify, window.location.href);
 
 /** Open a URL outside the panel frame — never navigate the app/webview itself.
  *  Prefers a desktop external-open bridge if present, else a new browser tab.
@@ -34653,7 +34651,7 @@ function decorateCode(el) {
  *  agent output can never inject script/handlers into the panel. Links are
  *  forced external via the DOMPurify hook above + wireExternalLinks on the feed. */
 function renderRichText(el, text) {
-  el.innerHTML = DOMPurify.sanitize(marked.parse(String(text)));
+  el.innerHTML = sanitizeRichText(DOMPurify, marked.parse(String(text)));
   decorateCode(el);
 }
 
@@ -46029,7 +46027,7 @@ function buildPanel() {
         const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+          body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds() }),
         });
         const data = await res.json().catch(() => ({}));
         if (myGen !== connectGen) return; // a newer user connect took over
@@ -46102,7 +46100,7 @@ function buildPanel() {
         const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ backend: selectedBackend, force: true, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+          body: JSON.stringify({ backend: selectedBackend, force: true, stall_seconds: stallSettingSeconds() }),
         });
         const data = await res.json().catch(() => ({}));
         // A newer user-initiated connect superseded us → let it drive.
@@ -46640,7 +46638,7 @@ function buildPanel() {
       const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+        body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds() }),
       });
       const data = await res.json().catch(() => ({}));
       // A newer connect (e.g. a backend switch) superseded this one while the POST

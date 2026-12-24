@@ -48,6 +48,7 @@ standing allow-list entry for these files.
 |---|---|---|
 | `__init__.py` | 10 | 1 |
 | `py/apps_routes.py` | 1 | 0 |
+| `py/media_routes.py` | 1 | 0 |
 | `py/model_download.py` | 2 | 0 |
 | `py/training_routes.py` | 2 | 0 |
 

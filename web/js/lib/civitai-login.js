@@ -179,6 +179,7 @@ export async function signInToCivitai(api, popup, {
       return reply.status !== 422;
     };
     onStarted?.(redeem, { automatic: !!catcher });
+    // For a plain window. signInWindow() is a wrapper: its load() cuts the real link.
     popup.opener = null;
     popup.location.replace(target.href);
     const deadline = now() + (remote ? REMOTE_LOGIN_MS : LOGIN_MS);

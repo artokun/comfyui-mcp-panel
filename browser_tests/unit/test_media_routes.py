@@ -78,7 +78,15 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patch.stop)
 
         routes = web.RouteTableDef()
-        mr.register(routes, web, cross_origin_denial=_evil_denial)
+        self.local = True  # whether the caller runs on ComfyUI's computer
+        os.environ.pop(mr._OPT_IN_ENV, None)
+        mr.register(
+            routes,
+            web,
+            cross_origin_denial=_evil_denial,
+            private_denial=lambda request: None if self.local or request.headers.get("Origin") else "elsewhere",
+            same_machine=lambda _request: self.local,
+        )
         app = web.Application()
         app.add_routes(routes)
         self.client = TestClient(TestServer(app))
@@ -359,6 +367,49 @@ class Gates(_RouteCase):
         self.assertEqual(body["counts"], {"deleted": 1})
         self.assertEqual((await self.listing(dir="trash"))["items"], [])
         self.assertEqual(os.listdir(os.path.join(self.fp.out, mr.TRASH_DIR)), [])
+
+    def assert_names_the_setting(self, resp, body):
+        self.assertEqual((resp.status, body["ok"], body["code"]), (403, False, "opt_in_required"))
+        for words in (mr._OPT_IN_ENV + "=1", "restart ComfyUI", "pod's environment variables", "Docker"):
+            self.assertIn(words, body["error"])
+
+    async def test_an_agent_on_another_computer_needs_the_owners_setting(self):
+        path = os.path.join(self.fp.out, "a.png")
+        _write(path)
+        self.local = False
+        for value in (None, "0", "no"):
+            with mock.patch.dict(os.environ, {} if value is None else {mr._OPT_IN_ENV: value}):
+                for body in ({"items": ["a.png"]}, {"items": ["a.png"], "dry_run": True}):
+                    resp, reply = await self.post("trash", body)
+                    self.assert_names_the_setting(resp, reply)
+                    self.assertIn("Tell the user", reply["error"])
+        self.assertTrue(os.path.exists(path))
+        # The page works from there, both ways.
+        _, body = await self.post("trash", {"items": ["a.png"]}, headers=SAME_ORIGIN)
+        trashed = [body["results"][0]["trash_id"]]
+        self.assert_names_the_setting(*await self.post("restore", {"items": trashed}))
+        _, body = await self.post("restore", {"items": trashed}, headers=SAME_ORIGIN)
+        self.assertEqual(body["counts"], {"restored": 1})
+        with mock.patch.dict(os.environ, {mr._OPT_IN_ENV: "1"}):
+            _, body = await self.post("trash", {"items": ["a.png"]})
+            self.assertEqual(body["counts"], {"moved": 1})
+            _, body = await self.post("restore", {"items": [body["results"][0]["trash_id"]]})
+            self.assertEqual(body["counts"], {"restored": 1})
+
+    async def test_emptying_from_another_computer_needs_the_owners_setting(self):
+        _write(os.path.join(self.fp.out, "a.png"))
+        await self.post("trash", {"items": ["a.png"]})
+        self.local = False
+        resp, body = await self.post("empty-trash", {}, headers=SAME_ORIGIN)
+        self.assert_names_the_setting(resp, body)
+        self.assertNotIn("Tell the user", body["error"])
+        self.assertEqual(len((await self.listing(dir="trash"))["items"]), 1)
+        with mock.patch.dict(os.environ, {mr._OPT_IN_ENV: "1"}):
+            # The setting never opens it to a program.
+            resp, body = await self.post("empty-trash", {})
+            self.assertEqual((resp.status, body["code"]), (403, "ui_only"))
+            _, body = await self.post("empty-trash", {}, headers=SAME_ORIGIN)
+            self.assertEqual(body["counts"], {"deleted": 1})
 
 
 class AssetsCleanup(unittest.TestCase):

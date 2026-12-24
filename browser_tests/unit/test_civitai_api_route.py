@@ -15,6 +15,7 @@ Run (needs aiohttp, i.e. ComfyUI's interpreter):
 """
 
 import os
+import re
 import sys
 import unittest
 
@@ -293,6 +294,24 @@ class BrowserHeaderFilter(unittest.TestCase):
                     "https://auth.civitai.com/api/auth/oauth/token",
                     "https://civitai.red:9999/api/v1/images", "https://civitai.red/"):
             self.assertFalse(cp._host_ok(url), url)
+
+    def test_only_what_the_panel_asks_for_is_proxied(self):
+        for path in ("v1/models/12", "v1/models?limit=1", "v1/creators?query=a",
+                     "trpc/leaderboard.getLeaderboard?input=%7B%7D", "trpc/reaction.toggle"):
+            self.assertTrue(cp._host_ok("https://civitai.red/api/" + path), path)
+        for path in ("", "v1/me", "v1/models/", "v1/models/12/x", "v1/models/a",
+                     "v1/models/../me", "v1/models/%2e%2e/me", "v1/images/../me", "trpc/user.getSettings",
+                     "trpc/image.getInfinite,user.getSettings", "download/models/1"):
+            self.assertFalse(cp._host_ok("https://civitai.red/api/" + path), path)
+
+    def test_every_address_in_the_civitai_view_is_allowed(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(root, "web", "js", "cmcp-civitai.js"), encoding="utf-8") as handle:
+            found = set(re.findall(r"\$\{API\}(/[A-Za-z0-9_./-]+)", handle.read()))
+        self.assertGreater(len(found), 8)
+        for path in found:
+            path += "1" if path.endswith("/") else ""
+            self.assertTrue(cp._host_ok("https://civitai.red/api" + path), path)
 
 
 class SearchWithSession(unittest.IsolatedAsyncioTestCase):
