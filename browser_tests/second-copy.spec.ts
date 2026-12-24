@@ -16,7 +16,7 @@ for (const second of [true, false]) {
     // The page loads what the list names, so the second copy has to answer something.
     await page.route('**/extensions/another-panel/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
     await panel.goto()
-    const message = page.locator('.p-toast').getByText('more than one copy of this panel')
+    const message = page.getByText('more than one copy of this panel')
     if (second) {
       await expect(message).toContainText(`Keep custom_nodes/${own}. Move custom_nodes/another-panel out of`, { timeout: 15_000 })
     } else {
