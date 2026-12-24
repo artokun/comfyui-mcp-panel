@@ -302,6 +302,7 @@
       "try_again": "تلاش دوباره",
       "unlike_on_civitai": "برداشتن پسند در CivitAI",
       "videos": "ویدیوها",
+      "window_closed": "پنجرهٔ CivitAI پیش از باز شدن CivitAI در آن بسته شد.",
       "workflow_loaded_one": "گردش‌کار روی بوم بارگذاری شد — {count} گره. با Ctrl+Z برمی‌گردد.",
       "workflow_loaded_other": "گردش‌کار روی بوم بارگذاری شد — {count} گره. با Ctrl+Z برمی‌گردد.",
       "workflow_saved_to_your_machine": "گردش‌کار روی دستگاه شما ذخیره شد.",

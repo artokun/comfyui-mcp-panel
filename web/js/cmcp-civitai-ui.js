@@ -39,7 +39,7 @@ import { coerceMessageText } from "./lib/chat-serialize.js";
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
 import { readLiveCivitaiPane } from "./lib/pane-read.js";
-import { isLocalComfy, signInToCivitai, signInWindow } from "./lib/civitai-login.js";
+import { isLocalComfy, READ_MS, signInToCivitai, signInWindow } from "./lib/civitai-login.js";
 import { createMediaHold } from "./lib/media-hold.js";
 import { prepareCivitaiShare } from "./lib/civitai-share.js";
 import { savedTokenOutcome } from "./lib/civitai-saved-token-file.js";
@@ -2167,7 +2167,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       accountChannel = new BroadcastChannel("comfyui-mcp.civitai.account");
       accountChannel.onmessage = () => {
         if (!isOpen) return;
-        setSignedIn(false, "remote");
+        // Not while signing in here: it would close that sheet without a word.
+        if (!_loginController) setSignedIn(false, "remote");
         void refreshAuth();
       };
     } catch { /* Browser storage isolation can disable BroadcastChannel. */ }
@@ -2205,7 +2206,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     const request = ++statusRequest;
     try {
       const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/status", {
-        signal: AbortSignal.timeout(12000), cache: "no-store",
+        signal: AbortSignal.timeout(READ_MS), cache: "no-store",
       });
       const signedIn = r.ok ? (await r.json()).signed_in : undefined;
       if (isOpen && request === statusRequest && typeof signedIn === "boolean") setSignedIn(signedIn);
@@ -2250,7 +2251,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     _accountOpening = true;
     // A slow ComfyUI must not make this button look dead: go on with what is known.
     const read = refreshAuth();
-    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 400))]);
     _accountOpening = false;
     if (!isOpen) return;
     if (state.signedIn) {
@@ -2329,15 +2330,17 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       // two need not share a verb in every language.
       const out = el("button", "cmcp-btn", tr("civitai_ui.sign_out", "Sign out"));
       out.addEventListener("click", async () => {
+        out.disabled = true;
         try {
           const r = await ctx.api.fetchApi("/comfyui_mcp_panel/civitai/oauth/logout", {
-            method: "POST", signal: AbortSignal.timeout(12000),
+            method: "POST", signal: AbortSignal.timeout(READ_MS),
           });
           if (!r.ok) throw new Error();
           if (!isOpen || epoch !== authEpoch) return;
           setSignedIn(false, "local");
           toast(tr("civitai_ui.signed_out_of_civitai", "Signed out of CivitAI."));
         } catch {
+          out.disabled = false;
           toast(tr("civitai_ui.sign_out_failed", "Could not confirm sign-out. Check the local ComfyUI connection and try again."));
         }
       });
@@ -2351,10 +2354,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     const endLogin = () => { _loginController = null; _showLogin = null; media.release(); };
     // The sheet shows how the sign-in is going, so dismissing it cancels.
     const sheet = openSubModal(tr("civitai_ui.civitai_account", "CivitAI account"), () => {
-      open = false;
+      if (!state.signedIn) open = false; // or a late account answer closed it, see below
       if (controller && _loginController === controller) endLogin();
       controller?.abort();
-    });
+    }, () => !!_loginController); // a click into ComfyUI must not cancel it by accident
     // The answer came after all, and the account is signed in already.
     void read.then(() => {
       if (isOpen && open && !_loginController && state.signedIn) { sheet.close(); void accountFlow(); }
@@ -2406,6 +2409,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       }
       if (result.reason === "unreachable") {
         return tr("civitai_ui.comfyui_not_reached", "ComfyUI could not be reached. Check that it is still running.");
+      }
+      if (result.reason === "window_closed") {
+        return tr("civitai_ui.window_closed", "The CivitAI window was closed before CivitAI opened in it.");
       }
       if (result.reason === "no_answer") {
         return tr("civitai_ui.comfyui_no_answer", "ComfyUI did not answer within 4 minutes.");
@@ -2503,8 +2509,8 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   // openSubModal + toast now live in the shared cmcp-modal.js (the Apps tab reuses
   // them). This wrapper threads Civitai's own `_subModals` tracker so the stacked
   // close-sweep + Escape gating stay byte-identical; `toast` is imported directly.
-  function openSubModal(title, onClose) {
-    return openSubModalBase(title, onClose, _subModals);
+  function openSubModal(title, onClose, keep) {
+    return openSubModalBase(title, onClose, _subModals, keep);
   }
 
   // ── agent-driven handle ────────────────────────────────────────────────

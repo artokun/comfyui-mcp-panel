@@ -310,6 +310,7 @@
       "try_again": "Réessayer",
       "unlike_on_civitai": "Ne plus aimer sur CivitAI",
       "videos": "Vidéos",
+      "window_closed": "La fenêtre CivitAI a été fermée avant que CivitAI ne s’y ouvre.",
       "workflow_loaded_many": "Workflow chargé sur le canevas — {count} nœuds. Ctrl+Z annule.",
       "workflow_loaded_one": "Workflow chargé sur le canevas — {count} nœud. Ctrl+Z annule.",
       "workflow_loaded_other": "Workflow chargé sur le canevas — {count} nœuds. Ctrl+Z annule.",

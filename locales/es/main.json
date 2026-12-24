@@ -310,6 +310,7 @@
       "try_again": "Intentar de nuevo",
       "unlike_on_civitai": "Quitar el “me gusta” en CivitAI",
       "videos": "Videos",
+      "window_closed": "La ventana de CivitAI se cerró antes de que CivitAI se abriera en ella.",
       "workflow_loaded_many": "Flujo de trabajo cargado en el lienzo — {count} nodos. Ctrl+Z lo deshace.",
       "workflow_loaded_one": "Flujo de trabajo cargado en el lienzo — {count} nodo. Ctrl+Z lo deshace.",
       "workflow_loaded_other": "Flujo de trabajo cargado en el lienzo — {count} nodos. Ctrl+Z lo deshace.",

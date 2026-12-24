@@ -9,7 +9,7 @@ const LOGIN_MS = 240000;
 const REMOTE_LOGIN_MS = 600000;
 // A busy ComfyUI can take half a minute to answer. That is slow, not failed.
 const START_MS = 240000;
-const READ_MS = 60000;
+export const READ_MS = 60000;
 const SLOW_MS = 3000;
 // ComfyUI keeps one attempt, and a new start ends the running one. So a start that
 // was given up on must have been answered before the next one is sent.
@@ -60,9 +60,11 @@ export function signInWindow(text) {
       const color = (name, fallback) => look.getPropertyValue(name).trim() || fallback;
       doc.body.style.cssText = "margin:0;min-height:100vh;display:grid;place-items:center;" +
         "font:16px system-ui,sans-serif;text-align:center";
-      doc.body.style.background = color("--p-surface-900", "#18181b");
-      doc.body.style.color = color("--p-text-color", "#fafafa");
+      // ComfyUI's own palette: the panel's tokens are not defined on <html>.
+      doc.body.style.background = color("--comfy-menu-bg", "#18181b");
+      doc.body.style.color = color("--fg-color", "#fafafa");
       const line = doc.createElement("p");
+      line.dir = "auto";
       line.setAttribute("role", "status");
       line.textContent = text;
       doc.body.append(line);
@@ -80,7 +82,11 @@ export function signInWindow(text) {
       if (href) return;
       try { win.document.querySelector("p").textContent = message; } catch { /* closed */ }
     },
+    // Only until CivitAI loads. Afterwards its pages may be isolated, and then the
+    // browser calls a window closed that is still open.
+    get closed() { return !href && !!win?.closed; },
     location: { replace(url) { href = url; load(); } },
+    // Once CivitAI is in it the browser refuses this. ComfyUI's return page closes it then.
     close() { try { win.close(); } catch { /* already gone */ } },
   };
 }
@@ -94,6 +100,7 @@ export async function signInToCivitai(api, popup, {
   let retired = false;
   let catcher = null;
   let redeem;
+  let watch;
   function retire(id) {
     // The listener has its own expiry even if this browser has disconnected.
     try {
@@ -137,15 +144,20 @@ export async function signInToCivitai(api, popup, {
     }
     const started = lastStart.then(() => (signal.aborted ? null : requestStart()));
     lastStart = started.then(() => {}, () => {});
+    // Closing the window while it still waits for ComfyUI ends the sign-in.
+    const closed = new Promise((resolve) => {
+      watch = setInterval(() => { if (popup.closed) resolve(null); }, 250);
+    });
     let answer;
-    try { answer = await answered(started); }
+    try { answer = await answered(Promise.race([started, closed])); }
     catch (error) {
       return { status: "failed", reason: error?.name === "TimeoutError" ? "no_answer" : "unreachable" };
     }
-    if (signal.aborted) {
+    clearInterval(watch);
+    if (signal.aborted || popup.closed) {
       // ComfyUI may still be about to open this attempt.
       started.then((late) => { if (late?.start?.attempt) retire(encodeURIComponent(late.start.attempt)); }).catch(() => {});
-      return { status: "cancelled" };
+      return signal.aborted ? { status: "cancelled" } : { status: "failed", reason: "window_closed" };
     }
     const { code, start } = answer;
     if (code === 403) return { status: "rejected" };
@@ -192,6 +204,7 @@ export async function signInToCivitai(api, popup, {
   } catch {
     return { status: "failed" };
   } finally {
+    clearInterval(watch);
     signal.removeEventListener("abort", cancel);
     cancel();
     catcher?.stop();

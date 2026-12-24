@@ -294,6 +294,7 @@
       "try_again": "再試一次",
       "unlike_on_civitai": "在 CivitAI 取消讚",
       "videos": "影片",
+      "window_closed": "CivitAI 開啟之前，CivitAI 視窗已被關閉。",
       "workflow_loaded_other": "工作流程已載入畫布 —— 共 {count} 個節點。按 Ctrl+Z 可復原。",
       "workflow_saved_to_your_machine": "工作流程已儲存到你的電腦。",
       "workflows": "工作流程",

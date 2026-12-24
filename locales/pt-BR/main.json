@@ -310,6 +310,7 @@
       "try_again": "Tentar de novo",
       "unlike_on_civitai": "Descurtir no CivitAI",
       "videos": "Vídeos",
+      "window_closed": "A janela do CivitAI foi fechada antes que o CivitAI abrisse nela.",
       "workflow_loaded_many": "Workflow carregado no canvas — {count} nós. Ctrl+Z desfaz.",
       "workflow_loaded_one": "Workflow carregado no canvas — {count} nó. Ctrl+Z desfaz.",
       "workflow_loaded_other": "Workflow carregado no canvas — {count} nós. Ctrl+Z desfaz.",

@@ -334,6 +334,7 @@
       "try_again": "حاول مرة أخرى",
       "unlike_on_civitai": "سحب الإعجاب على CivitAI",
       "videos": "مقاطع الفيديو",
+      "window_closed": "أُغلقت نافذة CivitAI قبل أن يُفتح CivitAI فيها.",
       "workflow_loaded_few": "حُمّل سير العمل على لوحة الرسم — {count} عقد. Ctrl+Z يتراجع عنه.",
       "workflow_loaded_many": "حُمّل سير العمل على لوحة الرسم — {count} عقدةً. Ctrl+Z يتراجع عنه.",
       "workflow_loaded_one": "حُمّل سير العمل على لوحة الرسم — {count} عقدة. Ctrl+Z يتراجع عنه.",

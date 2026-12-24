@@ -24,6 +24,7 @@ class SlowComfy {
   startCode = 200
   signedIn = false
   starts = 0
+  statusReads = 0
   cancelled: string[] = []
   waitingMedia = new Set<ServerResponse>()
   servedMedia = 0
@@ -43,10 +44,15 @@ class SlowComfy {
       return json({ attempt, authorize_url: authorizeUrl }, this.startMs, this.startCode)
     }
     if (url.pathname.endsWith('/civitai/oauth/status')) {
+      this.statusReads++
       return json({ signed_in: this.signedIn, pending: !this.signedIn, refreshable: true }, this.statusMs)
     }
     if (url.pathname.endsWith('/civitai/oauth/cancel')) {
       this.cancelled.push(url.searchParams.get('attempt')!)
+      return json({ ok: true })
+    }
+    if (url.pathname.endsWith('/civitai/oauth/logout')) {
+      this.signedIn = false
       return json({ ok: true })
     }
     if (url.pathname.endsWith('/civitai/media')) {
@@ -117,7 +123,7 @@ async function openSheet(page: Page, context: BrowserContext, panel: PanelPage, 
   let visits = 0
   await context.route('https://auth.civitai.com/**', (route) => {
     visits++
-    return route.fulfill({ contentType: 'text/html', body: '<title>CivitAI fixture</title>' })
+    return route.fulfill({ contentType: 'text/html', body: '<title>CivitAI fixture</title><p>CivitAI fixture</p>' })
   })
   await panel.goto()
   await panel.setBridgeUrl(bridge.url)
@@ -232,4 +238,98 @@ test('a failed sign-in keeps its reason in the view, and Try again works', async
   await expect(page.getByText('Signed in to CivitAI.', { exact: true })).toBeVisible({ timeout: 10_000 })
   expect(visits()).toBe(1)
   expect(comfy.starts).toBe(2)
+})
+
+test('a fast ComfyUI: one press, and signing in again after signing out', async ({
+  page, context, panel, mockBridge, comfy
+}) => {
+  comfy.mediaStuck = false
+  const { go, visits } = await openSheet(page, context, panel, mockBridge, comfy)
+  for (const round of [1, 2]) {
+    if (round === 2) {
+      await press(page)
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+      await expect(page.getByText('Signed out of CivitAI.', { exact: true })).toBeVisible()
+      await press(page)
+    }
+    const opened = page.waitForEvent('popup')
+    await go.click()
+    const popup = await opened
+    await expect(popup.getByText('CivitAI fixture')).toBeVisible()
+    // CivitAI's page gets no way back to ComfyUI's, and hears nothing about it.
+    expect(await popup.evaluate(() => window.opener)).toBeNull()
+    await expect(page.getByText(/This panel finishes the rest/)).toBeVisible()
+    await expect(page.getByText('ComfyUI is still answering…')).toHaveCount(0)
+    comfy.signedIn = true
+    await expect(page.getByText('Signed in to CivitAI.', { exact: true })).toBeVisible()
+    await popup.close() // ComfyUI's return page does this
+    await expect(page.getByRole('button', { name: 'Show the CivitAI window' })).toHaveCount(0)
+    expect(visits()).toBe(round)
+    expect(comfy.starts).toBe(round)
+  }
+  expect(comfy.cancelled).toEqual([])
+})
+
+test('closing the waiting window ends the sign-in and says so', async ({ page, context, panel, mockBridge, comfy }) => {
+  const { go, visits } = await openSheet(page, context, panel, mockBridge, comfy)
+  comfy.startMs = 4_000
+  let opened = page.waitForEvent('popup')
+  await go.click()
+  await (await opened).close()
+  await expect(page.getByText('The CivitAI window was closed before CivitAI opened in it.')).toBeVisible({ timeout: 2_000 })
+  comfy.mediaStuck = false
+  await expect.poll(() => comfy.cancelled, { timeout: 8_000 }).toEqual(['attempt-1'])
+  comfy.startMs = 0
+  opened = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await opened
+  await expect.poll(visits).toBe(1)
+  comfy.signedIn = true
+  await expect(page.getByText('Signed in to CivitAI.', { exact: true })).toBeVisible()
+})
+
+test('a CivitAI window closed by hand opens the same sign-in again', async ({
+  page, context, panel, mockBridge, comfy
+}) => {
+  const { go, visits } = await openSheet(page, context, panel, mockBridge, comfy)
+  let opened = page.waitForEvent('popup')
+  await go.click()
+  const first = await opened
+  await expect.poll(visits).toBe(1)
+  await first.close()
+  const show = page.getByRole('button', { name: 'Show the CivitAI window' })
+  opened = page.waitForEvent('popup')
+  await show.click()
+  const popup = await opened
+  await expect.poll(visits).toBe(2)
+  await expect(popup.getByText('CivitAI fixture')).toBeVisible()
+  expect(await popup.evaluate(() => window.opener)).toBeNull()
+  comfy.signedIn = true
+  await expect(page.getByText('Signed in to CivitAI.', { exact: true })).toBeVisible()
+  expect(comfy.starts).toBe(1)
+  expect(comfy.cancelled).toEqual([])
+})
+
+test('a click beside the sheet does not cancel a running sign-in', async ({ page, context, panel, mockBridge, comfy }) => {
+  const { go, visits } = await openSheet(page, context, panel, mockBridge, comfy)
+  await go.click()
+  await expect.poll(visits).toBe(1)
+  await page.mouse.click(5, 5)
+  await expect(page.getByRole('button', { name: 'Show the CivitAI window' })).toBeVisible()
+  comfy.signedIn = true
+  await expect(page.getByText('Signed in to CivitAI.', { exact: true })).toBeVisible()
+  expect(comfy.cancelled).toEqual([])
+})
+
+test('an account check that takes 14 s still counts', async ({ page, context, panel, mockBridge, comfy }) => {
+  comfy.mediaStuck = false
+  await openSheet(page, context, panel, mockBridge, comfy)
+  // The sheet is open already when ComfyUI says that the account is signed in.
+  await page.locator('.cmcp-cv-overlay').last().locator('.cmcp-cv-iconbtn').first().click()
+  comfy.statusMs = 14_000
+  comfy.signedIn = true
+  await press(page)
+  await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toBeVisible({ timeout: 2_000 })
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible({ timeout: 16_000 })
+  expect(comfy.starts).toBe(0)
 })

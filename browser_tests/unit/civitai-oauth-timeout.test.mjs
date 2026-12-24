@@ -230,9 +230,28 @@ test("a failure names its reason", async () => {
   assert.equal((await fixture({ status: () => Response.json({ pending: false }) }).run()).reason, "ended");
 });
 
-test("the window's link to this page is cut before CivitAI loads in it", async () => {
-  const { popup, run } = fixture({ status: () => Response.json({ signed_in: true }) });
-  popup.location.replace = (url) => { popup.url = url; popup.openerAtLoad = popup.opener; };
-  await run();
-  assert.equal(popup.openerAtLoad, null);
+test("every window loses its link to this page before CivitAI loads in it", async (t) => {
+  const { signInWindow } = await import("../../web/js/lib/civitai-login.js");
+  const loads = [];
+  let cut = true;
+  const open = () => {
+    let opener = {};
+    return {
+      closed: false, focus() {},
+      get opener() { return opener; },
+      set opener(value) { if (!cut) throw new Error("refused"); opener = value; },
+      location: { replace(url) { loads.push([url, opener]); } },
+    };
+  };
+  globalThis.window = { open };
+  t.after(() => { delete globalThis.window; });
+  const popup = signInWindow("Opening");
+  assert.equal(popup.open(), true);
+  assert.deepEqual(loads, []);
+  popup.location.replace(authorize);
+  popup.show(); // the same sign-in in a new window
+  assert.deepEqual(loads, [[authorize, null], [authorize, null]]);
+  cut = false; // a link that cannot be cut means no CivitAI
+  popup.show();
+  assert.equal(loads.length, 2);
 });

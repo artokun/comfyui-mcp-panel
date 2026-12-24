@@ -327,6 +327,7 @@
       "unlike_on_civitai": "Unlike on CivitAI",
       "upscalers": "Upscalers",
       "videos": "Videos",
+      "window_closed": "The CivitAI window was closed before CivitAI opened in it.",
       "window_shows_error": "The window shows an error",
       "workflow_loaded_one": "Workflow loaded onto the canvas — {count} node. Ctrl+Z undoes it.",
       "workflow_loaded_other": "Workflow loaded onto the canvas — {count} nodes. Ctrl+Z undoes it.",

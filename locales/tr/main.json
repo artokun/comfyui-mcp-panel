@@ -302,6 +302,7 @@
       "try_again": "Tekrar dene",
       "unlike_on_civitai": "CivitAI'de beğeniyi geri al",
       "videos": "Videolar",
+      "window_closed": "CivitAI penceresi, CivitAI içinde açılmadan önce kapatıldı.",
       "workflow_loaded_one": "İş akışı tuvale yüklendi — {count} düğüm. Ctrl+Z ile geri alınır.",
       "workflow_loaded_other": "İş akışı tuvale yüklendi — {count} düğüm. Ctrl+Z ile geri alınır.",
       "workflow_saved_to_your_machine": "İş akışı makinenize kaydedildi.",

@@ -318,6 +318,7 @@
       "try_again": "Повторить",
       "unlike_on_civitai": "Убрать лайк на CivitAI",
       "videos": "Видео",
+      "window_closed": "Окно CivitAI было закрыто до того, как в нём открылся CivitAI.",
       "workflow_loaded_few": "Воркфлоу загружен на холст — {count} узла. Ctrl+Z отменит.",
       "workflow_loaded_many": "Воркфлоу загружен на холст — {count} узлов. Ctrl+Z отменит.",
       "workflow_loaded_one": "Воркфлоу загружен на холст — {count} узел. Ctrl+Z отменит.",

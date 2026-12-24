@@ -294,6 +294,7 @@
       "try_again": "다시 시도",
       "unlike_on_civitai": "CivitAI에서 좋아요 취소",
       "videos": "동영상",
+      "window_closed": "CivitAI가 열리기 전에 CivitAI 창이 닫혔습니다.",
       "workflow_loaded_other": "워크플로우를 캔버스에 불러왔습니다 — 노드 {count}개. Ctrl+Z로 되돌릴 수 있습니다.",
       "workflow_saved_to_your_machine": "워크플로우를 컴퓨터에 저장했습니다.",
       "workflows": "워크플로우",

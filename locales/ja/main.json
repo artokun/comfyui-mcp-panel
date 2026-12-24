@@ -294,6 +294,7 @@
       "try_again": "再試行",
       "unlike_on_civitai": "CivitAI のいいねを取り消す",
       "videos": "動画",
+      "window_closed": "CivitAI が開く前に CivitAI のウィンドウが閉じられました。",
       "workflow_loaded_other": "ワークフローをキャンバスに読み込みました — ノード {count} 個。Ctrl+Z で取り消せます。",
       "workflow_saved_to_your_machine": "ワークフローをお使いのマシンに保存しました。",
       "workflows": "ワークフロー",
