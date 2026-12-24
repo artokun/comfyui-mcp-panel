@@ -56,7 +56,10 @@ for (const [where, base] of [['this computer', HERE], ['a pod', POD]] as const) 
         foreign.push({ url: route.request().url(), headers: await route.request().allHeaders() })
         await route.fulfill({ contentType: 'text/html', body: '<title>foreign</title>' })
       })
-      if (base === POD) await asPod(page)
+      if (base === POD) {
+        await asPod(page)
+        await context.grantPermissions(['local-network-access']) // else Chrome asks before it dials
+      }
       await page.route('**/comfyui_mcp_panel/civitai/media*', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
       await panel.goto()
       await panel.setBridgeUrl(mockBridge.url)
