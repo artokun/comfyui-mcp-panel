@@ -46227,7 +46227,7 @@ function buildPanel() {
       statusRunning: status?.running,
       currentUrl: client.currentUrl(),
     });
-    if (!next) return;
+    if (!next || pinnedUrl()) return; // typed meanwhile
     client.setUrl(next, { persist: false });
     // On https the address can carry the session's token, so it stays out of the field.
     if (location.protocol !== "https:") urlInput.value = lastAutoUrl = next;
@@ -46604,6 +46604,7 @@ function buildPanel() {
           const status = await readOrchestratorStatus();
           if (myGen !== connectGen) return;
           const plan = connectEntryPlan({
+            pinnedUrl: pinnedUrl(), // typed meanwhile
             advertisedLocalUrl: advertised.local,
             statusRunning: status?.running === true,
             statusBridgeUrl: status?.bridge_url,
