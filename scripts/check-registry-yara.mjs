@@ -58,6 +58,14 @@ export const RULES = [
   // The registry's rule for reading or changing environment variables. It hasn't published
   // its pattern names for this pack, so these ids are ours.
   { id: "env", rule: "python_environment_manipulation", re: /os\s*\.\s*(?:environ\s*\.\s*get\s*\(|environ\s*\[|getenv\s*\(|putenv\s*\()/ },
+  // Starting a program or installing a package. Not a pattern the registry has published:
+  // it covers the ways that Bandit doesn't report, such as asyncio's. No file is accepted
+  // for it. The pack never starts a process; an install goes through ComfyUI-Manager.
+  {
+    id: "process",
+    rule: "process_start",
+    re: /asyncio\s*\.\s*create_subprocess_(?:exec|shell)\s*\(|\bsubprocess\s*\.\s*\w+\s*\(|\bimport\s+(?:subprocess|pty|multiprocessing|runpy|pip)\b|\bfrom\s+(?:subprocess|pty|multiprocessing|runpy|pip)\b|\bos\s*\.\s*(?:system|popen|startfile|fork|forkpty|exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?)\s*\(/,
+  },
 ];
 
 // The matches we accept, by exact file, call and number of calls. The registry's rule

@@ -275,6 +275,21 @@ test("opening a socket is a match in both spellings, and Python never takes thes
   }
 });
 
+test("starting a program or installing a package is a match in every spelling", () => {
+  for (const text of [
+    "import subprocess", "from subprocess import Popen", "import pty", "import multiprocessing", "from pip import main",
+    "subprocess.Popen(a)", "asyncio.create_subprocess_exec(a)", "asyncio.create_subprocess_shell(a)",
+    "os.system(a)", "os.popen(a)", "os.execvp(a, b)", "os.spawnl(a, b)", "os.posix_spawn(a, b, c)", "os.startfile(a)",
+  ]) {
+    const { findings } = flags([{ file: "x.py", text: `${text}\n` }]);
+    assert.deepEqual(findings.map((f) => f.rule), ["process"], text);
+    assert.equal(unexpectedMatches(scanArchive([{ file: "x.py", text }])).length > 0, true, text);
+  }
+  for (const text of ["# import subprocess", "x = 'subprocess.run(a)'", "os.path.join(a)", "asyncio.create_task(a)", "from .pipeline import a"]) {
+    assert.equal(flags([{ file: "x.py", text: `${text}\n` }]).findings.length, 0, text);
+  }
+});
+
 test("two rules in one file are both counted", () => {
   const exceptions = [{ file: "a.py", calls: { "os.getenv(": 1 } }, { file: "a.py", calls: { "aiohttp.ClientSession": 1 } }];
   const both = 'v = os.getenv("A")\n' + HTTP;

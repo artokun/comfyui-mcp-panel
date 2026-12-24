@@ -246,6 +246,18 @@ jobs:
       - name: Python compile check (__init__.py)
         run: python -m py_compile __init__.py
 
+      # The publish starts beside CI and doesn't wait for it, so the route tests run here
+      # too: what they check is behaviour that the registry has flagged.
+      - name: Route and registry flag tests (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python -m unittest browser_tests.unit.test_provider_auth browser_tests.unit.test_provider_cli
+          for t in registry_flags route_callers model_download_route civitai_proxy civitai_oauth civitai_api_route \
+                   civitai_download_route civitai_media_route training_routes media_bytes media_routes workflow_recovery; do
+            python "browser_tests/unit/test_$t.py"
+          done
+          python -m unittest browser_tests.unit.test_launcher_proxy browser_tests.unit.test_bridge_identity browser_tests.unit.test_bridge_advertise_log browser_tests.unit.test_local_comfyui_path browser_tests.unit.test_apps_routes
+
       # CI parses EVERY Python file and runs Bandit; this job compiled only
       # __init__.py, which does not parse the modules it imports. So a syntax error or
       # an eval() in shipped py/apps_routes.py passed here and was rejected by CI —
