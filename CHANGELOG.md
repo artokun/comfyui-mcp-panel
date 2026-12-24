@@ -16,6 +16,12 @@ All notable changes to this project are documented here. This project adheres to
 - The README says which panel version to choose in ComfyUI Manager. (#2475)
 - If ComfyUI runs in Docker and its folder has the same path outside the container, set `COMFYUI_PATH` for comfyui-mcp.
 - After a model download to a ComfyUI on another computer, the agent shows the path inside the models folder instead of the full path.
+- **Connect** uses ComfyUI's own launcher only in a browser on ComfyUI's computer. From another computer, or through a proxy, it opens the ComfyUI MCP app on the computer you're using.
+- An agent on another computer can move files to the trash or restore them only if you set `COMFYUI_MCP_MEDIA_TRASH=1` where ComfyUI starts. In the panel's Media view both still work from any computer, but emptying the trash from another computer needs the setting too.
+- For a pod or Docker, that means: an agent on the pod itself can still move and restore files. For an agent on your own computer, and to empty the trash in your browser, add `COMFYUI_MCP_MEDIA_TRASH=1` to the pod's environment variables, or start the container with `-e COMFYUI_MCP_MEDIA_TRASH=1`.
+- Model downloads through the panel come from Hugging Face (and hf-mirror.com), CivitAI, GitHub releases and ModelScope. For other links, download the file yourself or use ComfyUI-Manager.
+- The panel keeps up to 500 saved apps, 24 MB each and 1 GB together.
+- Pictures and videos from other sites in an agent's reply appear as links; results from ComfyUI and CivitAI pictures are still shown.
 
 ### Fixed
 - **Go back** now asks first after any edit you made since the agent's turn. Before, it removed moves, sizes, colors, collapsed nodes, groups, pins, node properties, typed seeds and connections at the edge of a subgraph without asking. After a run it also asks when it can't be sure that ComfyUI rolled a seed itself.
