@@ -103,6 +103,12 @@ export const EXCEPTIONS = [
     reason: "Reads COMFYUI_MCP_APPS_DIR, the folder for saved apps. Nothing is changed.",
   },
   {
+    file: "py/media_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 1 },
+    reason: "Reads whether another computer may change the trash. Nothing is changed.",
+  },
+  {
     file: "py/model_download.py",
     rule: "python_environment_manipulation",
     calls: { "os.environ.get(": 2 },

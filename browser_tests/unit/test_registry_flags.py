@@ -38,6 +38,8 @@ GRAPH = '{"nodes": [], "links": []}'
 NEW_GRAPH = '{"nodes": [], "links": [], "version": 1}'
 MODEL = {"url": "https://1.1.1.1/a.safetensors", "folder": "loras", "filename": "a.safetensors"}
 
+OWNER_SETTINGS = ("COMFYUI_MCP_MODEL_DOWNLOAD", "COMFYUI_MCP_MEDIA_TRASH")
+
 # A caller on another computer, through a proxy on this one.
 FAR = {"Host": "comfy.example", "X-Forwarded-For": REMOTE}
 FOREIGN = (
@@ -68,8 +70,8 @@ SHARED = {
     ("GET", "/apps/{id}/runs/{prompt_id}"): "comfyui-mcp's app tools",
     ("GET", "/civitai/media"): "public CivitAI pictures",
     ("GET", "/media/list"): "comfyui-mcp's media tools",
-    ("POST", "/media/trash"): "comfyui-mcp's media tools; can be restored",
-    ("POST", "/media/restore"): "comfyui-mcp's media tools",
+    ("POST", "/media/trash"): "only when the owner allows it",
+    ("POST", "/media/restore"): "only when the owner allows it",
     ("POST", "/models/download"): "only when the owner allows model downloads",
     ("GET", "/models/download/{id}"): "only when the owner allows model downloads",
     ("POST", "/models/download/{id}/cancel"): "only when the owner allows model downloads",
@@ -169,8 +171,9 @@ class _Routes(_Case):
         self.launcher = TestServer(app)
         await self.launcher.start_server()
         self.addAsyncCleanup(self.launcher.close)
-        # The owner of this ComfyUI allows model downloads, so those routes are reached too.
-        os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = "1"
+        # The owner of this ComfyUI allows all this, so those routes are reached too.
+        for name in OWNER_SETTINGS:
+            os.environ[name] = "1"
         await self.ask("GET", "/version")  # loads the last module of the pack
         self.page = {"Origin": self.own, "Sec-Fetch-Site": "same-origin"}
         self.fresh_files()
@@ -280,7 +283,7 @@ class EveryRoute(_Routes):
     async def test_no_answer_gives_another_computer_or_site_a_full_path(self):
         """information-disclosure"""
         for allowed in ("", "1"):
-            os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = allowed
+            os.environ.update(dict.fromkeys(OWNER_SETTINGS, allowed))
             for route in self.routes():
                 for headers in (FAR, FOREIGN[0]):
                     with self.subTest(route=route, headers=headers, allowed=allowed):
@@ -302,6 +305,25 @@ class EveryRoute(_Routes):
                     for was, now in zip(before, self.state()):
                         self.assertEqual(now, was)
 
+    async def test_the_owners_settings_are_off_by_default(self):
+        """unauthenticated-side-effect"""
+        os.environ.update(dict.fromkeys(OWNER_SETTINGS, ""))
+        far_page = {"Host": "comfy.example", "Origin": "http://comfy.example", "X-Forwarded-For": REMOTE}
+        for route, why in {**SHARED, ("POST", "/media/empty-trash"): "owner"}.items():
+            if "owner" not in why:
+                continue
+            for headers in (FAR, far_page):
+                with self.subTest(route=route, headers=headers):
+                    request = await self.prepare(route)
+                    before = self.state()
+                    status, _ = await self.send(request, headers)
+                    if headers is far_page and route[1] in ("/media/trash", "/media/restore"):
+                        self.assertEqual(status, 200)  # the Media view works from any computer
+                        continue
+                    self.assertEqual(status, 403)
+                    for was, now in zip(before, self.state()):
+                        self.assertEqual(now, was)
+
     async def test_the_security_page_lists_every_route_with_its_check(self):
         """SECURITY.md is for people who review the package, so it must match the code."""
         with open(os.path.join(_REPO, "SECURITY.md"), encoding="utf-8") as page:
@@ -312,11 +334,12 @@ class EveryRoute(_Routes):
                 self.assertNotIn((method, path), listed)
                 listed[method, path] = row[2].strip()
         self.assertEqual(sorted(listed), self.routes())
+        owners = {route for route, why in SHARED.items() if "owner" in why} | {("POST", "/media/empty-trash")}
         for route, check in listed.items():
             with self.subTest(route=route):
                 if route in OPEN:
                     self.assertEqual(check, "none")
-                elif route[1].startswith("/models/"):
+                elif route in owners:
                     self.assertEqual(check, "owner setting")
                 elif route in SHARED:
                     self.assertEqual(check, "page")

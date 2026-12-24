@@ -56,7 +56,7 @@ class _UserManager:
 
 # What a developer's own setup may point the pack at.
 _OWN_SETTINGS = ("COMFYUI_MCP_BRIDGE_PORT", "COMFYUI_MCP_APPS_DIR", "COMFYUI_MCP_TRAINING_DIR",
-                 "COMFYUI_MCP_DATA_DIR", "COMFYUI_PATH", "COMFYUI_URL")
+                 "COMFYUI_MCP_DATA_DIR", "COMFYUI_MCP_MEDIA_TRASH", "COMFYUI_PATH", "COMFYUI_URL")
 
 
 def _load_pack(routes, base):

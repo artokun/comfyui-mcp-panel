@@ -1435,7 +1435,13 @@ def _register_routes():
     try:
         from .py import media_routes
 
-        media_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
+        media_routes.register(
+            routes,
+            web,
+            cross_origin_denial=_cross_origin_denial,
+            private_denial=_private_denial,
+            same_machine=_same_machine,
+        )
     except Exception as _e:  # pragma: no cover - never block panel load
         media_routes = None
         _log("media routes not registered: {}".format(_e))

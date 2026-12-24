@@ -208,7 +208,7 @@ jobs:
       #   web/changelog.json                   two old release notes
       #   __init__.py, py/apps_routes.py, py/model_download.py   environment reads and requests
       #   py/civitai_proxy.py                  requests to CivitAI
-      #   py/training_routes.py                environment reads
+      #   py/media_routes.py, py/training_routes.py   environment reads
       # Anything else stops the publish. See the same step in ci.yml.
       - name: Security scan (Comfy Registry parity — network rules)
         run: node scripts/check-registry-yara.mjs
