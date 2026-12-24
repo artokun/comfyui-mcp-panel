@@ -118,12 +118,15 @@ import {
 } from "./lib/run-completion-persistence.js";
 import {
   arbitratePanelCopy,
+  folderName,
+  installDirFromBundleUrl,
+  otherPanelFolders,
   countExtensionsNamed,
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
   PANEL_EXTENSION_NAME,
 } from "./lib/duplicate-panel-guard.js";
-import { reacquireComfyApi, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
+import { reacquireComfyApi, resolveComfyApi, resolveComfyApp, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
 import { looksLikeApiWorkflow, apiWorkflowPayload, apiLoadShortfall, apiLoadNote } from "./lib/api-workflow-load.js";
 import { sanitizeNodeAuxId, sanitizeNodesAuxId } from "./lib/aux-id-sanitize.js";
 import {
@@ -50223,4 +50226,37 @@ function registerExtensionWhenReady(tries = 0) {
   }
 }
 
+/** Two copies of the panel in custom_nodes: name the one to take out. Changes nothing.
+ *  Not in the chat, because the older copy can be the one that ComfyUI started. */
+async function warnAboutSecondCopy() {
+  try {
+    let comfyApp;
+    let toast;
+    for (let i = 0; i < 60 && !toast?.add; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      comfyApp = resolveComfyApp(globalThis);
+      toast = comfyApp?.extensionManager?.toast;
+    }
+    if (!toast?.add) return;
+    const response = await resolveComfyApi(globalThis, comfyApp).fetchApi("/extensions");
+    const others = otherPanelFolders(await response.json(), import.meta.url);
+    if (!others.length) return;
+    await applyPanelLocale();
+    if (!panelCopyArbitration.active()) return; // a newer copy says it
+    toast.add({
+      severity: "warn",
+      summary: "ComfyUI-MCP",
+      detail: tr("panel.second_copy",
+        "ComfyUI loads more than one copy of this panel. Keep custom_nodes/{own}. Move {other} out of the custom_nodes folder, whether it is a folder or a link, then restart ComfyUI.",
+        {
+          own: folderName(installDirFromBundleUrl(import.meta.url)),
+          other: others.map((folder) => `custom_nodes/${folder}`).join(", "),
+        }),
+    }); // no `life`: it stays until the person closes it
+  } catch {
+    // Only a hint. The panel works without it.
+  }
+}
+
 registerExtensionWhenReady();
+void warnAboutSecondCopy();

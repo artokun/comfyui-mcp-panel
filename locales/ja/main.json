@@ -784,6 +784,7 @@
       "search_chats": "チャットを検索…",
       "search_models_across_connected_providers": "接続中のプロバイダー全体からモデルを検索…",
       "search_models_across_connected_providers_2": "接続中のプロバイダー全体からモデルを検索",
+      "second_copy": "ComfyUI がこのパネルを複数読み込んでいます。 custom_nodes/{own} は残してください。 {other} を (フォルダーでもリンクでも) custom_nodes フォルダーの外に移動し、ComfyUI を再起動してください。",
       "secret_request": "シークレットの要求",
       "see_thinking": "思考を見る",
       "send": "送信",

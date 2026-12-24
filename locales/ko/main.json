@@ -784,6 +784,7 @@
       "search_chats": "대화 검색…",
       "search_models_across_connected_providers": "연결된 제공자 전체에서 모델 검색…",
       "search_models_across_connected_providers_2": "연결된 제공자 전체에서 모델 검색",
+      "second_copy": "ComfyUI가 이 패널을 두 개 이상 불러오고 있습니다. custom_nodes/{own}은(는) 그대로 두세요. {other}을(를) 폴더든 링크든 custom_nodes 폴더 밖으로 옮긴 다음 ComfyUI를 다시 시작하세요.",
       "secret_request": "비밀 값 요청",
       "see_thinking": "생각 과정 보기",
       "send": "보내기",
