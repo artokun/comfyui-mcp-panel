@@ -194,6 +194,39 @@ class StatusPath(_Case):
         self.assertEqual((status, body["comfyui_path"]), (200, ""))
         self.assertNotIn(self.base, json.dumps(body))
 
+    async def test_the_names_of_linked_copies_go_to_our_page_or_a_local_program_only(self):
+        """Everyone else gets exactly the answer of an installation with one copy."""
+        port = self.client.port
+        page = {"Referer": self.own + "/", "Sec-Fetch-Site": "same-origin"}
+        network = {"Host": "192.168.1.9:%d" % port, "Referer": "http://192.168.1.9:%d/" % port}
+        proxied = {"Host": "comfy.example", "Referer": "https://comfy.example/", "X-Forwarded-For": REMOTE}
+        others = (
+            {"Origin": "https://evil.example"},
+            {"Origin": "null"},
+            {"Referer": "https://evil.example/", "Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"Host": "evil.example"},
+            {"X-Forwarded-For": REMOTE},
+        )
+        one_copy = [(await self.ask("GET", "/version", headers=headers)) for headers in others]
+        with self.from_other_computer():
+            one_copy_far = await self.ask("GET", "/version")
+        nodes = os.path.join(self.base, "custom_nodes")
+        os.makedirs(os.path.join(nodes, "marker-folder"))
+        os.symlink(os.path.join(nodes, "marker-folder"), os.path.join(nodes, "marker-link"), target_is_directory=True)
+        versions = sys.modules[self.pack.__name__ + ".py.pack_version"]
+        real = versions.linked_copies
+        with patch.object(versions, "linked_copies", lambda: real(os.path.join(nodes, "marker-link"))):
+            for headers in ({}, page, network, proxied):
+                status, body = await self.ask("GET", "/version", headers=headers)
+                self.assertEqual((status, body.get("linked_copies")), (200, {"marker-link": "marker-folder"}), headers)
+            for headers, before in zip(others, one_copy):
+                self.assertEqual(await self.ask("GET", "/version", headers=headers), before, headers)
+            with self.from_other_computer():
+                self.assertEqual(await self.ask("GET", "/version"), one_copy_far)
+                _, body = await self.ask("GET", "/version", headers=network)
+                self.assertEqual(body.get("linked_copies"), {"marker-link": "marker-folder"})
+
     async def test_a_login_in_comfyui_url_is_not_shown(self):
         for given, shown in (
             ("http://me:secret@host:8188/x", "http://host:8188/x"),

@@ -1516,15 +1516,17 @@ def _register_routes():
         except Exception:
             version = None
         body = {"version": version}
-        # Only with two copies of the panel, one of them a link to the other.
-        try:
-            from .py.pack_version import linked_copies
+        # Only with two copies of the panel, one of them a link to the other. These are
+        # folder names, so they go to our own page or a program on this computer only.
+        if _private_denial(_request) is None:
+            try:
+                from .py.pack_version import linked_copies
 
-            links = linked_copies()
-        except Exception:
-            links = None
-        if links:
-            body["linked_copies"] = links
+                links = linked_copies()
+            except Exception:
+                links = None
+            if links:
+                body["linked_copies"] = links
         # Capabilities ride on the version probe: it is the cheap, uncached route
         # a client already asks "what is installed here?", and the answer is
         # per-caller (a remote caller sees enabled:false until the operator opts in).

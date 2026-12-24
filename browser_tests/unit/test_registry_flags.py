@@ -256,7 +256,12 @@ class EveryRoute(_Routes):
                         self.assertEqual(now, was)
 
     async def test_no_answer_gives_another_computer_or_site_a_full_path(self):
-        """information-disclosure"""
+        """information-disclosure. The folder names of two linked copies count as well."""
+        versions = sys.modules[self.pack.__name__ + ".py.pack_version"]
+        linked = patch.object(versions, "linked_copies", lambda: {"marker-link": "marker-folder"})
+        linked.start()
+        self.addCleanup(linked.stop)
+        self.assertIn("marker-link", (await self.send(await self.prepare(("GET", "/version")), self.page))[1])
         for allowed in ("", "1"):
             os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = allowed
             for route in self.routes():
@@ -265,6 +270,7 @@ class EveryRoute(_Routes):
                         _, text = await self.send(await self.prepare(route), headers)
                         for private in (self.base, _REPO):
                             self.assertNotIn(json.dumps(private)[1:-1], text)
+                        self.assertNotIn("marker-", text)
 
     async def test_a_file_error_never_puts_its_path_in_an_answer(self):
         """information-disclosure"""
