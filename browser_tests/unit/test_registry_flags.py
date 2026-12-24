@@ -344,7 +344,8 @@ class EveryRoute(_Routes):
                 elif route in SHARED:
                     self.assertEqual(check, "page")
                 else:
-                    self.assertIn(check, ("private", "ComfyUI's page only"))
+                    here = route[1].startswith("/launcher/")
+                    self.assertIn(check, ("this computer only",) if here else ("private", "ComfyUI's page only"))
 
     async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
         """information-disclosure"""

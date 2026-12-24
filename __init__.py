@@ -328,16 +328,19 @@ def _cross_origin_denial(request):
 
 
 # A reverse proxy or tunnel on this machine connects FROM loopback on behalf of
-# somebody else, and these headers are how it says so.
-_FORWARDING_HEADERS = (
-    "X-Forwarded-For",
-    "Forwarded",
-    "X-Real-IP",
-    "X-Forwarded-Host",
-    "X-Forwarded-Proto",
-    "Via",
-    "CF-Connecting-IP",
-)
+# somebody else, and these headers are how it says so. No browser and no agent sends them.
+_FORWARDING_HEADERS = ("forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cdn-loop")
+_FORWARDING_PREFIXES = ("x-forwarded-", "x-original-", "cf-", "tailscale-")
+
+
+def _forwarded(request):
+    """Whether a proxy says, or its protocol shows, that it passed this request on.
+    HTTP/1.0 is what nginx speaks to the server behind it unless told otherwise."""
+    version = getattr(request, "version", None)
+    if isinstance(version, tuple) and tuple(version) < (1, 1):
+        return True
+    names = [str(name).lower() for name in (getattr(request, "headers", None) or {})]
+    return any(name in _FORWARDING_HEADERS or name.startswith(_FORWARDING_PREFIXES) for name in names)
 
 
 def _socket_ip(request, name):
@@ -353,33 +356,50 @@ def _socket_ip(request, name):
     return getattr(ip, "ipv4_mapped", None) or ip
 
 
+def _names_this_computer(url, peer):
+    """Whether the host in ``url`` is this computer, for a connection from ``peer``.
+
+    Over loopback only localhost and loopback addresses are: any other name or address
+    there was dialled on another computer and passed on. Over a network address it is
+    that same address or this computer's name."""
+    from urllib.parse import urlsplit
+
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        if peer.is_loopback:
+            return host == "localhost"
+        name = socket.gethostname().lower()
+        # ".local" is the local network's own naming, never a public domain.
+        return bool(host) and host in (name, name.split(".")[0], name.split(".")[0] + ".local")
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_loopback if peer.is_loopback else ip == peer
+
+
 def _same_machine(request):
     """True only when everything observable says the caller runs on this computer.
 
     Used where the answer is only meaningful, or only safe, on this computer. The
-    peer must be loopback, or have the very address it connected to. No proxy may
-    have forwarded the request. The Host must be localhost, an IP address or this
-    computer's name: a web page that points its own domain at 127.0.0.1 (DNS
-    rebinding) arrives from loopback, but still carries that domain as its Host.
+    peer must be loopback, or have the very address it connected to, and no proxy may
+    have passed the request on. The Host must name this computer, and so must the page
+    a browser says it is on: a proxy often replaces the Host, but not the Origin and
+    Referer. A web page that points its own domain at 127.0.0.1 (DNS rebinding) still
+    carries that domain as its Host.
     This is a best effort, not a login."""
     headers = getattr(request, "headers", None) or {}
-    if any(headers.get(name) for name in _FORWARDING_HEADERS):
-        return False
     peer = _socket_ip(request, "peername")
     if peer is None or not (peer.is_loopback or peer == _socket_ip(request, "sockname")):
         return False
-    try:
-        from urllib.parse import urlsplit
-
-        host = urlsplit("//" + (headers.get("Host") or "")).hostname or ""
-        name = socket.gethostname().lower()
-        # ".local" is the local network's own naming, never a public domain.
-        if host and host in ("localhost", name, name.split(".")[0], name.split(".")[0] + ".local"):
-            return True
-        ipaddress.ip_address(host)
-    except ValueError:
+    if _forwarded(request) or not _names_this_computer("//" + (headers.get("Host") or ""), peer):
         return False
-    return True
+    pages = [headers[name] for name in ("Origin", "Referer") if headers.get(name) is not None]
+    if not pages and headers.get("Sec-Fetch-Site") == "same-origin":
+        return False  # a page that doesn't say where it is
+    return all(_names_this_computer(page, peer) for page in pages)
 
 
 def _private_denial(request):
@@ -1304,25 +1324,34 @@ def _register_launcher_routes(routes, web):
     than merely present in the source. A guard that can only be checked by
     reading the file is a guard that regresses in silence."""
 
-    def _refuse(request, denial):
-        """The 403 body for a refused request, or ``None`` to let it through."""
-        reason = denial(request)
+    def _refuse(request):
+        """The 403 body for a refused request, or ``None`` to let it through.
+
+        The launcher opens a program on this computer, so only a page in a browser on
+        this computer may use it. From any other computer the panel opens the user's
+        own app instead. No program calls these routes."""
+        headers = getattr(request, "headers", None) or {}
+        message = _CROSS_ORIGIN_MESSAGE
+        reason = _cross_origin_denial(request)
         if reason is None:
-            return None
+            if (headers.get("Origin") or headers.get("Referer")) and _same_machine(request):
+                return None
+            reason = "other_computer"
+            message = "The launcher only answers a browser on ComfyUI's own computer."
         return web.json_response(
             {
                 "ok": False,
                 "installed": False,
                 "running": False,
                 "error": reason,
-                "message": _CROSS_ORIGIN_MESSAGE,
+                "message": message,
             },
             status=403,
         )
 
     @routes.get("/comfyui_mcp_panel/launcher/status")
     async def _launcher_status(request):
-        refused = _refuse(request, _private_denial)
+        refused = _refuse(request)
         if refused is not None:
             return refused
         return web.json_response(await _launcher_request("status"))
@@ -1331,11 +1360,7 @@ def _register_launcher_routes(routes, web):
     async def _launcher_start(request):
         # The body is intentionally ignored. The companion owns one fixed command
         # and this route cannot be used to pass executable text or arguments.
-        # The ORIGIN, however, is not ignored: holding the launcher token
-        # server-side makes this route a confused deputy for any page that can
-        # reach it, so a foreign origin is refused before the proxy call, and so
-        # is a program on another computer that declares no origin at all.
-        refused = _refuse(request, _private_denial)
+        refused = _refuse(request)
         if refused is not None:
             return refused
         result = await _launcher_request("start")
@@ -1343,7 +1368,7 @@ def _register_launcher_routes(routes, web):
 
     @routes.post("/comfyui_mcp_panel/launcher/handshake")
     async def _launcher_handshake(request):
-        refused = _refuse(request, _private_denial)
+        refused = _refuse(request)
         if refused is not None:
             return refused
         result = await _launcher_request("handshake")
@@ -1453,7 +1478,7 @@ def _register_routes():
         if model_download is None:
             return None
         try:
-            return model_download.capability(request)
+            return model_download.capability(request, _same_machine)
         except Exception:
             return None
 

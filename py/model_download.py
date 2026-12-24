@@ -208,7 +208,7 @@ def _request_is_local(request):
     return not any(headers.get(name) for name in _FORWARDING_HEADERS)
 
 
-def _access(request):
+def _access(request, same_machine):
     """``None`` when this caller may use the routes, else ``(code, message)``."""
     mode = _opt_in_mode()
     if mode == "on":
@@ -219,7 +219,7 @@ def _access(request):
             "Server-side model downloads are switched off on this ComfyUI "
             "({}=0).".format(_OPT_IN_ENV),
         )
-    if _request_is_local(request):
+    if _request_is_local(request) and same_machine(request):
         return None
     return (
         "opt_in_required",
@@ -233,7 +233,7 @@ def _access(request):
     )
 
 
-def capability(request):
+def capability(request, same_machine=_request_is_local):
     """What this pack can do for THIS caller, for the version/status routes."""
     body = {
         "api": API_VERSION,
@@ -244,7 +244,7 @@ def capability(request):
         "max_bytes": _max_bytes(),
         "resume": True,
     }
-    denied = _access(request)
+    denied = _access(request, same_machine)
     if denied is not None:
         body["enabled"] = False
         body["reason"] = denied[0]
@@ -754,7 +754,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
                         "another site's page",
                     )
                 )
-        denied = _access(request)
+        denied = _access(request, same_machine)
         if denied is not None:
             return _error(_Refusal(403, denied[0], denied[1]))
         if mutating and request.content_type != "application/json":
