@@ -785,6 +785,7 @@
       "search_models_across_connected_providers": "在已連線的供應商中搜尋模型…",
       "search_models_across_connected_providers_2": "在已連線的供應商中搜尋模型",
       "second_copy": "此面板安裝了兩個副本。請保留 custom_nodes/{own}。請關閉 ComfyUI,將 custom_nodes/{other} 重新命名為 {other}.disabled ,然後再次啟動 ComfyUI。",
+      "second_copy_link": "custom_nodes/{own} 和 custom_nodes/{other} 是同一個資料夾,其中一個是指向另一個的連結。請關閉 ComfyUI,只重新命名該連結,在其名稱後加上 .disabled ,然後再次啟動 ComfyUI。",
       "secret_request": "機密資料請求",
       "see_thinking": "查看思考過程",
       "send": "送出",

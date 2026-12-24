@@ -50244,15 +50244,19 @@ async function warnAboutSecondCopy() {
     if (!others.length) return;
     const { linked_copies: links } = await api.fetchApi("/comfyui_mcp_panel/version", { cache: "no-store" })
       .then((response) => response.json()).catch(() => ({}));
-    const { keep, rename } = copyToRename(folderName(installDirFromBundleUrl(import.meta.url)), others, links);
+    const { keep, rename, unsure } = copyToRename(folderName(installDirFromBundleUrl(import.meta.url)), others, links);
     await applyPanelLocale();
     if (!panelCopyArbitration.active()) return; // a newer copy says it
     toast.add({
       severity: "warn",
       summary: "ComfyUI-MCP",
-      detail: tr("panel.second_copy",
-        "Two copies of this panel are installed. Keep custom_nodes/{own}. Close ComfyUI, rename custom_nodes/{other} to {other}.disabled, then start ComfyUI again.",
-        { own: keep, other: rename }),
+      detail: unsure
+        ? tr("panel.second_copy_link",
+          "custom_nodes/{own} and custom_nodes/{other} are the same folder; one is a link to the other. Close ComfyUI, rename only the link by adding .disabled to its name, then start ComfyUI again.",
+          { own: keep, other: rename })
+        : tr("panel.second_copy",
+          "Two copies of this panel are installed. Keep custom_nodes/{own}. Close ComfyUI, rename custom_nodes/{other} to {other}.disabled, then start ComfyUI again.",
+          { own: keep, other: rename }),
     }); // no `life`: it stays until the person closes it
   } catch {
     // Only a hint. The panel works without it.
