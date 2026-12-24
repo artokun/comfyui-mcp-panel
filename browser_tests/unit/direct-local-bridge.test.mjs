@@ -539,7 +539,8 @@ test("wiring: Connect on an https page dials the planner's choice, unpersisted",
   );
   assert.match(block, /directLocalBridge\.choose\(\{ secureUrl: secure, localUrl: advertised\.local \}\) \|\| secure/);
   assert.match(block, /client\.setUrl\(target, \{ persist: false \}\)/);
-  assert.match(block, /lastAutoUrl = target/);
+  // Its token must not reach the address field, nor may the panel think it is there.
+  assert.doesNotMatch(block, /lastAutoUrl|urlInput/);
 });
 
 test("wiring: the reconnect-time re-read offers the direct URL to the picker", () => {

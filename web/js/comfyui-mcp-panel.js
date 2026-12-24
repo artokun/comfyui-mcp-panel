@@ -43622,7 +43622,6 @@ function buildPanel() {
       const tunnel = directLocalBridge.noteDial(dialled, opened);
       if (!tunnel || client.currentUrl() !== dialled) return;
       client.setUrl(tunnel, { persist: false });
-      lastAutoUrl = tunnel;
     },
     onModels(list, current, backend) {
       void notifyLauncherHandshake();
@@ -45756,7 +45755,8 @@ function buildPanel() {
   }
 
   saveBtn.addEventListener("click", () => {
-    client.setUrl(urlInput.value.trim());
+    const url = urlInput.value.trim();
+    client.setUrl(url, { persist: url !== lastAutoUrl });
     appendSystem(tr("panel.reconnecting_to_url", "Reconnecting to {url}…", { url: redactBridgeUrl(client.currentUrl()) }));
   });
 
@@ -45777,9 +45777,9 @@ function buildPanel() {
   // awaits) must NOT resurrect the connection when it wakes — it snapshots this
   // at entry and bails if a Disconnect bumped it during the await (#278 race).
   let disconnectEpoch = 0;
-  // The last ws URL the picker auto-applied (from /connect's bridge_url). Lets us
-  // tell a MANUAL Advanced-URL override apart from an auto-managed one, so a user
-  // who typed their own bridge URL isn't silently overwritten by the backend's port.
+  // The automatic address the panel last wrote into the Advanced URL field. Only
+  // pinnedUrl() decides from it whether the person chose the address, so set it with the
+  // field and never alone: a stale one turns an automatic address into a saved one.
   let lastAutoUrl = "";
   // Bounded auto-reclaim of a WEDGED orchestrator (bridge open, agent never
   // handshook). Each user-initiated connectAgent() resets the budget; the
@@ -46195,10 +46195,7 @@ function buildPanel() {
   // advertise (or the orchestrator itself coming up after this tab started
   // retrying) self-heals instead of wedging permanently.
   async function reclaimAdvertisedBridgeUrl() {
-    const wanted = urlInput.value.trim();
-    const manualOverride =
-      !!wanted && !isDefaultBridgeUrl(wanted) && wanted !== lastAutoUrl;
-    if (manualOverride) return; // a user-typed Advanced Bridge URL is never clobbered
+    if (pinnedUrl()) return; // a user-typed Advanced Bridge URL is never clobbered
     // #1486 — the https gate used to sit ABOVE this, so a plain-loopback page never even
     // read the advertisement. An orchestrator started outside the panel (`npx comfyui-mcp
     // connect`) POSTs nothing, so neither of the two POST-response adoption sites fires;
@@ -46232,7 +46229,8 @@ function buildPanel() {
     });
     if (!next) return;
     client.setUrl(next, { persist: false });
-    lastAutoUrl = next;
+    // On https the address can carry the session's token, so it stays out of the field.
+    if (location.protocol !== "https:") urlInput.value = lastAutoUrl = next;
   }
 
   let launcherStartGeneration = 0;
@@ -46418,10 +46416,9 @@ function buildPanel() {
     if (plan.spawn) return null;
     // connectAgent persists a manual pin. Marking it as automatic here
     // would let a later advertisement replace it during a reconnect.
-    if (plan.url && (!pinnedUrl() || (unanswered && plan.running))) {
-      if (plan.url !== client.currentUrl()) client.setUrl(plan.url, { persist: false });
-      urlInput.value = plan.url; // shown, not saved
-      lastAutoUrl = plan.url;
+    if (unanswered && plan.running && pinnedUrl()) {
+      client.setUrl(plan.url, { persist: false });
+      urlInput.value = lastAutoUrl = plan.url; // shown, not saved
     }
     return connectAgent();
   }
@@ -46567,7 +46564,7 @@ function buildPanel() {
     // then clicking Connect still hit the old URL. setUrl persists + reconnects.
     // A non-empty URL that differs from the last auto-applied one is a deliberate
     // manual override → keep it, and don't let /connect's bridge_url clobber it.
-    const wanted = urlInput.value.trim();
+    const wanted = pinnedUrl();
     // Only a GENUINELY custom URL counts as a manual override. The backend's DEFAULT
     // bridge URL must NOT — the Settings "Bridge URL" seeds that default (the shared
     // single-port 9199, same for every backend; a saved 9180 is treated as default
@@ -46578,8 +46575,7 @@ function buildPanel() {
     // user-CUSTOMIZED non-default per-backend URL must survive the switch and not be
     // overwritten by /connect's default bridge_url. A per-backend DEFAULT url still
     // isn't an override, so a normal switch keeps following /connect's bridge_url.
-    const manualOverride =
-      !!wanted && !isDefaultBridgeUrl(wanted) && wanted !== lastAutoUrl;
+    const manualOverride = !!wanted;
     if (manualOverride && wanted !== client.currentUrl()) client.setUrl(wanted);
     // EXTERNAL/LOCAL ORCHESTRATOR MODE: the agent is run by the user on THEIR
     // machine, not spawned by this ComfyUI host — so do NOT POST /connect (this
@@ -46604,12 +46600,10 @@ function buildPanel() {
           const target =
             directLocalBridge.choose({ secureUrl: secure, localUrl: advertised.local }) || secure;
           if (target !== client.currentUrl()) client.setUrl(target, { persist: false });
-          lastAutoUrl = target;
         } else {
           const status = await readOrchestratorStatus();
           if (myGen !== connectGen) return;
           const plan = connectEntryPlan({
-            pinnedUrl: wanted,
             advertisedLocalUrl: advertised.local,
             statusRunning: status?.running === true,
             statusBridgeUrl: status?.bridge_url,
@@ -46866,6 +46860,7 @@ function buildPanel() {
         // here; connectAgent's client.start() opens it.
         const nextUrl = configuredBridgeUrlFor(next);
         urlInput.value = nextUrl;
+        lastAutoUrl = "";
         if (client.currentUrl() !== nextUrl) client.setUrl(nextUrl);
         void connectAgent({ fromChip: true });
       },

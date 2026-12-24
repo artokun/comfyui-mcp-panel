@@ -3,6 +3,7 @@
  * downloads the app when nothing answers. Headless Chromium ignores the link, so a
  * test that needs the app dispatches the blur the real one causes.
  */
+import { createHmac } from 'node:crypto'
 import type { Locator, Page } from '@playwright/test'
 import { MockBridge } from './fixtures/MockBridge'
 import { expect, test } from './fixtures/panelTest'
@@ -193,6 +194,74 @@ test.describe('the agent ended, ComfyUI kept running', () => {
     }
   })
 
+  const savedAddress = (page: Page) => page.evaluate(() => localStorage.getItem('comfyui-mcp.panel.bridgeUrl'))
+
+  test('two restarts on other ports: the open page follows, and saves none of them', async ({ page, panel, mockBridge }) => {
+    test.setTimeout(90_000)
+    await fakeDesktop(page, { app: true })
+    const state = { local: mockBridge.url, status: { running: true, bridge_url: mockBridge.url } }
+    await comfySays(page, state)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    const before = await savedAddress(page)
+    let old = mockBridge
+    const started: MockBridge[] = []
+    try {
+      for (let i = 0; i < 2; i++) {
+        const next = new MockBridge()
+        started.push(await next.start())
+        Object.assign(state, { local: next.url, status: { running: true, bridge_url: next.url } })
+        await old.close()
+        await expect.poll(() => next.connectionsOpened, { timeout: 25_000 }).toBeGreaterThan(0)
+        await expect.poll(() => panel.status(), { timeout: 10_000 }).toBe('connected')
+        old = next
+      }
+      await panel.openConnectionSettings()
+      await panel.root.getByRole('button', { name: 'Disconnect', exact: true }).click()
+      await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+      await expect.poll(() => old.connectionsOpened, { timeout: 10_000 }).toBeGreaterThan(1)
+      await expect.poll(() => panel.status(), { timeout: 10_000 }).toBe('connected')
+      expect(await savedAddress(page)).toBe(before)
+      expect((await seen(page)).links).toEqual([])
+    } finally {
+      for (const bridge of started) await bridge.close()
+    }
+  })
+
+  test('a saved address survives a press that used another agent, and its restart', async ({ page, panel, mockBridge }) => {
+    test.setTimeout(90_000)
+    const saved = 'ws://127.0.0.1:19501'
+    await fakeDesktop(page, { app: true })
+    await page.routeWebSocket(/:19501\b/, (ws) => ws.close())
+    await page.addInitScript((url) => localStorage.setItem('comfyui-mcp.panel.bridgeUrl', url), saved)
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const json = await (await route.fetch()).json()
+      for (const key of Object.keys(json)) if (key.startsWith('comfyui-mcp.')) delete json[key]
+      return route.fulfill({ json: { ...json, 'comfyui-mcp.autostartMcp': false, 'comfyui-mcp.bridgeUrl.single': saved } })
+    })
+    const state = { local: mockBridge.url, status: { running: true, bridge_url: mockBridge.url } }
+    await comfySays(page, state)
+    await panel.goto()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    expect(await savedAddress(page)).toBe(saved)
+    const next = await new MockBridge().start()
+    try {
+      Object.assign(state, { local: next.url, status: { running: true, bridge_url: next.url } })
+      await mockBridge.close()
+      await expect.poll(() => next.connectionsOpened, { timeout: 25_000 }).toBeGreaterThan(0)
+      await panel.openConnectionSettings()
+      await panel.root.getByRole('button', { name: 'Disconnect', exact: true }).click()
+      await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+      await expect.poll(() => next.connectionsOpened, { timeout: 10_000 }).toBeGreaterThan(1)
+      expect(await savedAddress(page)).toBe(saved)
+    } finally {
+      await next.close()
+    }
+  })
+
   test('a slow agent on its own port is used, whatever holds the default port', async ({ page, panel }) => {
     await fakeDesktop(page, { app: true })
     const slow = 'ws://127.0.0.1:19500'
@@ -332,6 +401,34 @@ test.describe('ComfyUI behind https on another computer', () => {
     await pressConnect(page, panel)
     await expect(panel.root).toContainText("The chat connects by itself when it's ready.", { timeout: 15_000 })
     await expect(panel.root).not.toContainText('press Open ComfyUI there')
+  })
+
+  test('Disconnect and Connect keep the proven address, and never save one without its token', async ({ page, panel, mockBridge }) => {
+    const key = 'k'.repeat(43)
+    await open(page, key)
+    await page.context().grantPermissions(['local-network-access']) // else Chrome asks before it dials
+    const port = new URL(mockBridge.url).port
+    const url = 'wss://bridge.test/?token=t'
+    const sig = createHmac('sha256', key).update(`cmcp-bridge-v1\n${url}`).digest('hex')
+    await page.route('**/comfyui_mcp_panel/bridge_url*', (route) =>
+      route.fulfill({ json: { url, sig, local_url: mockBridge.url } })
+    )
+    const dialled: string[] = []
+    page.on('websocket', (ws) => void (ws.url().includes(`:${port}`) && dialled.push(ws.url())))
+    await panel.goto()
+    const saved = () => page.evaluate(() => localStorage.getItem('comfyui-mcp.panel.bridgeUrl'))
+    const before = await saved()
+    await pressConnect(page, panel)
+    await expect.poll(() => panel.status(), { timeout: 15_000 }).toBe('connected')
+    await panel.openConnectionSettings()
+    await panel.root.getByRole('button', { name: 'Disconnect', exact: true }).click()
+    await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+    await expect.poll(() => mockBridge.connectionsOpened, { timeout: 15_000 }).toBeGreaterThan(1)
+    await expect.poll(() => panel.status(), { timeout: 10_000 }).toBe('connected')
+    expect(dialled.length).toBeGreaterThan(1)
+    for (const address of dialled) expect(address).toContain('token=')
+    expect(await saved()).toBe(before)
+    expect(await seen(page)).toEqual({ links: [], opened: [] })
   })
 
   test("the pairing box puts the app's way first, then the terminal's code", async ({ page, panel }) => {

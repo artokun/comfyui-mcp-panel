@@ -135,10 +135,9 @@ test("#1136 the notice's promise matches what the code does", () => {
 test("#1136 WIRING: the refuted provenance rule is gone", () => {
   const src = readFileSync(join(ROOT, "web/js/comfyui-mcp-panel.js"), "utf8");
   assert.equal((src.match(/isManualBridgeOverride/g) ?? []).length, 0);
-  // A saved 9180 is the old compiled default, not a pin — both override sites
-  // use isDefaultBridgeUrl so it migrates rather than locking the tab to 9180.
-  const rule =
-    src.match(/!!wanted && !isDefaultBridgeUrl\(wanted\) && wanted !== lastAutoUrl/g) ??
-    [];
-  assert.equal(rule.length, 2, "both override sites treat 9180 as default, not a pin");
+  // A saved 9180 is the old compiled default, not a pin — the one rule all
+  // sites share uses isDefaultBridgeUrl so it migrates rather than locking the tab to 9180.
+  assert.match(src, /function pinnedUrl\(\) \{[^}]*url !== lastAutoUrl && !isDefaultBridgeUrl\(url\)/);
+  assert.equal((src.match(/[^=] pinnedUrl\(\)|\(pinnedUrl\(\)/g) ?? []).length >= 4, true, "every override site uses it");
+  assert.equal((src.match(/!== lastAutoUrl/g) ?? []).length, 2, "the rule, and Reconnect's save");
 });
