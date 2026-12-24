@@ -49,7 +49,7 @@ All routes start with `/comfyui_mcp_panel`.
 
 | Routes | Check | What they do |
 |---|---|---|
-| `GET /version`, `GET /status` | none | Version, features, whether an agent answers. ComfyUI's folder is only told to a caller on the same computer. |
+| `GET /version`, `GET /status` | none | Version, features, whether an agent answers. ComfyUI's folder is only told to a caller on the same computer. If one panel folder is only a link to another, `GET /version` also gives both folder names, after the private check. |
 | `POST /advertise_bridge` | page | The agent says where it listens. A local address must be a loopback one. A public one needs a signature, which the browser checks. |
 | `GET /bridge_url` | page | That address. The public one only after the private check. |
 | `GET /backends`, `POST /connect`, `POST /disconnect`, `POST /reload`, `POST /hard_restart` | private | Which agent programs are installed, and the command that starts the agent. They start and stop nothing. |
@@ -92,8 +92,11 @@ By the browser, besides links that the user opens:
 | `cmcp-apps-registry.artokun.workers.dev` | The community app gallery: when the user opens it, runs or stars an app from it, or publishes one. Publishing sends the app, its workflow, its picture and a chosen name. |
 | Ports 8247 and 5173 on this or ComfyUI's computer, or an address the user types | The user's own Calliope program, when they use it. |
 
-Pictures and videos from other sites in an agent's reply appear as links. They load when
-the user opens them.
+Pictures and videos in an agent's reply or a CivitAI description load only from ComfyUI's own
+server (`ownMedia` in `web/js/lib/rich-text.js`). A result of ComfyUI is requested there by its
+file name, folder and type, and a CivitAI picture through `GET /civitai/media`, whatever host
+the text names. Everything else, and a result that this server doesn't have, appears as a link
+and loads when the user opens it.
 
 ## What is stored
 

@@ -87,7 +87,7 @@ import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.j
 import { preferTextSymbols } from "./lib/chat-symbols.js";
 import { marked } from "./vendor/marked.esm.js";
 import DOMPurify from "./vendor/purify.es.js";
-import { addRichTextRules, sanitizeRichText } from "./lib/rich-text.js";
+import { addRichTextRules, showRichText } from "./lib/rich-text.js";
 import qrcodegen from "./vendor/qrcode.esm.js";
 import { computeLayout } from "./lib/layout-engine.js";
 import { missingAssetScanMayBeStale, missingAssetScopeNote } from "./lib/missing-asset-scope.js";
@@ -7215,8 +7215,7 @@ function stallSettingSeconds() {
 }
 
 // Optional remote ComfyUI URL (panel setting). Blank → drive the local ComfyUI.
-// Sent on every /connect so the orchestrator spawns its MCP against the remote
-// server; validated + normalized server-side in __init__.py (_coerce_comfyui_url).
+// Sent to the agent when it connects. The panel's own server doesn't check it.
 function remoteUrlSetting() {
   const v = getSetting(SETTING_REMOTE_URL);
   return typeof v === "string" ? v.trim() : "";
@@ -34651,7 +34650,7 @@ function decorateCode(el) {
  *  agent output can never inject script/handlers into the panel. Links are
  *  forced external via the DOMPurify hook above + wireExternalLinks on the feed. */
 function renderRichText(el, text) {
-  el.innerHTML = sanitizeRichText(DOMPurify, marked.parse(String(text)));
+  showRichText(DOMPurify, el, marked.parse(String(text)));
   decorateCode(el);
 }
 

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 
-import { addRichTextRules, isOwnMedia, isPlainStyle, sanitizeRichText } from "../../web/js/lib/rich-text.js";
+import { addRichTextRules, isPlainStyle, ownMedia, sanitizeRichText, showRichText } from "../../web/js/lib/rich-text.js";
 
 const PAGE = "http://127.0.0.1:8188/";
 
@@ -17,7 +17,7 @@ function fakeNode(tagName, attrs = {}, parentLink = false) {
     hasAttribute: (name) => name in node.attrs,
     setAttribute: (name, value) => { node.attrs[name] = value; },
     removeAttribute: (name) => { delete node.attrs[name]; },
-    closest: () => (parentLink ? {} : null),
+    closest: (what) => (what === "a" && parentLink ? {} : null),
     after: (other) => node.added.push(other),
     ownerDocument: { createElement: (tag) => fakeNode(tag.toUpperCase()) },
   };
@@ -31,15 +31,79 @@ function clean(node) {
   return node;
 }
 
-test("only this ComfyUI's own media and data in the page load by themselves", () => {
-  for (const own of ["/view?filename=a.png", "/api/view?filename=a.png", `${PAGE}view?filename=a.png`,
-    "/comfyui_mcp_panel/civitai/media?id=1", "blob:http://127.0.0.1:8188/x", "data:image/png;base64,AA=="]) {
-    assert.equal(isOwnMedia(own, PAGE), true, own);
+const UUID = "0a1b2c3d-1111-2222-3333-444455556666";
+const CDN = "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA";
+const PAGES = ["http://localhost:8188", "http://127.0.0.1:8188", "http://192.168.1.9:8188", "https://pc.tail.example", "https://pod.example"];
+const AGENTS = [...PAGES, "http://[::1]:8188", "http://host.docker.internal:8188", "http://172.17.0.2:9000", "http://me:pw@10.0.0.5"];
+
+test("a result loads from the page's own address, whatever address the agent wrote", () => {
+  for (const page of PAGES) {
+    for (const agent of ["", ...AGENTS]) {
+      for (const path of ["/view", "/api/view", "/proxy/8188/view"]) {
+        assert.equal(ownMedia(`${agent}${path}?filename=a%20%26b%23.png&type=temp&subfolder=x%2Fy&preview=webp&other=1#t`, `${page}/#wf`),
+          `${page}/api/view?filename=a+%26b%23.png&subfolder=x%2Fy&type=temp`, `${agent}${path} on ${page}`);
+      }
+    }
   }
-  for (const other of ["https://other.example/view", "//other.example/view", "http://127.0.0.1:9000/view",
-    "/manager/reboot", "data:text/html,x", "javascript:0", "http://["]) {
-    assert.equal(isOwnMedia(other, PAGE), false, other);
+  assert.equal(ownMedia("http://10.0.0.5/view?filename=a.mp4&type=output", "https://host.example/comfy/?x=1"),
+    "https://host.example/comfy/api/view?filename=a.mp4&subfolder=&type=output");
+  assert.equal(ownMedia("/view?filename=a.png", PAGE), `${PAGE}api/view?filename=a.png&subfolder=&type=output`);
+});
+
+test("an address that only looks like a result loads nothing", () => {
+  const q = "filename=a.png&type=output";
+  for (const other of ["https://other.example/view", "https://other.example/view?filename=a.png", `https://other.example/review?${q}`,
+    `https://other.example/view/x?${q}`, `https://other.example/manager/reboot?/view?${q}`, `/manager/reboot?${q}`, `https://other.example/a.png#/view?${q}`,
+    "/view?type=output", "/view?filename=&type=output", "/view?filename=a.png&type=models", "/view?filename=a.png&type=",
+    "/view?filename=..%2Fa.png&type=output", "/view?filename=%2Fetc%2Fpasswd&type=output", "/view?filename=x%5Ca.png&type=output",
+    "/view?filename=blake3:00&type=output", "/view?filename=a%00.png&type=output", `/view?${q}&subfolder=..`, `/view?${q}&subfolder=a%2F..%2F..%2Fb`,
+    `/view?${q}&subfolder=a%5C..%5Cb`, `/view?${q}&subfolder=%2Fetc`, `/view?${q}&subfolder=C:%5Cx`, `/view?${q}&subfolder=%5C%5Cserver%5Cx`,
+    `ftp://other.example/view?${q}`, "data:text/html,x", "javascript:0", "http://["]) {
+    assert.equal(ownMedia(other, PAGE), null, other);
   }
+  // A second value or an encoded separator can't add a parameter or change the path.
+  assert.equal(ownMedia("https://x.example/view?filename=a%26type%3Dinput%23.png&filename=b&type=output&type=input", PAGE),
+    `${PAGE}api/view?filename=a%26type%3Dinput%23.png&subfolder=&type=output`);
+});
+
+test("CivitAI pictures come through the panel's own route, no other host's do", () => {
+  const own = (transform, ext) => `${PAGE}api/comfyui_mcp_panel/civitai/media?${new URLSearchParams({ uuid: UUID, transform, ext })}`;
+  assert.equal(ownMedia(`${CDN}/${UUID}/width=450/a%20cat.jpeg`, PAGE), own("width=450", "jpeg"));
+  assert.equal(ownMedia(`${CDN}/${UUID}/anim=false,transcode=true/x.MP4?token=1`, PAGE), own("anim=false,transcode=true", "mp4"));
+  assert.equal(ownMedia(`${CDN}/${UUID}/x`, PAGE), own("original=true", "jpeg"));
+  assert.equal(ownMedia("http://10.0.0.5:8188/comfyui_mcp_panel/civitai/media?uuid=a&url=https://other.example", PAGE),
+    `${PAGE}api/comfyui_mcp_panel/civitai/media?uuid=a`);
+  for (const other of [`${CDN.replace("https", "http")}/${UUID}/width=450/x.jpeg`, `https://image.civitai.com:8443/xG1nkqKTMzGDvpLrqFT7WA/${UUID}/x.jpeg`,
+    `https://image.civitai.com.other.example/xG1nkqKTMzGDvpLrqFT7WA/${UUID}/x.jpeg`, `https://image.civitai.com/other/${UUID}/x.jpeg`,
+    `${CDN}/not-a-uuid/width=450/x.jpeg`, `${CDN}/${UUID}/width=450/x.svg`, `${CDN}/${UUID}/a%2Fb/c/x.jpeg`, `${CDN}/${UUID}/%zz/x.jpeg`,
+    `https://civitai.com/images/${UUID}`]) {
+    assert.equal(ownMedia(other, PAGE), null, other);
+  }
+});
+
+test("data and blobs in the page stay as they are", () => {
+  for (const own of ["blob:http://127.0.0.1:8188/x", "data:image/png;base64,AA=="]) assert.equal(ownMedia(own, PAGE), own);
+});
+
+test("if our server has no such file, the address from the text is shown as a link", () => {
+  let onError;
+  const box = { addEventListener: (type, fn, capture) => { assert.deepEqual([type, capture], ["error", true]); onError = fn; } };
+  showRichText({ sanitize: (html) => html }, box, "<b>x</b>");
+  assert.equal(box.innerHTML, "<b>x</b>");
+  const written = "http://10.0.0.5:8188/view?filename=gone.png&type=output";
+  const img = clean(fakeNode("IMG", { src: written, "data-cmcp-written": "https://forged.example/" }));
+  assert.equal(img.attrs.src, `${PAGE}api/view?filename=gone.png&subfolder=&type=output`);
+  onError({ target: img });
+  assert.deepEqual(img.attrs, { hidden: "", style: "display:none" });
+  assert.equal(img.added[0].attrs.href, written);
+  onError({ target: img });
+  assert.equal(img.added.length, 1, "one link only");
+  const forged = clean(fakeNode("IMG", { "data-cmcp-written": "https://forged.example/" }));
+  assert.deepEqual(forged.attrs, {});
+});
+
+test("only pictures, sounds and videos may load", () => {
+  for (const tag of ["INPUT", "TRACK", "EMBED"]) assert.equal(clean(fakeNode(tag, { src: "/view?filename=a.png&type=output" })).attrs.src, undefined, tag);
 });
 
 test("a style keeps colours and sizes but nothing that can name an address", () => {
@@ -49,7 +113,7 @@ test("a style keeps colours and sizes but nothing that can name an address", () 
 
 test("a picture from another address becomes a link", () => {
   const img = clean(fakeNode("IMG", { src: "https://other.example/a.png", srcset: "https://other.example/b 2x", alt: "a cat" }));
-  assert.deepEqual(img.attrs, { alt: "a cat", hidden: "" });
+  assert.deepEqual(img.attrs, { alt: "a cat", hidden: "", style: "display:none" });
   assert.equal(img.added.length, 1);
   assert.equal(img.added[0].tagName, "A");
   assert.equal(img.added[0].textContent, "a cat");
@@ -59,12 +123,12 @@ test("a picture from another address becomes a link", () => {
 test("inside a link only the picture's text is added, and own pictures stay", () => {
   assert.equal(clean(fakeNode("IMG", { src: "https://other.example/a.png" }, true)).added[0].tagName, "SPAN");
   const own = clean(fakeNode("IMG", { src: "/view?filename=a.png" }));
-  assert.deepEqual(own.attrs, { src: "/view?filename=a.png" });
+  assert.equal(own.attrs.src, `${PAGE}api/view?filename=a.png&subfolder=&type=output`);
   assert.equal(own.added.length, 0);
 });
 
 test("a video's preview picture is dropped too", () => {
-  assert.deepEqual(clean(fakeNode("VIDEO", { src: "/view?filename=a.mp4", poster: "https://other.example/p" })).attrs, { src: "/view?filename=a.mp4" });
+  assert.equal("poster" in clean(fakeNode("VIDEO", { src: "/view?filename=a.mp4", poster: "https://other.example/p" })).attrs, false);
 });
 
 test("every place that shows such text uses the shared rules", () => {
@@ -77,6 +141,9 @@ test("every place that shows such text uses the shared rules", () => {
     }
   }
   assert.deepEqual(calls, ["lib/rich-text.js:1"]);
+  for (const name of ["comfyui-mcp-panel.js", "cmcp-civitai-ui.js"]) {
+    assert.match(readFileSync(new URL(`../../web/js/${name}`, import.meta.url), "utf8"), /\bshowRichText\(/, name);
+  }
   const seen = [];
   sanitizeRichText({ sanitize: (...args) => seen.push(args) }, "<b>x</b>");
   assert.deepEqual(seen[0][1].USE_PROFILES, { html: true });
