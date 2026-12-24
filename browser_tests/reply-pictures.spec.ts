@@ -11,6 +11,7 @@ const HERE = COMFY_BASE_URL.replace(/\/$/, '')
 const POD = 'https://abc123-8188.proxy.example'
 const LAN = `http://comfy.test:${new URL(HERE).port}`
 const FOREIGN = 'https://pictures.example'
+const CDN = 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/0a1b2c3d-1111-2222-3333-444455556666'
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==', 'base64')
 
@@ -34,8 +35,9 @@ async function results() {
 
 /** Serves the page under another address: a pod's https one, or one on the network. */
 async function servedAs(base: string, page: Page) {
-  await page.context().grantPermissions(['local-network-access']) // else Chrome asks before it dials
-  await page.route(`${base}/**`, async (route) => {
+  if (base === POD) await page.context().grantPermissions(['local-network-access']) // else Chrome asks before it dials
+  // The browser finds the name on the network by itself; only the fixture's own fetch can't.
+  await page.route(base === POD ? `${base}/**` : /\/api\/settings$/, async (route) => {
     const real = await route.fetch({ url: route.request().url().replace(base, HERE) }).catch(() => null)
     if (!real) return route.abort()
     if (!/\/api\/settings$/.test(route.request().url()) || route.request().method() !== 'GET') return route.fulfill({ response: real })
@@ -58,6 +60,8 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
         foreign.push({ url: route.request().url(), headers: await route.request().allHeaders() })
         await route.fulfill({ contentType: 'text/html', body: '<title>foreign</title>' })
       })
+      const cdn: string[] = []
+      context.on('request', (request) => void (request.url().includes('image.civitai.com/') && cdn.push(request.url())))
       if (base !== HERE) await servedAs(base, page)
       await page.route('**/comfyui_mcp_panel/civitai/media*', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
       await panel.goto()
@@ -81,11 +85,13 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
         `<video controls src="${made.video}"></video>`,
         '![civitai](/comfyui_mcp_panel/civitai/media?uuid=a)',
         `![attached](/view?filename=${encodeURIComponent(file)}&type=input)`,
+        `![civitai cdn](${CDN}/width=450/cat.jpeg)`,
+        `![gone](${FOREIGN}/view?filename=gone.png&type=output)`,
         `![a cat](${FOREIGN}/cat.png)`,
         `<video src="${FOREIGN}/cat.mp4" poster="${FOREIGN}/poster.png"></video>`
       ].join('\n\n'))
       const reply = panel.agentBubbles.filter({ hasText: 'Pictures:' })
-      for (const alt of ['result', 'full address', 'civitai', 'attached']) {
+      for (const alt of ['result', 'full address', 'civitai', 'civitai cdn', 'attached']) {
         const img = reply.locator(`img[alt="${alt}"]`)
         await expect(img, alt).toBeVisible()
         await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { message: alt }).toBeGreaterThan(0)
@@ -95,7 +101,9 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
       const link = reply.getByRole('link', { name: 'a cat' })
       await expect(link).toHaveAttribute('href', `${FOREIGN}/cat.png`)
       await expect(reply.getByRole('link', { name: `${FOREIGN}/cat.mp4` })).toBeVisible()
+      await expect(reply.getByRole('link', { name: 'gone' })).toHaveAttribute('href', `${FOREIGN}/view?filename=gone.png&type=output`)
       await page.waitForTimeout(1000)
+      expect(cdn).toEqual([])
       expect(foreign, 'nothing is loaded before the click').toEqual([])
 
       const opened = context.waitForEvent('page')
