@@ -9,6 +9,7 @@ Run:
     python browser_tests/unit/test_route_callers.py
 """
 
+import asyncio
 import importlib.util
 import ipaddress
 import json
@@ -43,13 +44,31 @@ class _Queue:
         return {prompt_id: self.history[prompt_id]} if prompt_id in self.history else {}
 
 
+class _UserManager:
+    """The one UserManager method the pack calls."""
+
+    def __init__(self, base):
+        self.root = os.path.join(base, "user", "default")
+
+    def get_request_user_filepath(self, _request, name, create_dir=False):
+        return os.path.join(self.root, *name.split("/")) if name else self.root
+
+
+# What a developer's own setup may point the pack at.
+_OWN_SETTINGS = ("COMFYUI_MCP_BRIDGE_PORT", "COMFYUI_MCP_APPS_DIR", "COMFYUI_MCP_TRAINING_DIR",
+                 "COMFYUI_MCP_DATA_DIR", "COMFYUI_PATH", "COMFYUI_URL")
+
+
 def _load_pack(routes, base):
     server = types.ModuleType("server")
     server.PromptServer = types.SimpleNamespace(
-        instance=types.SimpleNamespace(routes=routes, prompt_queue=_Queue(), address="127.0.0.1", port=1)
+        instance=types.SimpleNamespace(
+            routes=routes, prompt_queue=_Queue(), address="127.0.0.1", port=1, user_manager=_UserManager(base)
+        )
     )
     folder_paths = types.ModuleType("folder_paths")
     folder_paths.base_path = base
+    folder_paths.models_dir = os.path.join(base, "models")
     folder_paths.get_output_directory = lambda: os.path.join(base, "output")
     folder_paths.get_input_directory = lambda: os.path.join(base, "input")
     folder_paths.get_temp_directory = lambda: os.path.join(base, "temp")
@@ -73,15 +92,16 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = os.path.realpath(tmp.name)
-        for folder in ("output", "input", "temp", "user"):
+        for folder in ("output", "input", "temp", "user", "models", "home"):
             os.makedirs(os.path.join(self.base, folder))
+        self.isolate()
         with open(os.path.join(self.base, "output", "a.png"), "wb") as handle:
             handle.write(b"\x89PNG\r\n\x1a\n")
         routes = web.RouteTableDef()
         self.pack, self.server, modules = _load_pack(routes, self.base)
         self.addCleanup(modules.stop)
-        # Never probe a real orchestrator on the developer's machine.
         self.pack._BRIDGE_PORT = self.free_port()
+        self.pack._BACKEND_PORTS = dict.fromkeys(self.pack._BACKEND_PORTS, self.pack._BRIDGE_PORT)
         self.pack._LEGACY_BRIDGE_PORT = self.free_port()
         app = web.Application()
         app.add_routes(routes)
@@ -89,6 +109,44 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         self.own = "http://127.0.0.1:{}".format(self.client.port)
+
+    def isolate(self):
+        """Nothing here may reach the developer's own agent, launcher, logins or network.
+
+        The home folder is a temporary one, so no launcher.json and no login is found.
+        The ports to probe are free ones (set after loading). Every other connection may
+        only go to this computer, and never to the ports an agent uses."""
+        self.home = os.path.join(self.base, "home")
+        environment = patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in _OWN_SETTINGS:
+            os.environ.pop(name, None)
+        self.refused = []
+        loop = asyncio.get_running_loop()
+        connect, resolve = loop.sock_connect, loop.getaddrinfo
+
+        def is_address(host):
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                return False
+            return True
+
+        async def sock_connect(sock, address):
+            if address[0] not in ("127.0.0.1", "::1") or address[1] == 9180 or 9190 <= address[1] <= 9199:
+                self.refused.append(address)
+                raise ConnectionRefusedError(61, "refused by the test")
+            return await connect(sock, address)
+
+        async def getaddrinfo(host, port, **options):
+            # An address needs no lookup.
+            if host not in ("localhost", None) and not is_address(host):
+                self.refused.append((host, port))
+                raise socket.gaierror(8, "refused by the test")
+            return await resolve(host, port, **options)
+
+        loop.sock_connect, loop.getaddrinfo = sock_connect, getaddrinfo
 
     @staticmethod
     def free_port():
