@@ -103,6 +103,10 @@ Every provider shares one orchestrator on one loopback port (default
 Manager shows a warning triangle, because the Comfy Registry hasn't finished reviewing
 this version. If Manager doesn't allow the install, use git.
 
+To update, follow the same steps and choose the newest version. While Manager shows a
+warning triangle on the panel, don't use its **Update** button: it can install an older
+version. If that happened, choose the newest version again.
+
 **Via git:**
 
 ```bash
