@@ -83,6 +83,41 @@ test.describe('the agent ended, ComfyUI kept running', () => {
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
   })
 
+  // On Windows each check takes about a second, and the browser queues them.
+  for (const [when, pause] of [['right after a reload', 300], ['later', 5000]] as const) {
+    test(`a slow ComfyUI: the press reacts at once and the app opens soon, ${when}`, async ({ page, panel }) => {
+      await fakeDesktop(page, { app: true })
+      await comfySays(page, { local: GONE, status: { running: false } })
+      let asked = 0
+      let last = Promise.resolve()
+      await page.route('**/comfyui_mcp_panel/status*', async (route) => {
+        asked++
+        await (last = last.then(() => new Promise((resolve) => setTimeout(resolve, 900))))
+        await route.fulfill({ json: { running: false } }).catch(() => {})
+      })
+      await panel.goto()
+      await panel.openSidebar()
+      await page.waitForTimeout(pause)
+      asked = 0
+      const took = await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().evaluate(async (button) => {
+        const shown = () => document.querySelector('.cmcp-root')!.textContent!.includes('Looking for the agent')
+        const pressed = performance.now()
+        ;(button as HTMLButtonElement).click()
+        while (!shown()) await new Promise(requestAnimationFrame)
+        const text = performance.now() - pressed
+        const { links } = (window as unknown as { __seen: { links: string[] } }).__seen
+        while (!links.length && performance.now() - pressed < 10_000) await new Promise((resolve) => setTimeout(resolve, 20))
+        return { text, link: performance.now() - pressed }
+      })
+      if (process.env.TOOK) console.log(when, JSON.stringify(took), 'checks', asked)
+      expect(took.text).toBeLessThan(100)
+      expect(took.link).toBeLessThan(3000)
+      expect(asked).toBeLessThanOrEqual(1)
+      await expect(panel.root).not.toContainText('Looking for the agent')
+      expect((await seen(page)).links).toHaveLength(1)
+    })
+  }
+
   test('one press without the app downloads it', async ({ page, panel }) => {
     await fakeDesktop(page)
     await comfySays(page, { local: GONE, status: { running: false } })

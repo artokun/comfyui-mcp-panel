@@ -735,6 +735,9 @@ def _provider_state(provider):
 # RFC 6455 §1.3 — SHA-1 is the WebSocket handshake, not a digest of secrets.
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _PROBE_TIMEOUT_S = 1.2
+# Windows keeps trying a closed port on this computer for about 2 s. An open one answers
+# at once, however busy its program is, because the system accepts the connection.
+_PROBE_CONNECT_TIMEOUT_S = 0.3
 _PROTOCOL_FRAME_TYPES = ("session_epoch", "backends", "models")
 _LOOPBACK_WS_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -807,9 +810,10 @@ def _probe_bridge(host, port, timeout=_PROBE_TIMEOUT_S):
         ).encode("utf-8")
     )
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.settimeout(timeout)
+        probe.settimeout(min(timeout, _PROBE_CONNECT_TIMEOUT_S))
         if probe.connect_ex((host, port)) != 0:
             return result
+        probe.settimeout(timeout)
         result["port_held_by_other_process"] = True
         # BOTH directions go through buffered file wrappers rather than the socket's
         # own short verbs. That is what makefile() is for, and it keeps the two halves

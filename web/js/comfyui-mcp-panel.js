@@ -46233,19 +46233,21 @@ function buildPanel() {
     if (location.protocol !== "https:") urlInput.value = lastAutoUrl = next;
   }
 
+  let statusBeingRead = null;
   let launcherStartGeneration = 0;
   let appGeneration = -1; // the start that is waiting for the desktop app
   let connectPressed = false; // until it is acted on, also by a start that replaces the press
   let launcherHandshakeNotified = false;
   let launcherHandshakeNotifying = false;
 
-  async function readOrchestratorStatus() {
-    try {
-      const response = await api.fetchApi("/comfyui_mcp_panel/status");
-      return await response.json().catch(() => ({}));
-    } catch {
-      return {};
-    }
+  /** One question at a time: each can take a second or more on Windows, and the
+   *  browser would queue a second one behind it. */
+  function readOrchestratorStatus() {
+    return (statusBeingRead ??= Promise.resolve()
+      .then(() => api.fetchApi("/comfyui_mcp_panel/status"))
+      .then((response) => response.json())
+      .catch(() => ({}))
+      .finally(() => { statusBeingRead = null; }));
   }
 
   async function notifyLauncherHandshake() {
@@ -46288,9 +46290,10 @@ function buildPanel() {
   const answers = (foreign) => client.isConnected() && (!foreign || liveStatus === "connected");
 
   /** Whether the address just dialled answers. ComfyUI can't always tell: it may run on
-   *  another computer or in a container. The tunnel of an https page takes longer. */
-  async function answersSoon(foreign = false) {
-    const tries = location.protocol === "https:" ? 25 : 15;
+   *  another computer or in a container. The tunnel of an https page takes longer.
+   *  `unlikely`: ComfyUI on this computer has just seen no agent. */
+  async function answersSoon(foreign = false, unlikely = false) {
+    const tries = location.protocol === "https:" ? 25 : unlikely ? 7 : 15;
     // An open socket gets longer: a slow agent of ours can look like another program.
     for (let i = 0; i < (client.isConnected() ? 30 : tries) && !answers(foreign); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     return answers(foreign);
@@ -46388,8 +46391,8 @@ function buildPanel() {
     return url && url !== lastAutoUrl && !isDefaultBridgeUrl(url) ? url : "";
   }
 
-  async function planConnection() {
-    const status = await readOrchestratorStatus();
+  async function planConnection(asked = readOrchestratorStatus()) {
+    const status = await asked;
     const advertised = await fetchAdvertisedBridge();
     // #1596 — advertised local and a live 9180 peer must be connected BEFORE
     // launcher /start. Spawning 9199 because 9199 is silent strands a session
@@ -46408,7 +46411,7 @@ function buildPanel() {
     // ComfyUI checks the default ports, on its own computer.
     const foreign = !running && status?.port_held_by_other_process === true
       && isLoopbackHostname(location.hostname) && (!plan.url || isDefaultBridgeUrl(plan.url));
-    return { ...plan, running, elsewhere, foreign, known: typeof status?.running === "boolean", hint: running || !!advertised.local || !!advertised.secure };
+    return { ...plan, status, advertised, running, elsewhere, foreign, known: typeof status?.running === "boolean", hint: running || !!advertised.local || !!advertised.secure };
   }
 
   /** Dials the agent the plan found and returns that dial, or null if it found none. */
@@ -46420,7 +46423,7 @@ function buildPanel() {
       client.setUrl(plan.url, { persist: false });
       urlInput.value = lastAutoUrl = plan.url; // shown, not saved
     }
-    return connectAgent();
+    return connectAgent({ found: plan }); // asking ComfyUI again can take seconds
   }
 
   function takePress() {
@@ -46433,10 +46436,12 @@ function buildPanel() {
   async function startMcpThenConnect(byPerson = false) {
     const generation = ++launcherStartGeneration;
     connectPressed ||= byPerson;
+    if (byPerson) note(tr("app.looking", "Looking for the agent…"));
+    const asked = readOrchestratorStatus(); // while the settings load
     // The decision to start a launcher must see the same pin as the handshake.
     await settingsHydrated;
     if (generation !== launcherStartGeneration) return;
-    const plan = await planConnection();
+    const plan = await planConnection(asked);
     if (generation !== launcherStartGeneration) return;
     const dial = connectToRunning(plan);
     if (dial) {
@@ -46448,7 +46453,7 @@ function buildPanel() {
       // ComfyUI keeps the last address after that agent has ended, and a saved one can be
       // older still. So the press isn't done until something answers.
       await dial;
-      let found = await answersSoon(plan.foreign);
+      let found = await answersSoon(plan.foreign, plan.known && !plan.running && isLoopbackHostname(location.hostname));
       if (generation !== launcherStartGeneration) return;
       // Without a press, an address the person saved is left alone.
       if (!found && plan.running && (connectPressed || !pinnedUrl())) {
@@ -46497,6 +46502,7 @@ function buildPanel() {
       return;
     }
     takePress(); // the launcher took it
+    launcherNote?.remove();
     const deadline = Date.now() + 90_000;
     let delay = 500;
     while (Date.now() < deadline && generation === launcherStartGeneration) {
@@ -46590,7 +46596,7 @@ function buildPanel() {
         // and ephemeral, so connect WITHOUT persisting it as the saved default.
         // The local ws:// advertisement is next: the orchestrator named the port
         // it bound, so dial that before any compiled default (#1596).
-        const advertised = await fetchAdvertisedBridge();
+        const advertised = opts.found?.advertised ?? (await fetchAdvertisedBridge());
         if (myGen !== connectGen) return;
         const secure = location.protocol === "https:" ? advertised.secure : null;
         if (secure) {
@@ -46601,7 +46607,7 @@ function buildPanel() {
             directLocalBridge.choose({ secureUrl: secure, localUrl: advertised.local }) || secure;
           if (target !== client.currentUrl()) client.setUrl(target, { persist: false });
         } else {
-          const status = await readOrchestratorStatus();
+          const status = opts.found?.status ?? (await readOrchestratorStatus());
           if (myGen !== connectGen) return;
           const plan = connectEntryPlan({
             pinnedUrl: pinnedUrl(), // typed meanwhile
@@ -49534,8 +49540,7 @@ function buildPanel() {
   // or an older pack (no field) simply advertises no path.
   const probeLocalComfyuiPath = async () => {
     try {
-      const res = await api.fetchApi("/comfyui_mcp_panel/status");
-      const data = await res.json().catch(() => ({}));
+      const data = await readOrchestratorStatus();
       if (typeof data?.comfyui_path === "string") _localComfyuiPath = data.comfyui_path;
     } catch {
       // No status route — advertise no local path (orchestrator falls back to
@@ -49558,6 +49563,7 @@ function buildPanel() {
       orchestratorRunning: statusData?.running === true,
       autostartEnabled: getSetting(SETTING_AUTOSTART_MCP) !== false,
     });
+    if (launcherStartGeneration && action !== "idle") return; // Connect was pressed already
     if (action === "connect") {
       void connectAgent();
       return;
@@ -50073,13 +50079,14 @@ function registerExtensionWhenReady(tries = 0) {
 
       const tabSpec = {
         id: tabId,
-        title: tr("panel.agent", "Agent"),
+        // A name, so it is the same in every language. ComfyUI has an "Agent" tab of its own.
+        title: "ComfyUI-MCP",
         // The chat bubble. The sidebar rail is a row of FUNCTION glyphs (assets,
         // nodes, models, workflows…), so a brand mark there reads as decoration
         // and doesn't say what the tab does — brand belongs in the panel header,
         // which is where the wordmark now lives.
         icon: "pi pi-comments",
-        tooltip: tr("panel.comfyui_agent_panel_your_agent_session_s", "ComfyUI Agent Panel — your agent session's window into this graph"),
+        tooltip: "ComfyUI-MCP Agent",
         type: "custom",
         // KEEP-ALIVE: the panel (bridge client, agent session, chat DOM) is built
         // ONCE and survives tab switches. render() re-attaches the same root into
