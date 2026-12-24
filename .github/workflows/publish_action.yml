@@ -17,9 +17,15 @@ permissions:
   contents: write
   actions: read
 
+# Two runs for the same commit (a push and a manual start) go one after the other.
+concurrency:
+  group: publish-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -347,8 +353,8 @@ jobs:
 
       # Both workflows start on the same push, so wait for CI here. Only CI's run for the
       # push of this exact commit counts: a pull request's run tests a merge that may
-      # differ. After 30 minutes, or if CI fails, nothing is published. Rerun this job
-      # once CI has passed.
+      # differ. After 30 minutes (an hour if GitHub doesn't answer), or if CI fails, nothing
+      # is published. Rerun this job once CI has passed.
       - name: CI must have passed on this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -357,7 +363,7 @@ jobs:
         run: |
           set -euo pipefail
           for ((i = 0; i < WAIT_ATTEMPTS; i++)); do
-            if ! state="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 \
+            if ! state="$(timeout 15 gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 \
                 --json status,conclusion --jq '.[0] | if . == null then "none" else .status + " " + .conclusion end')"; then
               state="unknown"
             fi
