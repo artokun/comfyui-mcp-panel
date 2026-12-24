@@ -9,6 +9,7 @@ All notable changes to this project are documented here. This project adheres to
 ## [1.3.0] - 2026-12-23
 
 ### Changed
+- The panel's tab in the sidebar is now called **ComfyUI-MCP**, in every language. ComfyUI's own **Agent** tab is a different feature.
 - **Connect** opens the ComfyUI MCP desktop app when no agent is running, or helps you download it if you don't have it, and the chat connects by itself once the app is ready. If ComfyUI is on another computer behind https and this browser isn't paired yet, it says to press **Open ComfyUI** in the app. On a phone or tablet it says to use a computer instead. The terminal commands are still there under **Use a terminal instead**.
 - The pairing box says first what to do in the ComfyUI MCP app. The code from the terminal comes second.
 - The ComfyUI MCP app can open ComfyUI with the panel already showing and the cursor in the message box. It never sends anything for you.

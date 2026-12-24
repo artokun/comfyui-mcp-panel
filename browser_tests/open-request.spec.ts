@@ -104,3 +104,28 @@ test('first start: the panel opens behind ComfyUI\'s window and gets the cursor 
   await expect(dialogs(page)).toHaveCount(0)
   await expect(box(page)).toBeFocused({ timeout: 5000 })
 })
+
+test('the tab has its own name, and its dot does not land on another "Agent" tab', async ({ page, panel, mockBridge }) => {
+  await used(page)
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await panel.goto()
+  await page.evaluate(() =>
+    (window as any).comfyAPI.app.app.extensionManager.registerSidebarTab({
+      id: 'someone.else', title: 'Agent', icon: 'pi pi-comments', type: 'custom', render: () => {},
+    }))
+  await panel.openSidebar()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.connect()
+  await panel.waitForStatus('connected')
+  const button = (id: string) => page.locator(`[data-testid="${id}-tab-button"], button[class~="${id}-tab-button"]`).first()
+  const ours = button('comfyui-mcp.agent')
+  await expect(ours).toHaveText('ComfyUI-MCP')
+  await expect(ours).toHaveAccessibleName('ComfyUI-MCP Agent')
+  await button('someone.else').click()
+  mockBridge.startTurn()
+  await expect(ours.locator('.cmcp-tab-spinner')).toBeVisible()
+  await expect(page.locator('.cmcp-tab-spinner')).toHaveCount(1)
+  mockBridge.turnDone()
+  await expect(ours.locator('.cmcp-tab-dot')).toBeVisible()
+  await expect(page.locator('.cmcp-tab-dot')).toHaveCount(1)
+})

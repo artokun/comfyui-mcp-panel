@@ -453,7 +453,6 @@
       "collapsed_node": "Nodo {node_id} contraído",
       "comfy_mcp_agent": "Comfy MCP Agent",
       "comfyui_agent_panel_recent_changes": "Panel del agente de ComfyUI {version} — cambios recientes:",
-      "comfyui_agent_panel_your_agent_session_s": "Panel del agente de ComfyUI — la ventana de tu sesión de agente a este grafo",
       "comfyui_is_back_reconnecting_the_agent": "ComfyUI ha vuelto — reconectando el agente…",
       "comfyui_is_restarting": "ComfyUI se está reiniciando…",
       "coming_soon": " — próximamente",

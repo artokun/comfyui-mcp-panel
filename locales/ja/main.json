@@ -423,7 +423,6 @@
       "collapsed_node": "ノード {node_id} を折りたたみました",
       "comfy_mcp_agent": "Comfy MCP Agent",
       "comfyui_agent_panel_recent_changes": "ComfyUI エージェントパネル {version} — 最近の変更:",
-      "comfyui_agent_panel_your_agent_session_s": "ComfyUI エージェントパネル — エージェントのセッションがこのグラフを覗く窓",
       "comfyui_is_back_reconnecting_the_agent": "ComfyUI が復帰しました — エージェントに再接続しています…",
       "comfyui_is_restarting": "ComfyUI を再起動しています…",
       "coming_soon": " — 近日公開",

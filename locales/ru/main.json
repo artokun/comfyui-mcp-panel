@@ -468,7 +468,6 @@
       "collapsed_node": "Узел {node_id} свёрнут",
       "comfy_mcp_agent": "Comfy MCP Agent",
       "comfyui_agent_panel_recent_changes": "Панель агента ComfyUI {version} — недавние изменения:",
-      "comfyui_agent_panel_your_agent_session_s": "Панель агента ComfyUI — окно вашей сессии агента в этот граф",
       "comfyui_is_back_reconnecting_the_agent": "ComfyUI снова доступен — переподключаем агента…",
       "comfyui_is_restarting": "ComfyUI перезапускается…",
       "coming_soon": " — скоро",

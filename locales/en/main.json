@@ -526,7 +526,6 @@
       "collapsed_node": "Collapsed node {node_id}",
       "comfy_mcp_agent": "Comfy MCP Agent",
       "comfyui_agent_panel_recent_changes": "ComfyUI Agent Panel {version} — recent changes:",
-      "comfyui_agent_panel_your_agent_session_s": "ComfyUI Agent Panel — your agent session's window into this graph",
       "comfyui_is_back_reconnecting_the_agent": "ComfyUI is back — reconnecting the agent…",
       "comfyui_is_busy_wait_for_the_current_render": "ComfyUI is busy — wait for the current render, then retry the restart.",
       "comfyui_is_restarting": "ComfyUI is restarting…",

@@ -423,7 +423,6 @@
       "collapsed_node": "已收合節點 {node_id}",
       "comfy_mcp_agent": "Comfy MCP Agent",
       "comfyui_agent_panel_recent_changes": "ComfyUI 代理面板 {version} —— 最近的變更：",
-      "comfyui_agent_panel_your_agent_session_s": "ComfyUI 代理面板 —— 你的代理工作階段看向這張節點圖的窗口",
       "comfyui_is_back_reconnecting_the_agent": "ComfyUI 回來了 —— 正在重新連線代理…",
       "comfyui_is_restarting": "ComfyUI 正在重新啟動…",
       "coming_soon": " —— 即將推出",

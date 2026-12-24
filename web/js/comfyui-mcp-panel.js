@@ -50079,13 +50079,14 @@ function registerExtensionWhenReady(tries = 0) {
 
       const tabSpec = {
         id: tabId,
-        title: tr("panel.agent", "Agent"),
+        // A name, so it is the same in every language. ComfyUI has an "Agent" tab of its own.
+        title: "ComfyUI-MCP",
         // The chat bubble. The sidebar rail is a row of FUNCTION glyphs (assets,
         // nodes, models, workflows…), so a brand mark there reads as decoration
         // and doesn't say what the tab does — brand belongs in the panel header,
         // which is where the wordmark now lives.
         icon: "pi pi-comments",
-        tooltip: tr("panel.comfyui_agent_panel_your_agent_session_s", "ComfyUI Agent Panel — your agent session's window into this graph"),
+        tooltip: "ComfyUI-MCP Agent",
         type: "custom",
         // KEEP-ALIVE: the panel (bridge client, agent session, chat DOM) is built
         // ONCE and survives tab switches. render() re-attaches the same root into
