@@ -93,8 +93,10 @@ Every provider shares one orchestrator on one loopback port (default
 **Via ComfyUI Manager:**
 
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
-2. Click the version number and choose the newest version, **Latest (1.2.2)**. Don't keep
-   **Latest stable**: it is an old version.
+2. Click the version number and choose the entry with the highest version number (1.2.2 or
+   newer). Go by the number, not by the word **Latest**: depending on your ComfyUI version,
+   the right entry is called **Latest (1.2.2)** or just **1.2.2**. The entry that is already
+   selected can be an old version.
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
