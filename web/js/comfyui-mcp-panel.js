@@ -7192,7 +7192,7 @@ function triggerSecret(envKey, friendly) {
         window.alert(
           tr(
             "panel.open_the_agent_panel_connect_then_set",
-            "Open the Agent panel, connect, then set the {name} token again.",
+            "Open the ComfyUI-MCP panel, connect, then set the {name} token again.",
             { name: friendly },
           ),
         );
@@ -7963,7 +7963,7 @@ function panelSettingsList() {
       get category() { return cat(tr("panel.general", "General"), "Panel UI scale (%)"); },
       sortOrder: 143,
       tooltip:
-        "Scales the whole Agent sidebar — text, icons and spacing together. Raise it if the panel is hard " +
+        "Scales the whole ComfyUI-MCP sidebar — text, icons and spacing together. Raise it if the panel is hard " +
         "to read on a high-DPI or large display. 100% is the default; 100-250. Applies immediately, to " +
         "every open panel. For text, the panel also exposes a CSS variable: setting `--cmcp-fs` " +
         "(default 0.8125rem) on `:root` or `.cmcp-root` in a user stylesheet scales the panel's font " +
@@ -42268,7 +42268,7 @@ function buildPanel() {
     clear.addEventListener("click", async () => {
       if (!threads.length) return;
       const confirmed = globalThis.confirm?.(
-        tr("panel.clear_all_agent_panel_chat_history_from", "Clear all Agent Panel chat history from this browser?") +
+        tr("panel.clear_all_agent_panel_chat_history_from", "Clear all ComfyUI-MCP chat history from this browser?") +
           "\n\n" +
           tr(
             "panel.this_affects_every_workflow_and_open_comfyui",
@@ -46244,10 +46244,11 @@ function buildPanel() {
   let launcherHandshakeNotifying = false;
 
   /** One question at a time: each can take a second or more on Windows, and the
-   *  browser would queue a second one behind it. */
+   *  browser would queue a second one behind it. Given up after 10 s, so one that never
+   *  gets an answer doesn't hold up later presses. */
   function readOrchestratorStatus() {
     return (statusBeingRead ??= Promise.resolve()
-      .then(() => api.fetchApi("/comfyui_mcp_panel/status"))
+      .then(() => api.fetchApi("/comfyui_mcp_panel/status", { signal: AbortSignal.timeout(10_000) }))
       .then((response) => response.json())
       .catch(() => ({}))
       .finally(() => { statusBeingRead = null; }));
@@ -46294,7 +46295,7 @@ function buildPanel() {
 
   /** Whether the address just dialled answers. ComfyUI can't always tell: it may run on
    *  another computer or in a container. The tunnel of an https page takes longer.
-   *  `unlikely`: ComfyUI on this computer has just seen no agent. */
+   *  `unlikely`: ComfyUI on this computer has just seen no agent, and it knows the address. */
   async function answersSoon(foreign = false, unlikely = false) {
     const tries = location.protocol === "https:" ? 25 : unlikely ? 7 : 15;
     // An open socket gets longer: a slow agent of ours can look like another program.
@@ -46456,7 +46457,8 @@ function buildPanel() {
       // ComfyUI keeps the last address after that agent has ended, and a saved one can be
       // older still. So the press isn't done until something answers.
       await dial;
-      let found = await answersSoon(plan.foreign, plan.known && !plan.running && isLoopbackHostname(location.hostname));
+      // ComfyUI's check says nothing about an address the person saved.
+      let found = await answersSoon(plan.foreign, plan.known && !plan.running && !pinnedUrl() && isLoopbackHostname(location.hostname));
       if (generation !== launcherStartGeneration) return;
       // Without a press, an address the person saved is left alone.
       if (!found && plan.running && (connectPressed || !pinnedUrl())) {

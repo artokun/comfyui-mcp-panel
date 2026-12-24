@@ -69,7 +69,7 @@
   },
   "comfyui-mcp_uiScale": {
     "name": "Échelle de l'interface du panneau (%)",
-    "tooltip": "Met à l'échelle toute la barre latérale Agent — texte, icônes et espacements ensemble. Augmentez-la si le panneau est difficile à lire sur un écran haute densité ou de grande taille. 100 % par défaut ; de 100 à 250. S'applique immédiatement, à tous les panneaux ouverts. À noter : redéfinir `.cmcp-root { font-size }` dans une feuille de style utilisateur ne fonctionne PAS — les tailles internes du panneau sont en `rem`, qui se résolvent par rapport à la racine de la page et non au panneau, si bien que la plupart des textes l'ignorent. Ce réglage est la façon prise en charge de mettre le panneau à l'échelle."
+    "tooltip": "Met à l'échelle toute la barre latérale ComfyUI-MCP — texte, icônes et espacements ensemble. Augmentez-la si le panneau est difficile à lire sur un écran haute densité ou de grande taille. 100 % par défaut ; de 100 à 250. S'applique immédiatement, à tous les panneaux ouverts. À noter : redéfinir `.cmcp-root { font-size }` dans une feuille de style utilisateur ne fonctionne PAS — les tailles internes du panneau sont en `rem`, qui se résolvent par rapport à la racine de la page et non au panneau, si bien que la plupart des textes l'ignorent. Ce réglage est la façon prise en charge de mettre le panneau à l'échelle."
   },
   "comfyui-mcp_stallWarningSeconds": {
     "name": "Alerte de rendu bloqué (secondes)",

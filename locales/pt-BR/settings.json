@@ -69,7 +69,7 @@
   },
   "comfyui-mcp_uiScale": {
     "name": "Escala da interface do painel (%)",
-    "tooltip": "Escala toda a barra lateral do agente — texto, ícones e espaçamento juntos. Aumente se o painel estiver difícil de ler em uma tela grande ou de alto DPI. O padrão é 100%; de 100 a 250. Vale na hora, em todos os painéis abertos. Note que sobrescrever `.cmcp-root { font-size }` em uma folha de estilo do usuário NÃO funciona: os tamanhos internos do painel são em `rem`, que se resolvem contra a raiz da página e não contra o painel, então a maior parte do texto ignora isso. Esta configuração é a forma suportada de escalar o painel."
+    "tooltip": "Escala toda a barra lateral do ComfyUI-MCP — texto, ícones e espaçamento juntos. Aumente se o painel estiver difícil de ler em uma tela grande ou de alto DPI. O padrão é 100%; de 100 a 250. Vale na hora, em todos os painéis abertos. Note que sobrescrever `.cmcp-root { font-size }` em uma folha de estilo do usuário NÃO funciona: os tamanhos internos do painel são em `rem`, que se resolvem contra a raiz da página e não contra o painel, então a maior parte do texto ignora isso. Esta configuração é a forma suportada de escalar o painel."
   },
   "comfyui-mcp_stallWarningSeconds": {
     "name": "Aviso de renderização travada (segundos)",

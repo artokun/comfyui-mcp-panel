@@ -376,7 +376,7 @@ test("the secure-token recovery alert is translated too", () => {
     .map((m) => ({ key: JSON.parse(m[1]), text: JSON.parse(m[2]) }))
     .find((c) => c.key === "panel.open_the_agent_panel_connect_then_set");
   assert.ok(call, "the recovery alert must go through tr()");
-  assert.equal(call.text, "Open the Agent panel, connect, then set the {name} token again.");
+  assert.equal(call.text, "Open the ComfyUI-MCP panel, connect, then set the {name} token again.");
   // `${friendly}` back in the string would render the provider name but drop the
   // translation's freedom to move it — several languages cannot keep it in this position.
   assert.doesNotMatch(body, /\$\{friendly\}/, "the provider name must interpolate through tr()'s vars");

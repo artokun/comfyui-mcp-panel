@@ -69,7 +69,7 @@
   },
   "comfyui-mcp_uiScale": {
     "name": "Panel arayüz ölçeği (%)",
-    "tooltip": "Ajan kenar çubuğunun tamamını ölçekler — metin, simgeler ve boşluklar birlikte. Panel yüksek DPI'lı ya da büyük bir ekranda zor okunuyorsa artırın. Varsayılan %100; aralık 100-250. Anında ve açık olan her panele uygulanır. Bir kullanıcı stil dosyasında `.cmcp-root { font-size }` değerini geçersiz kılmanın İŞE YARAMADIĞINI unutmayın: panelin iç ölçüleri `rem` cinsindendir ve panele değil sayfa köküne göre çözülür, bu yüzden metinlerin çoğu bunu yok sayar. Paneli ölçeklendirmenin desteklenen yolu bu ayardır."
+    "tooltip": "ComfyUI-MCP kenar çubuğunun tamamını ölçekler — metin, simgeler ve boşluklar birlikte. Panel yüksek DPI'lı ya da büyük bir ekranda zor okunuyorsa artırın. Varsayılan %100; aralık 100-250. Anında ve açık olan her panele uygulanır. Bir kullanıcı stil dosyasında `.cmcp-root { font-size }` değerini geçersiz kılmanın İŞE YARAMADIĞINI unutmayın: panelin iç ölçüleri `rem` cinsindendir ve panele değil sayfa köküne göre çözülür, bu yüzden metinlerin çoğu bunu yok sayar. Paneli ölçeklendirmenin desteklenen yolu bu ayardır."
   },
   "comfyui-mcp_stallWarningSeconds": {
     "name": "İşleme takılma uyarısı (saniye)",

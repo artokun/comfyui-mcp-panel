@@ -138,7 +138,7 @@ export function renderStarvationReport(info = {}) {
   const f = info.frontendVersion || "unknown";
   const s = Math.round((info.waitedMs ?? RENDER_STARVATION_MS) / 1000);
   return (
-    `[comfyui-mcp-panel] the Agent tab has been selected for ~${s}s but no panel content exists ` +
+    `[comfyui-mcp-panel] the ComfyUI-MCP tab has been selected for ~${s}s but no panel content exists ` +
     `(no .cmcp-root in the document). The tab registered and was selected, yet the panel was ` +
     `either never asked to render or its content was removed as soon as it was attached. ` +
     `That is a compatibility fault between panel ${p} and ComfyUI frontend ${f}. ` +

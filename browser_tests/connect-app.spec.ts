@@ -4,6 +4,7 @@
  * test that needs the app dispatches the blur the real one causes.
  */
 import { createHmac } from 'node:crypto'
+import { type AddressInfo, connect, createServer } from 'node:net'
 import type { Locator, Page } from '@playwright/test'
 import { MockBridge } from './fixtures/MockBridge'
 import { fakeDesktop, seen } from './fixtures/fakeDesktop'
@@ -225,6 +226,44 @@ test.describe('the agent ended, ComfyUI kept running', () => {
       return route.fulfill({ json: { ...Object.fromEntries(others), ...mine } })
     })
   }
+
+  for (const wait of [1000, 1300]) {
+    test(`a saved address that answers after ${wait} ms is used, and the app stays closed`, async ({ page, panel, mockBridge }) => {
+      const slow = createServer((socket) => {
+        const bridge = connect(Number(new URL(mockBridge.url).port), '127.0.0.1')
+        for (const end of [socket, bridge]) end.on('error', () => { socket.destroy(); bridge.destroy() })
+        bridge.pipe(socket)
+        setTimeout(() => socket.pipe(bridge), wait)
+      })
+      await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve))
+      try {
+        await fakeDesktop(page, { app: true })
+        await savedBefore(page, `ws://127.0.0.1:${(slow.address() as AddressInfo).port}`)
+        await comfySays(page, { local: null, status: { running: false } })
+        await panel.goto()
+        await pressConnect(page, panel)
+        await expect.poll(() => panel.status(), { timeout: 10_000 }).toBe('connected')
+        await page.waitForTimeout(2000)
+        expect((await seen(page)).links).toEqual([])
+      } finally {
+        slow.close()
+      }
+    })
+  }
+
+  test('a check that never gets an answer: the app opens anyway, once, and ComfyUI is asked again', async ({ page, panel }) => {
+    await fakeDesktop(page, { app: true })
+    await comfySays(page, { local: GONE, status: { running: false } })
+    let asked = 0
+    await page.route('**/comfyui_mcp_panel/status*', () => { asked++ })
+    await panel.goto()
+    await pressConnect(page, panel)
+    await panel.root.getByRole('button', { name: 'Connect', exact: true }).first().click()
+    await expect.poll(async () => (await seen(page)).links.length, { timeout: 16_000 }).toBe(1)
+    const before = asked
+    await expect.poll(() => asked, { timeout: 8000 }).toBeGreaterThan(before)
+    expect((await seen(page)).links).toHaveLength(1)
+  })
 
   test('two restarts on other ports: the open page follows, and saves none of them', async ({ page, panel, mockBridge }) => {
     test.setTimeout(90_000)
