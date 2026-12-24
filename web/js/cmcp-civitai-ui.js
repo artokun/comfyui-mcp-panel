@@ -2471,7 +2471,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
           }
           say(step = tr("civitai_ui.finish_in_window",
             "Sign in and approve in the CivitAI window. This panel finishes the rest."));
-          if (!remote) return;
+          // Also at localhost: through a tunnel or Docker, ComfyUI can still be elsewhere.
           const other = el("details");
           other.append(el("summary", null, tr("civitai_ui.window_shows_error", "The window shows an error")),
             el("div", "cmcp-cv-lb-muted", tr("civitai_ui.paste_instead", "Copy its full address and paste it here.")));
