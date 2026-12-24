@@ -12,8 +12,10 @@ on:
 # `v<X>` tag. contents: write is that push; the job still cannot trigger a
 # second publish — GitHub does not run a branches-filtered workflow for a tag
 # ref, and GITHUB_TOKEN pushes do not re-fire workflows anyway (#1882).
+# actions: read lets the job look up the CI run of its own commit.
 permissions:
   contents: write
+  actions: read
 
 jobs:
   publish:
@@ -246,8 +248,8 @@ jobs:
       - name: Python compile check (__init__.py)
         run: python -m py_compile __init__.py
 
-      # The publish starts beside CI and doesn't wait for it, so the route tests run here
-      # too: what they check is behaviour that the registry has flagged.
+      # CI runs these too. They run here as well because what they check is behaviour that
+      # the registry has flagged, on the Python version that publishes.
       - name: Route and registry flag tests (aiohttp)
         run: |
           python -m pip install --quiet aiohttp
@@ -342,6 +344,32 @@ jobs:
           print(f"publishing {proj['name']} {proj['version']} (all four release version witnesses match)")
           PY
       # --------------------------------------------------------------------
+
+      # Both workflows start on the same push, so wait for CI here. Only CI's run for the
+      # push of this exact commit counts: a pull request's run tests a merge that may
+      # differ. After 30 minutes, or if CI fails, nothing is published. Rerun this job
+      # once CI has passed.
+      - name: CI must have passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WAIT_ATTEMPTS: 120
+        run: |
+          set -euo pipefail
+          for ((i = 0; i < WAIT_ATTEMPTS; i++)); do
+            if ! state="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 \
+                --json status,conclusion --jq '.[0] | if . == null then "none" else .status + " " + .conclusion end')"; then
+              state="unknown"
+            fi
+            case "$state" in
+              "completed success") echo "CI passed on $GITHUB_SHA"; exit 0 ;;
+              completed*) echo "::error::CI did not pass on $GITHUB_SHA ($state). Nothing is published."; exit 1 ;;
+            esac
+            echo "CI on $GITHUB_SHA: $state"
+            sleep 15
+          done
+          echo "::error::CI has not passed on $GITHUB_SHA in time. Nothing is published."
+          exit 1
 
       # Every publish to the Registry has shipped with a BLANK changelog.
       # `comfy node publish` accepts `--changelog-file <path>` — the Registry
