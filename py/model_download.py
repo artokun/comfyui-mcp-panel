@@ -964,7 +964,8 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
                 await _fetch(job, session)
             _finish(job, "done")
             _log.info(
-                "model download finished: %s (%d bytes)", job["_dest"], job["downloaded"]
+                "model download finished: %s/%s (%d bytes)",
+                job["folder"], job["filename"], job["downloaded"],
             )
         except asyncio.CancelledError:
             if job["_discard"]:
@@ -980,8 +981,9 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
             # never logged: a signed link carries its credential in it.
             expected = isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError, OSError))
             _log.warning(
-                "model download failed for %s: %s",
-                job["_dest"],
+                "model download failed for %s/%s: %s",
+                job["folder"],
+                job["filename"],
                 type(error).__name__,
                 exc_info=not expected,
             )

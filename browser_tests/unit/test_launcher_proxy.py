@@ -205,11 +205,18 @@ class LauncherRouteOrigin(unittest.TestCase):
         self.assertEqual(self.calls, ["start"])
 
     def test_same_site_get_without_an_origin_header_still_works(self):
-        # A same-origin GET sends neither Origin nor Referer. Demanding one
-        # would break the status probe the panel polls.
+        # A same-origin GET sends no Origin. Over https or localhost the browser says
+        # Sec-Fetch-Site; over plain http it sends the page as Referer.
+        for page in ({"Sec-Fetch-Site": "same-origin"}, {"Referer": _PAGE_ORIGIN + "/"}):
+            self.calls.clear()
+            response = self.call(_STATUS_ROUTE, {"Host": _PAGE_HOST, **page})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(self.calls, ["status"])
+
+    def test_status_needs_the_page_or_this_computer(self):
         response = self.call(_STATUS_ROUTE, {"Host": _PAGE_HOST})
-        self.assertEqual(response.status, 200)
-        self.assertEqual(self.calls, ["status"])
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.calls, [])
 
     def test_cross_origin_get_is_refused_too(self):
         response = self.call(

@@ -119,6 +119,15 @@ _SESSION_READS = {
     "/api/trpc/image.getInfinite",
 }
 _SESSION_WRITES = _COLLECTION_WRITES | {_REACTION_PATH}
+# Everything the panel's CivitAI view asks for. A request for any other path is
+# refused, so the caller's address only chooses among these.
+_API_PATHS = _SESSION_READS | _SESSION_WRITES | {
+    "/api/trpc/leaderboard.getLeaderboard",
+    "/api/v1/creators",
+    "/api/v1/images",
+    "/api/v1/models",
+}
+_MODEL_PATH = re.compile(r"/api/v1/models/[0-9]{1,20}")
 
 
 def _search_scope_denied(text):
@@ -257,7 +266,7 @@ def _host_ok(url):
         return (
             target.scheme == "https"
             and target.netloc.lower() == _API_ORIGIN
-            and target.path.startswith("/api/")
+            and (target.path in _API_PATHS or _MODEL_PATH.fullmatch(target.path) is not None)
         )
     except Exception:
         return False
@@ -908,7 +917,7 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
                     if not retry:
                         if not read:
                             return _proxy_error(web, "CivitAI did not confirm the change. Check its status before trying again.", 502)
-                        _log.warning("civitai api failed: %s", e)
+                        _log.warning("civitai api failed: %s (%s)", _failure_kind(e), type(e).__name__)
                         return _proxy_error(web, "could not reach CivitAI: " + _failure_kind(e), 502, retryable=True)
         return _proxy_error(web, "could not reach CivitAI", 502, retryable=True)
 
@@ -977,7 +986,7 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
                         )
                 return web.Response(status=502, text="CivitAI redirected the image too many times")
             except Exception as e:
-                _log.warning("civitai media failed: %s", e)
+                _log.warning("civitai media failed: %s (%s)", _failure_kind(e), type(e).__name__)
                 return web.Response(status=502, text="could not load the image from CivitAI")
 
     # Model-version file download (the Workflows tab's "load onto canvas").
@@ -1093,9 +1102,12 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
                         return out
                 return _proxy_error(web, "CivitAI redirected the download too many times", 502, retryable=True)
             except Exception as e:
-                # Surface the traceback to ComfyUI's log — a swallowed handler
-                # exception here reads as an opaque 502 to the panel.
-                _log.warning("civitai download failed: %s", e, exc_info=True)
+                # A network failure gets one line without its own text, which can
+                # hold a signed address. Anything unexpected gets a traceback.
+                _log.warning(
+                    "civitai download failed: %s (%s)", _failure_kind(e), type(e).__name__,
+                    exc_info=not isinstance(e, (aiohttp.ClientError, asyncio.TimeoutError, OSError)),
+                )
                 if streaming:
                     # mid-stream failure: headers are gone — abort the
                     # connection so the client's fetch fails loudly
@@ -1152,6 +1164,9 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
     @routes.get("/comfyui_mcp_panel/civitai/oauth/status")
     async def _oauth_status(request):
         nonlocal rejected_write
+        # Whether somebody is signed in is as private as the session itself.
+        if not _may_use_session(request):
+            return _proxy_error(web, "the CivitAI session is only shown to the page this ComfyUI serves", 403)
         async with _session() as session:
             async with token_lock:
                 denied, rejected_write = rejected_write, None

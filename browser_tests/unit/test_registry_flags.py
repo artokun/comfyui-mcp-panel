@@ -51,7 +51,34 @@ FOREIGN = (
 OPEN = {
     ("GET", "/version"): "the installed version and what this caller may use",
     ("GET", "/status"): "whether an agent runs; paths on this computer only for this computer",
-    ("GET", "/civitai/oauth/status"): "says signed out to a caller that may not use the session",
+}
+
+# Routes that answer a program on another computer, each with its reason: comfyui-mcp
+# may run on another computer than ComfyUI. Every other route needs the page this
+# ComfyUI serves, or a program on this computer.
+SHARED = {
+    **OPEN,
+    ("GET", "/bridge_url"): "comfyui-mcp reads the local address; the tunnel is left out",
+    ("POST", "/advertise_bridge"): "comfyui-mcp says where it is; the browser checks the signature",
+    ("GET", "/apps"): "comfyui-mcp's app tools",
+    ("POST", "/apps"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}"): "comfyui-mcp's app tools",
+    ("PUT", "/apps/{id}"): "comfyui-mcp's app tools",
+    ("DELETE", "/apps/{id}"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}/bundle"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}/thumbnail"): "comfyui-mcp's app tools",
+    ("POST", "/apps/{id}/run"): "comfyui-mcp's app tools",
+    ("GET", "/apps/{id}/runs/{prompt_id}"): "comfyui-mcp's app tools",
+    ("POST", "/civitai/api"): "public CivitAI data, without the user's session",
+    ("GET", "/civitai/media"): "public CivitAI pictures",
+    ("GET", "/civitai/download"): "public CivitAI files, without the user's session",
+    ("GET", "/media/list"): "comfyui-mcp's media tools",
+    ("POST", "/media/trash"): "comfyui-mcp's media tools; can be restored",
+    ("POST", "/media/restore"): "comfyui-mcp's media tools",
+    ("POST", "/models/download"): "only when the owner allows model downloads",
+    ("GET", "/models/download/{id}"): "only when the owner allows model downloads",
+    ("POST", "/models/download/{id}/cancel"): "only when the owner allows model downloads",
+    ("GET", "/models/downloads"): "only when the owner allows model downloads",
 }
 
 # A request for each route that gets past its input check, and the answer our own page
@@ -266,6 +293,64 @@ class EveryRoute(_Routes):
                         for private in (self.base, _REPO):
                             self.assertNotIn(json.dumps(private)[1:-1], text)
 
+    async def test_another_computer_gets_an_answer_only_where_listed(self):
+        """information-disclosure, unauthenticated-side-effect"""
+        for route in self.routes():
+            with self.subTest(route=route):
+                request = await self.prepare(route)
+                before = self.state()
+                status, _ = await self.send(request, FAR)
+                if route in SHARED:
+                    self.assertNotEqual(status, 403)
+                else:
+                    self.assertEqual(status, 403)
+                    for was, now in zip(before, self.state()):
+                        self.assertEqual(now, was)
+
+    async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
+        """information-disclosure"""
+        proxy = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
+        tokens = {"access": "marker-a", "refresh": "marker-r", "exp": 9e12}
+        with patch.object(proxy, "_load_tokens", lambda: tokens):
+            _, text = await self.send(("GET", "/civitai/oauth/status", None), self.page)
+            self.assertTrue(json.loads(text)["signed_in"], text)
+            for headers in (FAR, *FOREIGN):
+                for route in self.routes():
+                    _, text = await self.send(await self.prepare(route), headers)
+                    self.assertNotIn('"signed_in": true', text, route)
+                    self.assertNotIn("marker-", text, route)
+
+    async def test_the_log_names_no_private_address_or_file(self):
+        """information-disclosure: ComfyUI serves its log to every caller."""
+        lines = []
+
+        class Keep(logging.Handler):
+            def emit(self, record):
+                lines.append(record.getMessage())
+
+        keep = Keep(level=logging.DEBUG)
+        root = logging.getLogger()
+        level = root.level
+        root.addHandler(keep)
+        root.setLevel(logging.DEBUG)
+        logging.disable(logging.NOTSET)
+        self.addCleanup(root.setLevel, level)
+        self.addCleanup(root.removeHandler, keep)
+        tunnel = {"url": "wss://marker-tunnel.example/?token=marker-token", "sig": "a" * 64}
+        with patch.object(self.pack, "_log", lines.append):
+            status, text = await self.send(("POST", "/advertise_bridge", tunnel), FAR)
+            self.assertEqual(status, 200, text)
+            for route in self.routes():
+                await self.send(await self.prepare(route), self.page)
+            # A download ends after its answer.
+            for _ in range(200):
+                await asyncio.sleep(0)
+        self.assertTrue([line for line in lines if "bridge advertised" in line])
+        self.assertTrue([line for line in lines if "model download" in line])
+        for line in lines:
+            self.assertNotIn("marker-", line)
+            self.assertNotIn(self.base, line)
+
     async def test_a_file_error_never_puts_its_path_in_an_answer(self):
         """information-disclosure"""
         secret = os.path.join(self.base, "private-folder")
@@ -301,9 +386,8 @@ class StartCommand(_Case):
                             params={"comfyui_url": given} if where == "query" else {},
                         )
                         answer = await resp.json()
-                        # Its own field may repeat the address, and only the address.
-                        self.assertIn(answer.pop("comfyui_url", given), (given, self.pack._detect_comfyui_url()))
                         self.assertNotIn("marker", json.dumps(answer))
+                        self.assertNotIn("other.example", json.dumps(answer))
 
 
 def shipped_python():

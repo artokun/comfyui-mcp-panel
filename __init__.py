@@ -1070,11 +1070,12 @@ def _log_bridge_advertisement(advertised):
     milliseconds.
 
     We keep the announcement (it is genuinely useful once) and drop the
-    repetition: remember the LINE last written for each of the two URLs and
+    repetition: remember what was last announced for each of the two URLs and
     speak only on a change — first establish, a new tunnel, or a reconnect that
-    moves the loopback port. Comparing the rendered line rather than the raw URL
-    also keeps a bare token rotation silent, since the visible text is
-    identical.
+    moves the loopback port. The tunnel's address is compared without its token,
+    so a bare token rotation stays silent, and it is not written to the log:
+    ComfyUI serves that log to every caller, and ``/bridge_url`` does not give
+    the address to every caller.
 
     Returns the messages logged; empty for a heartbeat repeat.
     """
@@ -1083,10 +1084,10 @@ def _log_bridge_advertisement(advertised):
     local_url = advertised.get("local_url")
     messages = []
     if url:
-        line = "secure bridge advertised: {}".format(url.split("?")[0])
-        if line != _LOGGED_BRIDGE_LINE:
-            _LOGGED_BRIDGE_LINE = line
-            messages.append(line)
+        address = url.split("?")[0]
+        if address != _LOGGED_BRIDGE_LINE:
+            _LOGGED_BRIDGE_LINE = address
+            messages.append("secure bridge advertised")
     if local_url:
         line = "local bridge advertised: {}".format(local_url)
         if line != _LOGGED_LOCAL_LINE:
@@ -1126,7 +1127,7 @@ def _status_body(same_machine=False, private=False):
         # Only a caller on this machine can use a path on it, so only that caller
         # is told: everyone else gets "", which clients read as "not known".
         "comfyui_path": _local_comfyui_path() if same_machine else "",
-        "start_command": _start_command(detected),
+        "start_command": _start_command(),
     }
 
 
@@ -1198,72 +1199,20 @@ def _local_comfyui_path():
     return override
 
 
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", _ANY_IPV4_HOST, ""}
-
-
-def _coerce_comfyui_url(val):
-    """Validate + normalize a user-supplied remote ComfyUI URL (panel setting).
-
-    Returns a cleaned ``scheme://host[:port][/path]`` string (no trailing slash),
-    or ``None`` when blank/invalid. Only http/https with a host are accepted;
-    anything else is rejected rather than silently mis-targeting the agent."""
-    if not val or not isinstance(val, str):
-        return None
-    raw = val.strip()
-    if not raw:
-        return None
-    # Reject any whitespace / control char: urlsplit is permissive and would
-    # otherwise treat "foo bar" as a valid host and mis-target the agent.
-    if any(ch.isspace() or ord(ch) < 0x20 for ch in raw):
-        return None
-    # Tolerate a bare host[:port] by assuming http://.
-    if "://" not in raw:
-        raw = "http://" + raw
-    try:
-        from urllib.parse import urlsplit
-
-        parts = urlsplit(raw)
-        host = parts.hostname or ""
-        if parts.scheme not in ("http", "https") or not host:
-            return None
-        if not host.strip():
-            return None
-    except Exception:
-        return None
-    return raw.rstrip("/")
-
-
-def _url_is_loopback(url):
-    """True if ``url`` points at this machine (localhost/127.0.0.1/::1/0.0.0.0).
-    A non-loopback URL means the user should start the agent with an explicit
-    ``connect <url>`` so it targets the remote box, not localhost."""
-    if not url:
-        return True
-    try:
-        from urllib.parse import urlsplit
-
-        host = (urlsplit(url).hostname or "").lower()
-    except Exception:
-        return True
-    return host in _LOOPBACK_HOSTS
-
-
-def _start_command(comfyui_url=None):
+def _start_command():
     """The exact one-liner the user runs in a terminal to start the orchestrator
     the panel connects to. ALWAYS the bare `connect` (no URL) now — the panel sends
     the ComfyUI URL it was served from (window.location) in its hello, and the
-    orchestrator retargets to it (local OR remote), so no `connect <url>` is needed.
-    `comfyui_url` is accepted for call-site compatibility but unused."""
-    del comfyui_url
+    orchestrator retargets to it (local OR remote), so no `connect <url>` is needed."""
     return "npx -y comfyui-mcp@latest connect"
 
 
-def _start_hint(port, comfyui_url=None):
+def _start_hint(port):
     """User-facing instruction shown when the orchestrator isn't running. The
     panel renders this (and keeps retrying the bridge) so the user can copy/run
     it and the panel connects automatically once it's up — there is no in-process
     auto-start (Comfy Registry security standards)."""
-    cmd = _start_command(comfyui_url)
+    cmd = _start_command()
     base = (
         "The panel agent isn't running yet. Start it in a terminal — it runs on "
         "your own Claude, Codex, or Gemini login (sign in once with `claude`, "
@@ -1373,7 +1322,7 @@ def _register_launcher_routes(routes, web):
 
     @routes.get("/comfyui_mcp_panel/launcher/status")
     async def _launcher_status(request):
-        refused = _refuse(request, _cross_origin_denial)
+        refused = _refuse(request, _private_denial)
         if refused is not None:
             return refused
         return web.json_response(await _launcher_request("status"))
@@ -1588,7 +1537,8 @@ def _register_routes():
 
     @routes.get("/comfyui_mcp_panel/backends")
     async def _backends(_request):
-        refused = _refuse(_request, _cross_origin_denial)
+        # Which agent programs this computer has is for its own page and programs.
+        refused = _refuse(_request, _private_denial)
         if refused is not None:
             return refused
         # Discovery for the panel's backend picker: each known backend with its
@@ -1607,7 +1557,7 @@ def _register_routes():
                 "backends": backends,
                 "any_ready": any(b["ready"] for b in backends),
                 "can_spawn": False,
-                "start_command": _start_command(_detect_comfyui_url()),
+                "start_command": _start_command(),
             }
         )
 
@@ -1617,20 +1567,15 @@ def _register_routes():
         if refused is not None:
             return refused
         # Backend selector: ?backend=codex query param OR {"backend": "codex"} JSON
-        # body. Absent → "claude". Optional ?comfyui_url= (panel remote-URL setting)
-        # shapes the start command. We NEVER spawn: if an orchestrator is already
+        # body. Absent → "claude". We NEVER spawn: if an orchestrator is already
         # running on the backend's port we report it so the panel connects;
         # otherwise we return the exact command for the user to run.
         backend = _request.query.get("backend")
-        comfyui_url = _coerce_comfyui_url(_request.query.get("comfyui_url"))
-        if not backend or comfyui_url is None:
+        if not backend:
             try:
                 body = await _request.json()
                 if isinstance(body, dict):
-                    if not backend:
-                        backend = body.get("backend")
-                    if comfyui_url is None:
-                        comfyui_url = _coerce_comfyui_url(body.get("comfyui_url"))
+                    backend = body.get("backend")
             except Exception:
                 # No/!invalid JSON body — fall back to query params (already read).
                 backend = backend or None
@@ -1669,9 +1614,9 @@ def _register_routes():
                 "port": port,
                 "can_spawn": False,
                 "bridge_url": bridge_url,
-                "comfyui_url": comfyui_url or _detect_comfyui_url(),
-                "start_command": _start_command(comfyui_url or _detect_comfyui_url()),
-                "message": _start_hint(port, comfyui_url or _detect_comfyui_url()),
+                "comfyui_url": _detect_comfyui_url(),
+                "start_command": _start_command(),
+                "message": _start_hint(port),
             },
             status=503,
         )
@@ -1693,7 +1638,7 @@ def _register_routes():
             return refused
         # Reloading orchestrator code means restarting that process, which the
         # user owns. Tell them how; never touch the process from here.
-        cmd = _start_command(_detect_comfyui_url())
+        cmd = _start_command()
         return web.json_response(
             {
                 "ok": False,
@@ -1710,7 +1655,7 @@ def _register_routes():
         refused = _refuse(_request, _private_denial)
         if refused is not None:
             return refused
-        cmd = _start_command(_detect_comfyui_url())
+        cmd = _start_command()
         return web.json_response(
             {
                 "ok": False,

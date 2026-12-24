@@ -161,7 +161,7 @@ _ADVERTISE_ROUTE = ("POST", "/comfyui_mcp_panel/advertise_bridge")
 _TUNNEL = "wss://tunnel.example/bridge?token=abc"
 # A well-formed pairing sig; the pack stores it without verifying (the browser does).
 _SIG = "0" * 64
-_TUNNEL_LINE = "[comfyui-mcp-panel] secure bridge advertised: wss://tunnel.example/bridge\n"
+_TUNNEL_LINE = "[comfyui-mcp-panel] secure bridge advertised\n"
 _LOCAL = "ws://127.0.0.1:9199"
 _LOCAL_LINE = "[comfyui-mcp-panel] local bridge advertised: ws://127.0.0.1:9199\n"
 
@@ -271,7 +271,7 @@ class AdvertisementIsLoggedOnChangeOnly(_AdvertiseStateTest):
         )
         self.assertEqual(
             written,
-            ["[comfyui-mcp-panel] secure bridge advertised: wss://other.example/bridge\n"],
+            [_TUNNEL_LINE],
         )
         self.assertEqual(len(messages), 1)
 
@@ -283,8 +283,8 @@ class AdvertisementIsLoggedOnChangeOnly(_AdvertiseStateTest):
         )
 
     def test_a_token_rotation_on_the_same_tunnel_stays_silent(self):
-        # The token is stripped before logging, so a re-issued token renders an
-        # identical line — repeating it tells the reader nothing.
+        # The address is compared without its token: a re-issued token tells the
+        # reader nothing new.
         self.announce(url=_TUNNEL)
         _, written = self.announce(url="wss://tunnel.example/bridge?token=zzz")
         self.assertEqual(written, [])
@@ -317,7 +317,7 @@ class AdvertiseRouteIsQuietOnRepeat(_AdvertiseStateTest):
         _, lines = self.post({"url": "wss://moved.example/bridge?token=abc", "sig": _SIG})
         self.assertEqual(
             lines,
-            ["[comfyui-mcp-panel] secure bridge advertised: wss://moved.example/bridge\n"],
+            [_TUNNEL_LINE],
         )
 
     def test_an_unsigned_wss_advertise_is_refused_by_the_route(self):
