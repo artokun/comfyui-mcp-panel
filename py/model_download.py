@@ -629,15 +629,19 @@ def _exists_refusal(dest):
 # --- job registry ------------------------------------------------------------
 
 
-def _view(job):
-    """The public shape of a job. Never includes headers or the full URL."""
+def _view(job, full_path):
+    """The public shape of a job. Never includes headers or the full URL.
+
+    A full path only means something on this computer. Another one gets the path
+    inside the models folder: comfyui-mcp shows it and reads the file name from it."""
+    relative = "/".join(["models", job["folder"], *job["segments"], job["filename"]])
     return {
         "id": job["id"],
         "status": job["status"],
         "folder": job["folder"],
         "subfolder": "/".join(job["segments"]),
         "filename": job["filename"],
-        "path": job["_dest"],
+        "path": job["_dest"] if full_path else relative,
         "registered": job["registered"],
         "url": job["display_url"],
         "downloaded": job["downloaded"],
@@ -706,11 +710,12 @@ def _http_refusal(status, sent_credentials):
     )
 
 
-def register(routes, web, cross_origin_denial=None):
+def register(routes, web, cross_origin_denial=None, same_machine=_request_is_local):
     """Register the model-download routes on ``PromptServer.instance.routes``.
 
     ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
     the request and returning None or a reason); the root module passes it in.
+    ``same_machine`` says whether the caller runs on this computer.
     """
     import aiohttp  # ComfyUI ships aiohttp
     from yarl import URL
@@ -732,6 +737,9 @@ def register(routes, web, cross_origin_denial=None):
             },
             status=refusal.status,
         )
+
+    def view(job, request):
+        return _view(job, same_machine(request))
 
     def _gate(request, mutating):
         """The refusal response for a request that may not proceed, else None."""
@@ -1014,7 +1022,7 @@ def register(routes, web, cross_origin_denial=None):
                     if existing["_url_sha"] == url_sha:
                         # The same request again (a retry, a reconnect): one writer.
                         return web.json_response(
-                            dict(_view(existing), ok=True, adopted=True)
+                            dict(view(existing, request), ok=True, adopted=True)
                         )
                     raise _Refusal(
                         409,
@@ -1030,7 +1038,7 @@ def register(routes, web, cross_origin_denial=None):
                 ):
                     # Asked again after it finished (the caller lost our answer):
                     # report the result we already have instead of "exists".
-                    return web.json_response(dict(_view(existing), ok=True, adopted=True))
+                    return web.json_response(dict(view(existing, request), ok=True, adopted=True))
                 break
             if os.path.lexists(dest):
                 raise _exists_refusal(dest)
@@ -1076,7 +1084,7 @@ def register(routes, web, cross_origin_denial=None):
         # token or an oversized file is the START result, not a surprise later.
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(job["_ready"].wait(), _START_WAIT_S)
-        return web.json_response(dict(_view(job), ok=True, adopted=False), status=202)
+        return web.json_response(dict(view(job, request), ok=True, adopted=False), status=202)
 
     @routes.get("/comfyui_mcp_panel/models/download/{id}")
     async def _status(request):
@@ -1093,14 +1101,14 @@ def register(routes, web, cross_origin_denial=None):
                     "forgets them when it restarts).",
                 )
             )
-        return web.json_response(dict(_view(job), ok=True))
+        return web.json_response(dict(view(job, request), ok=True))
 
     @routes.get("/comfyui_mcp_panel/models/downloads")
     async def _list(request):
         refused = _gate(request, mutating=False)
         if refused is not None:
             return refused
-        return web.json_response({"ok": True, "downloads": [_view(j) for j in _JOBS.values()]})
+        return web.json_response({"ok": True, "downloads": [view(j, request) for j in _JOBS.values()]})
 
     @routes.post("/comfyui_mcp_panel/models/download/{id}/cancel")
     async def _cancel(request):
@@ -1126,4 +1134,4 @@ def register(routes, web, cross_origin_denial=None):
         elif discard and job["status"] != "done":
             partial = job["_dest"] + _PARTIAL_SUFFIX
             _discard(partial, partial + _META_SUFFIX)
-        return web.json_response(dict(_view(job), ok=True, cancelled=was_active))
+        return web.json_response(dict(view(job, request), ok=True, cancelled=was_active))

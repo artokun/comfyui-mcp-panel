@@ -9,6 +9,7 @@ Run:
     python browser_tests/unit/test_route_callers.py
 """
 
+import asyncio
 import importlib.util
 import ipaddress
 import json
@@ -43,13 +44,31 @@ class _Queue:
         return {prompt_id: self.history[prompt_id]} if prompt_id in self.history else {}
 
 
+class _UserManager:
+    """The one UserManager method the pack calls."""
+
+    def __init__(self, base):
+        self.root = os.path.join(base, "user", "default")
+
+    def get_request_user_filepath(self, _request, name, create_dir=False):
+        return os.path.join(self.root, *name.split("/")) if name else self.root
+
+
+# What a developer's own setup may point the pack at.
+_OWN_SETTINGS = ("COMFYUI_MCP_BRIDGE_PORT", "COMFYUI_MCP_APPS_DIR", "COMFYUI_MCP_TRAINING_DIR",
+                 "COMFYUI_MCP_DATA_DIR", "COMFYUI_PATH", "COMFYUI_URL")
+
+
 def _load_pack(routes, base):
     server = types.ModuleType("server")
     server.PromptServer = types.SimpleNamespace(
-        instance=types.SimpleNamespace(routes=routes, prompt_queue=_Queue(), address="127.0.0.1", port=1)
+        instance=types.SimpleNamespace(
+            routes=routes, prompt_queue=_Queue(), address="127.0.0.1", port=1, user_manager=_UserManager(base)
+        )
     )
     folder_paths = types.ModuleType("folder_paths")
     folder_paths.base_path = base
+    folder_paths.models_dir = os.path.join(base, "models")
     folder_paths.get_output_directory = lambda: os.path.join(base, "output")
     folder_paths.get_input_directory = lambda: os.path.join(base, "input")
     folder_paths.get_temp_directory = lambda: os.path.join(base, "temp")
@@ -73,15 +92,16 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = os.path.realpath(tmp.name)
-        for folder in ("output", "input", "temp", "user"):
+        for folder in ("output", "input", "temp", "user", "models", "home"):
             os.makedirs(os.path.join(self.base, folder))
+        self.isolate()
         with open(os.path.join(self.base, "output", "a.png"), "wb") as handle:
             handle.write(b"\x89PNG\r\n\x1a\n")
         routes = web.RouteTableDef()
         self.pack, self.server, modules = _load_pack(routes, self.base)
         self.addCleanup(modules.stop)
-        # Never probe a real orchestrator on the developer's machine.
         self.pack._BRIDGE_PORT = self.free_port()
+        self.pack._BACKEND_PORTS = dict.fromkeys(self.pack._BACKEND_PORTS, self.pack._BRIDGE_PORT)
         self.pack._LEGACY_BRIDGE_PORT = self.free_port()
         app = web.Application()
         app.add_routes(routes)
@@ -89,6 +109,44 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         self.own = "http://127.0.0.1:{}".format(self.client.port)
+
+    def isolate(self):
+        """Nothing here may reach the developer's own agent, launcher, logins or network.
+
+        The home folder is a temporary one, so no launcher.json and no login is found.
+        The ports to probe are free ones (set after loading). Every other connection may
+        only go to this computer, and never to the ports an agent uses."""
+        self.home = os.path.join(self.base, "home")
+        environment = patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in _OWN_SETTINGS:
+            os.environ.pop(name, None)
+        self.refused = []
+        loop = asyncio.get_running_loop()
+        connect, resolve = loop.sock_connect, loop.getaddrinfo
+
+        def is_address(host):
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                return False
+            return True
+
+        async def sock_connect(sock, address):
+            if address[0] not in ("127.0.0.1", "::1") or address[1] == 9180 or 9190 <= address[1] <= 9199:
+                self.refused.append(address)
+                raise ConnectionRefusedError(61, "refused by the test")
+            return await connect(sock, address)
+
+        async def getaddrinfo(host, port, **options):
+            # An address needs no lookup.
+            if host not in ("localhost", None) and not is_address(host):
+                self.refused.append((host, port))
+                raise socket.gaierror(8, "refused by the test")
+            return await resolve(host, port, **options)
+
+        loop.sock_connect, loop.getaddrinfo = sock_connect, getaddrinfo
 
     @staticmethod
     def free_port():
@@ -213,6 +271,68 @@ class AdvertisedPort(_Case):
         ):
             status, body = await self.ask("GET", "/bridge_url", headers=headers)
             self.assertEqual((status, "local_url" in body), (403, False), headers)
+
+    async def test_the_tunnel_goes_to_our_page_or_this_computer_only(self):
+        tunnel, sig = "wss://tunnel.example/?token=marker", "a" * 64
+        await self.ask("POST", "/advertise_bridge", {"url": tunnel, "sig": sig, "local_url": "ws://127.0.0.1:1"})
+        for headers in ({}, {"Origin": self.own}, {"X-Forwarded-Proto": "https", "Sec-Fetch-Site": "same-origin"}):
+            _, body = await self.ask("GET", "/bridge_url", headers=headers)
+            self.assertEqual((body["url"], body["sig"]), (tunnel, sig), headers)
+        # comfyui-mcp on another computer reads the local address only.
+        for headers in ({"Host": "comfy.example", "X-Forwarded-For": REMOTE}, {"Host": "other.example"}):
+            status, body = await self.ask("GET", "/bridge_url", headers=headers)
+            self.assertEqual((status, body["local_url"], body["url"], body["sig"]),
+                             (200, "ws://127.0.0.1:1", None, None), headers)
+
+    async def test_only_host_and_port_of_an_advertised_address_are_kept(self):
+        for given, kept in (
+            ("ws://127.0.0.1:9180/a?token=marker#b", "ws://127.0.0.1:9180"),
+            ("ws://me:marker@localhost:9180", "ws://localhost:9180"),
+            ("ws://[::1]:9180/", "ws://[::1]:9180"),
+            ("ws://127.0.0.1", "ws://127.0.0.1"),
+        ):
+            self.assertEqual((await self.ask("POST", "/advertise_bridge", {"local_url": given}))[0], 200)
+            for method, path in (("GET", "/bridge_url"), ("GET", "/status"), ("POST", "/connect")):
+                _, body = await self.ask(method, path)
+                self.assertEqual(body.get("local_url", body.get("bridge_url")), kept, path)
+        status, _ = await self.ask("POST", "/advertise_bridge", {"local_url": "ws://127.0.0.1:99999"})
+        self.assertEqual(status, 400)
+
+    async def test_other_callers_see_only_host_and_port_of_comfyui_url(self):
+        with patch.dict(self.pack.os.environ, {"COMFYUI_URL": "http://host:8188/x?token=marker"}):
+            for headers in ({}, {"Origin": self.own}):
+                _, body = await self.ask("GET", "/status", headers=headers)
+                self.assertEqual(body["comfyui_url"], "http://host:8188/x?token=marker", headers)
+            for headers in ({"X-Forwarded-For": REMOTE}, {"Origin": "https://evil.example"}):
+                _, body = await self.ask("GET", "/status", headers=headers)
+                self.assertEqual(body["comfyui_url"], "http://host:8188", headers)
+
+    async def test_the_agent_routes_answer_our_page_or_this_computer_only(self):
+        network = {"Host": "192.168.1.9:8188", "Origin": "http://192.168.1.9:8188"}
+        runpod = {"Host": "abc-8188.proxy.example", "Origin": "https://abc-8188.proxy.example",
+                  "X-Forwarded-For": REMOTE, "X-Forwarded-Proto": "https"}
+        rewritten = {"Origin": "https://comfy.example", "Sec-Fetch-Site": "same-origin", "Via": "1.1 proxy"}
+        for path in ("/connect", "/disconnect", "/reload", "/hard_restart"):
+            for headers in ({}, {"Origin": self.own}, runpod, rewritten):
+                self.assertNotEqual((await self.ask("POST", path, {}, headers))[0], 403, (path, headers))
+            with self.from_other_computer():
+                self.assertNotEqual((await self.ask("POST", path, {}, network))[0], 403, path)
+                self.assertEqual((await self.ask("POST", path, {}))[0], 403, path)
+            for headers in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"},
+                            {"Host": "comfy.example", "X-Forwarded-For": REMOTE}):
+                self.assertEqual((await self.ask("POST", path, {}, headers))[0], 403, (path, headers))
+        for headers in ({}, network, runpod, rewritten):
+            self.assertEqual((await self.ask("GET", "/backends", headers=headers))[0], 200, headers)
+        self.assertEqual((await self.ask("GET", "/backends", headers={"Origin": "null"}))[0], 403)
+
+    async def test_the_full_path_of_a_model_is_for_this_computer_only(self):
+        os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = "1"
+        spec = {"url": "https://1.1.1.1/a", "folder": "loras", "subfolder": "x/y", "filename": "a.safetensors"}
+        here = (await self.ask("POST", "/models/download", spec))[1]["path"]
+        self.assertEqual(here, os.path.join(self.base, "models", "loras", "x", "y", "a.safetensors"))
+        for headers in ({"X-Forwarded-For": REMOTE}, {"X-Forwarded-For": REMOTE, "Origin": self.own}):
+            _, body = await self.ask("GET", "/models/downloads", headers=headers)
+            self.assertEqual(body["downloads"][0]["path"], "models/loras/x/y/a.safetensors")
 
     async def test_another_site_cannot_advertise(self):
         for headers in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site"}):

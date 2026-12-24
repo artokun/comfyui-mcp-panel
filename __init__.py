@@ -451,7 +451,7 @@ def _launcher_result(payload, status):
     result.update(
         {
             "installed": True,
-            "running": status < 400,
+            "running": status < 300,
             "status": status,
             "install_command": _LAUNCHER_INSTALL_COMMAND,
         }
@@ -493,7 +493,7 @@ async def _launcher_request(action):
         timeout = aiohttp.ClientTimeout(total=3.0, connect=1.0)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.request(
-                spec["method"], spec["url"], headers=spec["headers"]
+                spec["method"], spec["url"], headers=spec["headers"], allow_redirects=False
             ) as response:
                 try:
                     payload = await response.json(content_type=None)
@@ -958,7 +958,8 @@ def _backend_status(backend, running=None):
 
 
 def _acceptable_local_bridge_url(url):
-    """A loopback ``ws://`` URL the orchestrator may advertise, or None."""
+    """The host and port of a loopback ``ws://`` URL, as ``ws://host:port``, or None.
+    Nothing else in it is kept."""
     if not isinstance(url, str):
         return None
     trimmed = url.strip()
@@ -968,12 +969,14 @@ def _acceptable_local_bridge_url(url):
         from urllib.parse import urlsplit
 
         parts = urlsplit(trimmed)
+        port = parts.port
     except Exception:
         return None
     host = (parts.hostname or "").lower()
     if host not in _LOOPBACK_WS_HOSTS:
         return None
-    return trimmed
+    host = "[{}]".format(host) if ":" in host else host
+    return "ws://{}".format(host) if port is None else "ws://{}:{}".format(host, port)
 
 
 _HEX_DIGITS = frozenset("0123456789abcdef")
@@ -1043,10 +1046,12 @@ def _store_advertised_bridge(body, same_machine=False):
     return True, None, 200
 
 
-def _advertised_bridge_payload():
+def _advertised_bridge_payload(private=True):
+    """What was advertised. The tunnel is for the browser alone: a caller that is not
+    ``private`` gets the local address, which is all comfyui-mcp reads here."""
     return {
-        "url": _ADVERTISED_BRIDGE_URL,
-        "sig": _ADVERTISED_BRIDGE_SIG,
+        "url": _ADVERTISED_BRIDGE_URL if private else None,
+        "sig": _ADVERTISED_BRIDGE_SIG if private else None,
         "refused": _ADVERTISED_BRIDGE_REFUSED,
         "local_url": _ADVERTISED_LOCAL_URL,
     }
@@ -1100,9 +1105,11 @@ def _status_bridge_url(live_port=None):
     return "ws://{}:{}".format(_BRIDGE_HOST, _BRIDGE_PORT)
 
 
-def _status_body(same_machine=False):
+def _status_body(same_machine=False, private=False):
     probe, live_port = _live_bridge_probe()
     detected = _detect_comfyui_url()
+    if not private:
+        detected = _host_and_port(detected)
     return {
         "running": probe["running"],
         "port_held_by_other_process": probe["port_held_by_other_process"],
@@ -1135,6 +1142,15 @@ def _without_userinfo(url):
         head, rest = "", url
     end = min((i for i in map(rest.find, "/?#") if i >= 0), default=len(rest))
     return head + sep + rest[:end].rpartition("@")[2] + rest[end:]
+
+
+def _host_and_port(url):
+    """``url`` without its path and query, which can be private to the user."""
+    head, sep, rest = url.partition("://")
+    if not sep:
+        head, rest = "", url
+    end = min((i for i in map(rest.find, "/?#") if i >= 0), default=len(rest))
+    return head + sep + rest[:end]
 
 
 def _detect_comfyui_url():
@@ -1446,7 +1462,9 @@ def _register_routes():
     try:
         from .py import model_download
 
-        model_download.register(routes, web, cross_origin_denial=_cross_origin_denial)
+        model_download.register(
+            routes, web, cross_origin_denial=_cross_origin_denial, same_machine=_same_machine
+        )
     except Exception as _e:  # pragma: no cover - never block panel load
         model_download = None
         _log("model download routes not registered: {}".format(_e))
@@ -1512,11 +1530,18 @@ def _register_routes():
             headers={"Cache-Control": "no-store"},
         )
 
+    def _refuse(request, denial):
+        """The 403 for a request that ``denial`` refuses, or ``None``."""
+        if denial(request) is None:
+            return None
+        return web.json_response({"ok": False, "message": _CROSS_ORIGIN_MESSAGE}, status=403)
+
     @routes.get("/comfyui_mcp_panel/status")
     async def _status(_request):
         # Another site's page open in a browser on this computer is not "local".
         local = _same_machine(_request) and _cross_origin_denial(_request) is None
-        body = await asyncio.to_thread(_status_body, local)
+        private = _private_denial(_request) is None
+        body = await asyncio.to_thread(_status_body, local, private)
         capability = _model_download_capability(_request)
         if capability is not None:
             body["model_download"] = capability
@@ -1533,10 +1558,9 @@ def _register_routes():
         # so an unauthenticated POST can't redirect where the user's keys go. The same call
         # may also carry the local ws://127.0.0.1:<port> (mcp#2030); that is the
         # authoritative loopback dial target.
-        if _cross_origin_denial(_request) is not None:
-            return web.json_response(
-                {"ok": False, "message": _CROSS_ORIGIN_MESSAGE}, status=403
-            )
+        refused = _refuse(_request, _cross_origin_denial)
+        if refused is not None:
+            return refused
         try:
             body = await _request.json()
         except Exception:
@@ -1557,14 +1581,16 @@ def _register_routes():
         # local orchestrator advertised one (mandatory on an https page); `local_url`
         # is the orchestrator's loopback ws:// and is the first dial target when
         # present. Both may be null so the panel falls back to [9199, 9180].
-        if _cross_origin_denial(_request) is not None:
-            return web.json_response(
-                {"ok": False, "message": _CROSS_ORIGIN_MESSAGE}, status=403
-            )
-        return web.json_response(_advertised_bridge_payload())
+        refused = _refuse(_request, _cross_origin_denial)
+        if refused is not None:
+            return refused
+        return web.json_response(_advertised_bridge_payload(_private_denial(_request) is None))
 
     @routes.get("/comfyui_mcp_panel/backends")
     async def _backends(_request):
+        refused = _refuse(_request, _cross_origin_denial)
+        if refused is not None:
+            return refused
         # Discovery for the panel's backend picker: each known backend with its
         # mapped port, whether an orchestrator is running there, and per-provider
         # readiness (cli/auth/ready) so the panel can show an onboarding card.
@@ -1587,6 +1613,9 @@ def _register_routes():
 
     @routes.post("/comfyui_mcp_panel/connect")
     async def _connect(_request):
+        refused = _refuse(_request, _private_denial)
+        if refused is not None:
+            return refused
         # Backend selector: ?backend=codex query param OR {"backend": "codex"} JSON
         # body. Absent → "claude". Optional ?comfyui_url= (panel remote-URL setting)
         # shapes the start command. We NEVER spawn: if an orchestrator is already
@@ -1649,6 +1678,9 @@ def _register_routes():
 
     @routes.post("/comfyui_mcp_panel/disconnect")
     async def _disconnect(_request):
+        refused = _refuse(_request, _private_denial)
+        if refused is not None:
+            return refused
         # This pack never spawns the orchestrator, so there is nothing for it to
         # stop — a user-run orchestrator is theirs to manage. Report current state.
         running = await asyncio.to_thread(_orchestrator_running)
@@ -1656,6 +1688,9 @@ def _register_routes():
 
     @routes.post("/comfyui_mcp_panel/reload")
     async def _reload(_request):
+        refused = _refuse(_request, _private_denial)
+        if refused is not None:
+            return refused
         # Reloading orchestrator code means restarting that process, which the
         # user owns. Tell them how; never touch the process from here.
         cmd = _start_command(_detect_comfyui_url())
@@ -1672,6 +1707,9 @@ def _register_routes():
 
     @routes.post("/comfyui_mcp_panel/hard_restart")
     async def _hard_restart(_request):
+        refused = _refuse(_request, _private_denial)
+        if refused is not None:
+            return refused
         cmd = _start_command(_detect_comfyui_url())
         return web.json_response(
             {
