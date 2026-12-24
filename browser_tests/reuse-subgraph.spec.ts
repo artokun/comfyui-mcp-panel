@@ -37,6 +37,15 @@ test('#1847 save a local subgraph, list it and add it to another workflow', asyn
     expect(reply.ok, reply.error).toBe(true)
     return reply.result
   }
+  // ComfyUI fills its library just after the page opens. A save in that moment can't be told
+  // from the entries that arrive with it, and the panel says so instead of guessing.
+  let seen = -1
+  await expect.poll(async () => {
+    const { blueprints } = await ok('graph_list_subgraphs', { limit: 1000 })
+    const settled = blueprints.length > 0 && blueprints.length === seen
+    seen = blueprints.length
+    return settled
+  }, { intervals: [700] }).toBe(true)
   const node = await ok('graph_add_node', { class_type: 'EmptyLatentImage' })
   const { subgraph } = await ok('graph_create_subgraph', { node_ids: [Number(node.added.id)] })
   const args = { name, node_id: Number(subgraph.node_id) }
