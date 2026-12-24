@@ -975,7 +975,7 @@
       "search_chats": "ابحث في المحادثات…",
       "search_models_across_connected_providers": "ابحث في النماذج لدى المزوّدين المتصلين…",
       "search_models_across_connected_providers_2": "ابحث في النماذج لدى المزوّدين المتصلين",
-      "second_copy": "يحمّل ComfyUI أكثر من نسخة من هذه اللوحة. تستخدم هذه الصفحة النسخة الموجودة في custom_nodes/{own}. انقل {other} إلى خارج مجلد custom_nodes، سواء كان مجلدًا أو رابطًا، ثم أعد تشغيل ComfyUI.",
+      "second_copy": "يحمّل ComfyUI أكثر من نسخة من هذه اللوحة. احتفظ بالنسخة custom_nodes/{own}. انقل {other} إلى خارج مجلد custom_nodes، سواء كان مجلدًا أو رابطًا، ثم أعد تشغيل ComfyUI.",
       "secret_request": "طلبًا سريًا",
       "see_thinking": "عرض التفكير",
       "send": "إرسال",

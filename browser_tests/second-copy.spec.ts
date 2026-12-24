@@ -1,34 +1,27 @@
 /**
- * Tier 1: with two copies of the panel in custom_nodes, the chat names the one to take out.
+ * Tier 1: with two copies of the panel in custom_nodes, a message names the one to take out.
  */
 import { expect, test } from './fixtures/panelTest'
 
-test('the chat names the other copy until it is dismissed, and says nothing without one', async ({ page, panel }) => {
-  let own = ''
-  let second = true
-  await page.route(/\/extensions$/, async (route) => {
-    const response = await route.fetch()
-    const scripts: string[] = await response.json()
-    const mine = scripts.find((path) => path.endsWith('/js/comfyui-mcp-panel.js'))!
-    own = mine.split('/')[2]
-    const reply = second ? [...scripts, mine.replace(own, 'another-panel')] : scripts
-    await route.fulfill({ response, json: reply })
+for (const second of [true, false]) {
+  test(second ? 'a second copy is named' : 'one copy says nothing', async ({ page, panel }) => {
+    let own = ''
+    await page.route(/\/extensions$/, async (route) => {
+      const response = await route.fetch()
+      const scripts: string[] = await response.json()
+      const mine = scripts.find((path) => path.endsWith('/js/comfyui-mcp-panel.js'))!
+      own = mine.split('/')[2]
+      await route.fulfill({ response, json: second ? [...scripts, mine.replace(own, 'another-panel')] : scripts })
+    })
+    // The page loads what the list names, so the second copy has to answer something.
+    await page.route('**/extensions/another-panel/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
+    await panel.goto()
+    const message = page.locator('.p-toast').getByText('more than one copy of this panel')
+    if (second) {
+      await expect(message).toContainText(`Keep custom_nodes/${own}. Move custom_nodes/another-panel out of`, { timeout: 15_000 })
+    } else {
+      await page.waitForTimeout(5000)
+      await expect(message).toHaveCount(0)
+    }
   })
-  // The page loads what the list names, so the second copy has to answer something.
-  await page.route('**/extensions/another-panel/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }))
-  await panel.goto()
-  await panel.openSidebar()
-  const notice = page.getByTestId('panel-second-copy')
-  await expect(notice).toContainText(`This page uses the one in custom_nodes/${own}. Move custom_nodes/another-panel out of`)
-  await panel.root.getByRole('button', { name: /new chat/i }).first().click()
-  await expect(notice).toHaveCount(1)
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
-  await notice.getByRole('button', { name: 'Dismiss' }).click()
-  await expect(notice).toHaveCount(0)
-
-  second = false
-  await page.reload()
-  await panel.openSidebar()
-  await page.waitForTimeout(2000)
-  await expect(notice).toHaveCount(0)
-})
+}

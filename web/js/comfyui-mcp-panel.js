@@ -126,7 +126,7 @@ import {
   describeUnguardedDuplicatePanelCopy,
   PANEL_EXTENSION_NAME,
 } from "./lib/duplicate-panel-guard.js";
-import { reacquireComfyApi, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
+import { reacquireComfyApi, resolveComfyApi, resolveComfyApp, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
 import { looksLikeApiWorkflow, apiWorkflowPayload, apiLoadShortfall, apiLoadNote } from "./lib/api-workflow-load.js";
 import { sanitizeNodeAuxId, sanitizeNodesAuxId } from "./lib/aux-id-sanitize.js";
 import {
@@ -41280,44 +41280,6 @@ function buildPanel() {
     }
   }
 
-  let copyNotice = null; // stays in the feed until it is dismissed
-
-  /** Two copies of the panel in custom_nodes: say which one to take out. Changes nothing. */
-  async function announceSecondCopy() {
-    try {
-      const response = await api.fetchApi("/extensions");
-      const others = otherPanelFolders(await response.json(), import.meta.url);
-      if (!others.length) return;
-      const box = document.createElement("div");
-      box.className = "cmcp-sys cmcp-whatsnew cmcp-update-notice";
-      box.dataset.testid = "panel-second-copy";
-      const text = document.createElement("div");
-      text.textContent = tr("panel.second_copy",
-        "ComfyUI loads more than one copy of this panel. This page uses the one in custom_nodes/{own}. Move {other} out of the custom_nodes folder, whether it is a folder or a link, then restart ComfyUI.",
-        {
-          own: folderName(installDirFromBundleUrl(import.meta.url)),
-          other: others.map((folder) => `custom_nodes/${folder}`).join(", "),
-        });
-      const dismiss = document.createElement("button");
-      dismiss.type = "button";
-      dismiss.className = "cmcp-update-dismiss";
-      dismiss.textContent = tr("panel.dismiss", "Dismiss");
-      dismiss.addEventListener("click", () => {
-        box.remove();
-        copyNotice = null;
-      });
-      const actions = document.createElement("div");
-      actions.className = "cmcp-update-actions";
-      actions.appendChild(dismiss);
-      box.append(text, actions);
-      copyNotice = box;
-      log.appendChild(box);
-      scrollLog();
-    } catch {
-      // Only a hint. The panel works without it.
-    }
-  }
-
   function appendActivity(cmd, msg, reply) {
     const { icon, text, detail } = describeCommand(cmd, msg, reply);
     const card = { icon, text, detail, error: !reply.ok };
@@ -41362,7 +41324,6 @@ function buildPanel() {
     app?.canvas?.setDirty?.(true, true); // the marks show only while their card is in the feed
     for (const el of [...log.children]) el.remove();
     if (updateNotice) log.appendChild(updateNotice);
-    if (copyNotice) log.appendChild(copyNotice);
     streamBubbles.clear(); // drop any in-flight streaming previews (DOM is gone)
     animating.clear(); // never finish painting a detached preview into another chat
     // Drop live A2UI card handles — their DOM was just removed. Without this,
@@ -41466,7 +41427,6 @@ function buildPanel() {
     // repainted messages — re-pin it to the bottom so it trails the newest one.
     if (agentWorking) bumpThinking();
     if (updateNotice) log.appendChild(updateNotice);
-    if (copyNotice) log.appendChild(copyNotice);
     // A repaint of the same conversation (coming back to a workflow tab) keeps the choice open.
     if (openTurnCard?.threadId === t.id) log.appendChild(openTurnCard.card);
     renderTodo(t.todos || [], { persist: false });
@@ -44137,7 +44097,6 @@ function buildPanel() {
   // #758 — announce an update once the transcript exists to receive it. Deliberately
   // NOT awaited: a release note must never sit in front of the panel becoming usable.
   announcePanelUpdate();
-  void announceSecondCopy();
   // #1942 — and, separately, whether a NEWER pack is sitting unpublished-to-this-tab
   // on the Registry or already on disk. Same "don't block usability" rule.
   void notifyAvailablePanelUpdate();
@@ -50267,4 +50226,37 @@ function registerExtensionWhenReady(tries = 0) {
   }
 }
 
+/** Two copies of the panel in custom_nodes: name the one to take out. Changes nothing.
+ *  Not in the chat, because the older copy can be the one that ComfyUI started. */
+async function warnAboutSecondCopy() {
+  try {
+    let comfyApp;
+    let toast;
+    for (let i = 0; i < 60 && !toast?.add; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      comfyApp = resolveComfyApp(globalThis);
+      toast = comfyApp?.extensionManager?.toast;
+    }
+    if (!toast?.add) return;
+    const response = await resolveComfyApi(globalThis, comfyApp).fetchApi("/extensions");
+    const others = otherPanelFolders(await response.json(), import.meta.url);
+    if (!others.length) return;
+    await applyPanelLocale();
+    if (!panelCopyArbitration.active()) return; // a newer copy says it
+    toast.add({
+      severity: "warn",
+      summary: "ComfyUI-MCP",
+      detail: tr("panel.second_copy",
+        "ComfyUI loads more than one copy of this panel. Keep custom_nodes/{own}. Move {other} out of the custom_nodes folder, whether it is a folder or a link, then restart ComfyUI.",
+        {
+          own: folderName(installDirFromBundleUrl(import.meta.url)),
+          other: others.map((folder) => `custom_nodes/${folder}`).join(", "),
+        }),
+    }); // no `life`: it stays until the person closes it
+  } catch {
+    // Only a hint. The panel works without it.
+  }
+}
+
 registerExtensionWhenReady();
+void warnAboutSecondCopy();
