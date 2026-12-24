@@ -46,18 +46,16 @@ FOREIGN = (
     {"Sec-Fetch-Site": "cross-site"},
 )
 
-# Routes that answer any caller, each with its reason. They change nothing, contact
-# nothing but the agent's own port, and what they say is public. Every other route must
-# refuse another site's page.
+# Known, changes in 1.3.1. Every other route must refuse another site's page.
 OPEN = {
-    ("GET", "/version"): "the installed version and what this caller may use",
-    ("GET", "/status"): "whether an agent runs; the install path is for local callers only",
-    ("GET", "/backends"): "which agent programs are installed",
-    ("GET", "/civitai/oauth/status"): "says signed out to a caller that may not use the session",
-    ("POST", "/connect"): "reports whether an agent runs; starts nothing",
-    ("POST", "/disconnect"): "reports whether an agent runs; stops nothing",
-    ("POST", "/reload"): "returns the fixed start command",
-    ("POST", "/hard_restart"): "returns the fixed start command",
+    ("GET", "/version"),
+    ("GET", "/status"),
+    ("GET", "/backends"),
+    ("GET", "/civitai/oauth/status"),
+    ("POST", "/connect"),
+    ("POST", "/disconnect"),
+    ("POST", "/reload"),
+    ("POST", "/hard_restart"),
 }
 
 # A request for each route that gets past its input check, and the answer our own page
@@ -122,9 +120,8 @@ REQUESTS = {
     ),
 }
 
-# The owner of a ComfyUI can let other computers download models to it, which is off by
-# default. These answers then say where the model is.
-SAYS_WHERE_A_MODEL_IS = {
+# Known, changes in 1.3.1.
+KNOWN = {
     ("POST", "/models/download"),
     ("GET", "/models/download/{id}"),
     ("POST", "/models/download/{id}/cancel"),
@@ -249,7 +246,7 @@ class EveryRoute(_Routes):
         """The other checks here mean little for a request that stops at the input check."""
         routes = self.routes()
         self.assertEqual(sorted(REQUESTS), routes)
-        self.assertEqual(set(OPEN) - set(routes), set())
+        self.assertEqual(OPEN - set(routes), set())
         for route in routes:
             with self.subTest(route=route):
                 status, text = await self.send(await self.prepare(route), self.page)
@@ -276,7 +273,7 @@ class EveryRoute(_Routes):
             os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = allowed
             for route in self.routes():
                 for headers in (FAR, FOREIGN[0]):
-                    if allowed and headers is FAR and route in SAYS_WHERE_A_MODEL_IS:
+                    if allowed and headers is FAR and route in KNOWN:
                         continue
                     with self.subTest(route=route, headers=headers, allowed=allowed):
                         _, text = await self.send(await self.prepare(route), headers)
