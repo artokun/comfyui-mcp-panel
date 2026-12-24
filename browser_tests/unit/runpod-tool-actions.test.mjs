@@ -103,6 +103,7 @@ async function mount(t, opts) {
   const { createLocalContent } = module;
   const calls = [];
   const asked = [];
+  const opened = [];
   // Live, so a test can move the pod, the target and the agent between clicks.
   const state = {
     status: opts?.status ?? null,
@@ -124,7 +125,7 @@ async function mount(t, opts) {
       getTarget: () => state.target,
       askAgent: (text) => asked.push(text),
       agentState: () => state.agent,
-      openUrl: () => {},
+      openUrl: (url) => opened.push(url),
     },
     null,
     {},
@@ -137,7 +138,7 @@ async function mount(t, opts) {
   // event loop alive forever — so the suite hangs instead of reporting which
   // assertion failed.
   t.after(() => { view.teardown(); restore(); });
-  return { calls, asked, state, view, el, store, module };
+  return { calls, asked, opened, state, view, el, store, module };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -462,12 +463,12 @@ test("a Stop that fails keeps the notice, and one that works is remembered too",
   assert.equal(store.size, 0);
 });
 
-test("the link to RunPod sends runpod action:deploy_link", async (t) => {
-  const { calls, view, el } = await mount(t);
+test("the link to RunPod opens its deploy page and asks no agent", async (t) => {
+  const { calls, opened, view, el } = await mount(t, { agent: "offline" });
   view.onActivate();
   await flush();
-  const produced = await gesture(calls, () => el.linkBtn.dispatch("click"));
-  onlyCall(produced, { action: "deploy_link" });
+  assert.deepEqual(await gesture(calls, () => el.linkBtn.dispatch("click")), []);
+  assert.deepEqual(opened, ["https://console.runpod.io/deploy?template=bnqtkvcer3&ref=dkx71w9b"]);
 });
 
 test("every runpod call carries a non-empty action — a bare name is refused server-side", async (t) => {
@@ -479,8 +480,6 @@ test("every runpod call carries a non-empty action — a bare name is refused se
     b.click();
     await flush();
   }
-  el.linkBtn.dispatch("click");
-  await flush();
   assert.ok(calls.length >= 6, `expected several calls, got ${calls.length}`);
   for (const c of calls) {
     assert.equal(c.tool, "runpod", `unexpected tool ${c.tool} — slice 8 folded them all into runpod`);

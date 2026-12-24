@@ -8,7 +8,7 @@
 // agent in the chat, which asks the user before it spends anything.
 //
 // 0.50.0 slice 8 folded eleven runpod_* tools into two action-parameterized
-// names: `runpod` (create/start/stop/status/list/connect/use_local/deploy_link)
+// names: `runpod` (create/start/stop/status/list/connect/use_local)
 // and `runpod_watch` (watch/unwatch/troubleshoot). Every call below therefore
 // passes an `action` — the tool name alone no longer says what it does, and a
 // call with the name but no action is refused server-side rather than defaulted.
@@ -33,6 +33,7 @@ import { tr } from "./lib/i18n.js";
 
 const GPU_CLI_URL = "https://gpu-cli.sh";
 const RUNPOD_PODS_URL = "https://console.runpod.io/pods";
+const RUNPOD_DEPLOY_URL = "https://console.runpod.io/deploy?template=bnqtkvcer3&ref=dkx71w9b";
 
 let styleInjected = false;
 function injectStyle() {
@@ -583,18 +584,7 @@ export function createLocalContent(ctx, shell, opts = {}) {
   deployBtn.addEventListener("click", () => {
     ask(tr("runpod_ui.ask_agent_to_deploy", "Create a new RunPod pod for me. Tell me the card and the price per hour, and ask me before you create it."));
   });
-  linkBtn.addEventListener("click", async () => {
-    try {
-      const res = await callTool("runpod", { action: "deploy_link" });
-      const txt = toolText(res);
-      const m = txt.match(/https?:\/\/console\.runpod\.io\/deploy\S+/);
-      if (m && openUrl) openUrl(m[0]);
-      else if (m) window.open(m[0], "_blank", "noopener");
-      else setLog(txt, "");
-    } catch (err) {
-      setLog((err && err.message) || String(err), "err");
-    }
-  });
+  linkBtn.addEventListener("click", () => openUrl(RUNPOD_DEPLOY_URL)); // needs no agent
 
   // Load the pod dropdown once, preselecting the watched pod (or opts.pod_id).
   let _loaded = false;

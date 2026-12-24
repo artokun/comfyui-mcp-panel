@@ -1,3 +1,4 @@
+import { fakeDesktop, seen } from './fixtures/fakeDesktop'
 import { test, expect } from './fixtures/panelTest'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
@@ -67,4 +68,14 @@ test('without a RunPod key, a pod left running can still be stopped on RunPod it
   await expect(link).toBeVisible()
   await expect(link).toHaveAttribute('href', 'https://console.runpod.io/pods')
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+})
+
+test('without an agent, "Start it on RunPod yourself" opens RunPod', async ({ page, panel }) => {
+  await fakeDesktop(page)
+  await page.routeWebSocket(/^wss?:\/\/127\.0\.0\.1:(9199|9180)\b/, (ws) => ws.close())
+  await panel.goto()
+  await panel.openSidebar()
+  await panel.root.getByRole('button', { name: 'Cloud' }).click()
+  await page.getByRole('button', { name: 'Start it on RunPod yourself' }).click()
+  expect((await seen(page)).opened).toEqual(['https://console.runpod.io/deploy?template=bnqtkvcer3&ref=dkx71w9b'])
 })
