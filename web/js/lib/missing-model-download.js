@@ -7,7 +7,7 @@
 // laptop, and the server that needs them still reports them missing.
 //
 // The pack already knows how to fetch a model onto the ComfyUI host
-// (py/model_download.py: https only, public hosts only, model formats only, never
+// (py/model_download.py: known model sites only, model formats only, never
 // overwrites). This module sends those clicks there instead.
 //
 // It is deliberately narrow, because it wraps a method every anchor on the page
@@ -18,7 +18,7 @@
 //     directory), so an image download or an "open the repo page" link is untouched;
 //   - only when the pack says, for this caller, that it can fetch it (the route is
 //     off by default for a ComfyUI reached over a network until its operator opts
-//     in), and the file is a type and scheme the route takes.
+//     in), and the file is from a site and of a type the route takes.
 // Anything else — including every failure inside the decision — falls through to
 // the browser's own click, exactly as before.
 //
@@ -121,6 +121,9 @@ export function serverDownloadRequest(model, capability) {
   const schemes = Array.isArray(capability.schemes) ? capability.schemes : ["https"];
   if (!schemes.includes(parsed.protocol.replace(/:$/, ""))) return { ok: false, reason: "scheme" };
   if (parsed.username || parsed.password) return { ok: false, reason: "bad_url" };
+  if (Array.isArray(capability.hosts) && (parsed.port || !capability.hosts.includes(parsed.hostname))) {
+    return { ok: false, reason: "host" };
+  }
 
   if (!plainSegment(model.name)) return { ok: false, reason: "bad_name" };
   const extensions = Array.isArray(capability.extensions) ? capability.extensions : [];

@@ -101,6 +101,9 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         routes = web.RouteTableDef()
         self.pack, self.server, modules = _load_pack(routes, self.base)
         self.addCleanup(modules.stop)
+        # An address that needs no lookup stands in for the model sites.
+        downloads = sys.modules[self.pack.__name__ + ".py.model_download"]
+        downloads._MODEL_HOSTS += ("1.1.1.1",)
         self.pack._BRIDGE_PORT = self.free_port()
         self.pack._BACKEND_PORTS = dict.fromkeys(self.pack._BACKEND_PORTS, self.pack._BRIDGE_PORT)
         self.pack._LEGACY_BRIDGE_PORT = self.free_port()

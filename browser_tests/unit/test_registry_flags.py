@@ -305,6 +305,17 @@ class EveryRoute(_Routes):
                     for was, now in zip(before, self.state()):
                         self.assertEqual(now, was)
 
+    async def test_no_caller_chooses_which_site_is_contacted(self):
+        """server-side-request-forgery"""
+        for host in ("example.com", "127.0.0.1", "169.254.169.254", "huggingface.co.example.com"):
+            for headers in (self.page, FAR):
+                await self.prepare(("POST", "/models/download"))
+                sent = {**MODEL, "url": "https://{}/a.safetensors".format(host)}
+                self.refused.clear()
+                status, reply = await self.ask("POST", "/models/download", sent, headers)
+                self.assertEqual((status, reply["code"]), (400, "host_not_allowed"), host)
+                self.assertEqual(self.refused, [])  # not even looked up
+
     async def test_the_owners_settings_are_off_by_default(self):
         """unauthenticated-side-effect"""
         os.environ.update(dict.fromkeys(OWNER_SETTINGS, ""))
