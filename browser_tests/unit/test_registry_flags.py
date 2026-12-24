@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import types
@@ -306,6 +307,27 @@ class EveryRoute(_Routes):
                     self.assertEqual(status, 403)
                     for was, now in zip(before, self.state()):
                         self.assertEqual(now, was)
+
+    async def test_the_security_page_lists_every_route_with_its_check(self):
+        """SECURITY.md is for people who review the package, so it must match the code."""
+        with open(os.path.join(_REPO, "SECURITY.md"), encoding="utf-8") as page:
+            rows = [line.split("|") for line in page if line.startswith(("| `GET /", "| `POST /"))]
+        listed = {}
+        for row in rows:
+            for method, path in re.findall(r"`(GET|POST|PUT|DELETE) (/[^`]*)`", row[1]):
+                self.assertNotIn((method, path), listed)
+                listed[method, path] = row[2].strip()
+        self.assertEqual(sorted(listed), self.routes())
+        for route, check in listed.items():
+            with self.subTest(route=route):
+                if route in OPEN:
+                    self.assertEqual(check, "none")
+                elif route[1].startswith("/models/"):
+                    self.assertEqual(check, "owner setting")
+                elif route in SHARED:
+                    self.assertEqual(check, "page")
+                else:
+                    self.assertIn(check, ("private", "ComfyUI's page only"))
 
     async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
         """information-disclosure"""
