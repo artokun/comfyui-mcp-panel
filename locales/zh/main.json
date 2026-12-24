@@ -1233,6 +1233,7 @@
       "terminal": "改用终端",
       "not_running": "智能体未运行。",
       "onboard": "智能体在你的电脑上运行，使用你自己的 AI 订阅或本地模型。使用 Claude 时，请先在这台电脑上登录 Claude Code，应用会找到它。启动智能体，然后点击“连接”。",
+      "looking": "正在查找智能体…",
       "opening": "正在打开 ComfyUI MCP 应用…",
       "finish": "请在 ComfyUI MCP 应用中完成设置。准备就绪后，对话会自动连接。",
       "downloading": "正在下载 ComfyUI MCP 应用。下载完成后打开它，对话会自动连接。",

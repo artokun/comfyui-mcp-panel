@@ -1233,6 +1233,7 @@
       "terminal": "改用終端機",
       "not_running": "代理程式未執行。",
       "onboard": "代理程式在你的電腦上執行，使用你自己的 AI 訂閱或本機模型。使用 Claude 時，請先在這台電腦上登入 Claude Code，應用程式會找到它。啟動代理程式，然後點擊「連線」。",
+      "looking": "正在尋找代理程式…",
       "opening": "正在開啟 ComfyUI MCP 應用程式…",
       "finish": "請在 ComfyUI MCP 應用程式中完成設定。準備就緒後，聊天會自動連線。",
       "downloading": "正在下載 ComfyUI MCP 應用程式。下載完成後開啟它，聊天會自動連線。",

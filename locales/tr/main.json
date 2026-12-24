@@ -1290,6 +1290,7 @@
       "terminal": "Bunun yerine terminal kullan",
       "not_running": "Ajan çalışmıyor.",
       "onboard": "Ajan bilgisayarınızda, kendi yapay zekâ aboneliğinizle veya yerel bir modelle çalışır. Claude için bu bilgisayarda Claude Code'da oturum açmış olun; uygulama onu bulur. Ajanı başlatın, ardından Bağlan düğmesine tıklayın.",
+      "looking": "Ajan aranıyor…",
       "opening": "ComfyUI MCP uygulaması açılıyor…",
       "finish": "ComfyUI MCP uygulamasında tamamlayın. Hazır olduğunda sohbet kendiliğinden bağlanır.",
       "downloading": "ComfyUI MCP uygulaması indiriliyor. İndirme bitince açın; sohbet kendiliğinden bağlanır.",

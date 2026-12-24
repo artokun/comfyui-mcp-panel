@@ -1370,6 +1370,7 @@
       "terminal": "Use a terminal instead",
       "not_running": "The agent isn't running.",
       "onboard": "The agent runs on your computer, on your own AI subscription or a local model. For Claude, be signed in to Claude Code on this computer, and the app finds it. Start the agent, then click Connect.",
+      "looking": "Looking for the agent…",
       "opening": "Opening the ComfyUI MCP app…",
       "finish": "Finish in the ComfyUI MCP app. The chat connects by itself when it's ready.",
       "downloading": "Downloading the ComfyUI MCP app. Open it when it's done, and the chat connects by itself.",

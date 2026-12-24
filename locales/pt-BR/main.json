@@ -1347,6 +1347,7 @@
       "terminal": "Usar um terminal",
       "not_running": "O agente não está em execução.",
       "onboard": "O agente roda no seu computador, com sua própria assinatura de IA ou um modelo local. Para o Claude, esteja conectado ao Claude Code neste computador, e o app o encontra. Inicie o agente e clique em Conectar.",
+      "looking": "Procurando o agente…",
       "opening": "Abrindo o app ComfyUI MCP…",
       "finish": "Termine no app ComfyUI MCP. O chat se conecta sozinho quando ele estiver pronto.",
       "downloading": "Baixando o app ComfyUI MCP. Abra-o quando terminar e o chat se conecta sozinho.",

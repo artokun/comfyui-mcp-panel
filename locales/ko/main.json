@@ -1233,6 +1233,7 @@
       "terminal": "터미널 사용하기",
       "not_running": "에이전트가 실행 중이 아닙니다.",
       "onboard": "에이전트는 내 컴퓨터에서 내 AI 구독 또는 로컬 모델로 실행됩니다. Claude를 쓰려면 이 컴퓨터에서 Claude Code에 로그인해 두세요. 앱이 찾아냅니다. 에이전트를 시작한 다음 '연결'을 클릭하세요.",
+      "looking": "에이전트를 찾는 중…",
       "opening": "ComfyUI MCP 앱을 여는 중…",
       "finish": "ComfyUI MCP 앱에서 설정을 마치세요. 준비되면 채팅이 자동으로 연결됩니다.",
       "downloading": "ComfyUI MCP 앱을 다운로드하는 중입니다. 완료되면 앱을 여세요. 채팅이 자동으로 연결됩니다.",
