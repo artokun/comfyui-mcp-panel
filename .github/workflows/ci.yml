@@ -133,6 +133,13 @@ jobs:
           python browser_tests/unit/test_route_callers.py
           python -m unittest browser_tests.unit.test_launcher_proxy browser_tests.unit.test_bridge_identity browser_tests.unit.test_bridge_advertise_log browser_tests.unit.test_local_comfyui_path browser_tests.unit.test_apps_routes
 
+      # One check per behaviour the registry has flagged, over every route and every
+      # outgoing request, so that a new one is covered from its first commit.
+      - name: Registry flag checks (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python browser_tests/unit/test_registry_flags.py
+
       # The Media Manager moves (and, from the Trash tab only, deletes) files on the
       # ComfyUI host. Its value is what it refuses: traversal, absolute paths,
       # symlink escapes, a foreign origin, an oversized batch, an agent emptying the

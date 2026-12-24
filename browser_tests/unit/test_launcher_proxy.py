@@ -338,7 +338,8 @@ class _FakeSession:
     async def __aexit__(self, *exc_info):
         return False
 
-    def request(self, method, url, headers=None):
+    def request(self, method, url, headers=None, allow_redirects=True):
+        self.allow_redirects = allow_redirects
         self.requests.append((method, url, headers))
         if self._raises is not None:
             raise self._raises
@@ -429,6 +430,12 @@ class LauncherResponseIsAllowlisted(unittest.TestCase):
         self.install_aiohttp(payload={"ok": False, "error": "unauthorized"}, status=401)
         result = asyncio.run(mod._launcher_request("start"))
         self.assertEqual(result["error"], "unauthorized")
+        self.assertIs(result["running"], False)
+
+    def test_a_redirect_is_not_followed_and_is_not_a_running_launcher(self):
+        session = self.install_aiohttp(payload={}, status=302)
+        result = asyncio.run(mod._launcher_request("start"))
+        self.assertIs(session.allow_redirects, False)
         self.assertIs(result["running"], False)
 
     def test_an_unreachable_launcher_does_not_name_its_host_or_port(self):
