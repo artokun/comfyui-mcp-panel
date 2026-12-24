@@ -77,11 +77,11 @@ Every provider shares one orchestrator on one loopback port (default
 ## Quickstart
 
 1. **Install the pack** from ComfyUI Manager or with git, as described under
-   [Install](#install). Restart ComfyUI; an **Agent** tab (💬) appears in the sidebar.
+   [Install](#install). Restart ComfyUI; a **ComfyUI-MCP** tab (💬) appears in the sidebar.
 2. **Sign in to your provider once** so the agent can run on your subscription (Node ≥ 22):
    - Claude (via the Claude CLI): `claude` (or `claude setup-token`)
    - ChatGPT (via the Codex CLI): `codex login`
-3. **Open the Agent tab**, pick **Claude** or **ChatGPT** in the backend picker,
+3. **Open the ComfyUI-MCP tab**, pick **Claude** or **ChatGPT** in the backend picker,
    and click **Connect**. The panel starts that provider's background orchestrator
    on your subscription — no API keys — and the status pill turns green.
 4. **Type a request** — "build a Flux txt2img graph and run it" — and watch the
@@ -110,7 +110,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/artokun/comfyui-mcp-panel
 ```
 
-Restart ComfyUI and reload the page. A new **Agent** tab (💬) appears in the sidebar.
+Restart ComfyUI and reload the page. A new **ComfyUI-MCP** tab (💬) appears in the sidebar.
 
 ## Connect
 
@@ -123,7 +123,7 @@ claude        # Claude — or: claude setup-token
 codex login   # ChatGPT (Codex)
 ```
 
-Open the **Agent** tab, **pick a provider** in the backend picker (Claude /
+Open the **ComfyUI-MCP** tab, **pick a provider** in the backend picker (Claude /
 ChatGPT chips), and click **Connect**. The panel starts that provider's
 autonomous background agent — `npx -y comfyui-mcp@latest connect`, running
 on your **subscription** (no API keys) — and the status pill turns green. Type a

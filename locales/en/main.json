@@ -949,7 +949,7 @@
       "search_chats": "Search chats…",
       "search_models_across_connected_providers": "Search models across connected providers…",
       "search_models_across_connected_providers_2": "Search models across connected providers",
-      "second_copy": "ComfyUI loads more than one copy of this panel. Keep custom_nodes/{own}. Move {other} out of the custom_nodes folder, whether it is a folder or a link, then restart ComfyUI.",
+      "second_copy": "Two copies of this panel are installed. Keep custom_nodes/{own}. Move {other} out of custom_nodes (folder or link), then restart ComfyUI.",
       "secret_request": "secret request",
       "see_thinking": "See thinking",
       "send": "Send",

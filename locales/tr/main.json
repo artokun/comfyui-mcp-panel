@@ -815,7 +815,7 @@
       "search_chats": "Sohbetlerde ara…",
       "search_models_across_connected_providers": "Bağlı sağlayıcılarda model ara…",
       "search_models_across_connected_providers_2": "Bağlı sağlayıcılarda model ara",
-      "second_copy": "ComfyUI bu panelin birden fazla kopyasını yüklüyor. custom_nodes/{own} kalsın. İster klasör ister bağlantı olsun, {other} öğesini custom_nodes klasörünün dışına taşıyın ve ComfyUI'yi yeniden başlatın.",
+      "second_copy": "Bu panelin iki kopyası yüklü. custom_nodes/{own} kalsın. {other} öğesini (klasör veya bağlantı) custom_nodes dışına taşıyın ve ComfyUI'yi yeniden başlatın.",
       "secret_request": "gizli bilgi isteği",
       "see_thinking": "Düşünme adımlarını gör",
       "send": "Gönder",

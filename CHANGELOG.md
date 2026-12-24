@@ -14,6 +14,7 @@ All notable changes to this project are documented here. This project adheres to
 - The pairing box says first what to do in the ComfyUI MCP app. The code from the terminal comes second.
 - The ComfyUI MCP app can open ComfyUI with the panel already showing and the cursor in the message box. It never sends anything for you. (#2474)
 - The README says which panel version to choose in ComfyUI Manager. (#2475)
+- If ComfyUI runs in Docker and its folder has the same path outside the container, set `COMFYUI_PATH` for comfyui-mcp.
 
 ### Fixed
 - **Go back** now asks first after any edit you made since the agent's turn. Before, it removed moves, sizes, colors, collapsed nodes, groups, pins, node properties, typed seeds and connections at the edge of a subgraph without asking. After a run it also asks when it can't be sure that ComfyUI rolled a seed itself.

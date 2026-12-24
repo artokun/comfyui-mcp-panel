@@ -50247,7 +50247,7 @@ async function warnAboutSecondCopy() {
       severity: "warn",
       summary: "ComfyUI-MCP",
       detail: tr("panel.second_copy",
-        "ComfyUI loads more than one copy of this panel. Keep custom_nodes/{own}. Move {other} out of the custom_nodes folder, whether it is a folder or a link, then restart ComfyUI.",
+        "Two copies of this panel are installed. Keep custom_nodes/{own}. Move {other} out of custom_nodes (folder or link), then restart ComfyUI.",
         {
           own: folderName(installDirFromBundleUrl(import.meta.url)),
           other: others.map((folder) => `custom_nodes/${folder}`).join(", "),
