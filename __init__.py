@@ -1399,7 +1399,9 @@ def _register_routes():
     try:
         from .py import apps_routes
 
-        apps_routes.register(routes, web, cross_origin_denial=_cross_origin_denial)
+        apps_routes.register(
+            routes, web, cross_origin_denial=_cross_origin_denial, private_denial=_private_denial
+        )
     except Exception as _e:  # pragma: no cover - never block panel load
         _log("apps routes not registered: {}".format(_e))
 

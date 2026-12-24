@@ -407,10 +407,10 @@ class PrivateRoutes(_Case):
                 self.assertEqual(await call("/api/trpc/user.getSettings", page), (200, [None]))
                 self.assertEqual(await call("/api/trpc/user.delete", page, "POST"), (200, [None]))
                 self.assertEqual(await call("/api/trpc/collection.getAllUser", page, "POST"), (200, [None]))
-                for headers, bearer in (({}, None), ({"Referer": self.own + "/"}, "Bearer T")):
+                for headers, bearers in (({}, []), ({"Referer": self.own + "/"}, ["Bearer T"])):
                     sent.clear()
                     await self.ask("GET", "/civitai/download?versionId=1", headers=headers)
-                    self.assertEqual(sent, [bearer], headers)
+                    self.assertEqual(sent, bearers, headers)
             sent.clear()
             await self.ask("GET", "/civitai/download?versionId=1")
             self.assertEqual(sent, ["Bearer T"])
@@ -466,9 +466,13 @@ class Apps(_Case):
         # comfyui-mcp calls these without an Origin, possibly from another computer.
         with self.from_other_computer():
             self.assertEqual((await self.ask("GET", one))[1]["name"], "x")
-            self.assertEqual((await self.ask("PUT", one, {"manifest": {"name": "y"}}))[1]["name"], "y")
             self.assertEqual((await self.ask("POST", one + "/run", {"dry": True}))[1]["prompt"], PROMPT)
-            self.assertEqual((await self.ask("DELETE", one))[0], 200)
+            # It has no tool for these, so from there only our page may use them.
+            for headers, status in ((None, 403), ({"Origin": self.own}, 200)):
+                for method, path, body in (
+                    ("GET", one + "/bundle", None), ("PUT", one, {"manifest": {"name": "y"}}), ("DELETE", one, None),
+                ):
+                    self.assertEqual((await self.ask(method, path, body, headers))[0], status, (method, path))
 
     async def test_file_errors_do_not_name_paths(self):
         one = "/apps/" + APP_ID

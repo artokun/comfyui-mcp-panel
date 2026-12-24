@@ -737,7 +737,8 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
     Both checks are the pack's own (callables taking the request; ``None`` lets it
     through). ``cross_origin_denial`` refuses another site's page.
     ``private_denial`` also refuses a caller on another computer that names no page;
-    it guards the user's CivitAI session. Neither is a login."""
+    it guards the user's CivitAI session and what only this page asks for. Neither is
+    a login."""
     import aiohttp  # ComfyUI ships aiohttp
     from yarl import URL  # aiohttp's own URL type (for manual redirect joins)
 
@@ -755,8 +756,10 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
             connector=aiohttp.TCPConnector(resolver=_public_only_resolver()),
         )
 
-    def _refused(request):
-        if cross_origin_denial is not None and cross_origin_denial(request) is not None:
+    private = private_denial or cross_origin_denial
+
+    def _refused(request, denial=cross_origin_denial):
+        if denial is not None and denial(request) is not None:
             return _proxy_error(web, "this route only answers the ComfyUI page it was served from. "
                                 "Behind a reverse proxy, pass the Host header through "
                                 "(nginx: proxy_set_header Host $http_host;)", 403)
@@ -804,7 +807,7 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
         nonlocal rejected_write
         # Body: {url, method?, headers?, body?, auth?}. `url` must be an allow-listed
         # CivitAI API URL. Only reads can be retried. A second toggle undoes the first.
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         try:
@@ -828,8 +831,6 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
             reaction = method == "POST" and path == _REACTION_PATH
             collection_write = method == "POST" and path in _COLLECTION_WRITES
             use_session = bool(spec.get("auth")) and path in (_SESSION_READS if method == "GET" else _SESSION_WRITES)
-            if use_session and not _may_use_session(request):
-                return _proxy_error(web, "the CivitAI session is only used for the page this ComfyUI serves", 403)
             headers = await _authed_headers(session, use_session, verify_reaction=reaction)
             if reaction and "Authorization" not in headers:
                 return _proxy_error(web, "Sign in to CivitAI before reacting.", 401)
@@ -1003,7 +1004,7 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
 
     @routes.get("/comfyui_mcp_panel/civitai/download")
     async def _civitai_download(request):
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         version_id = request.query.get("versionId", "")
@@ -1014,8 +1015,7 @@ def register(routes, web, app=None, cross_origin_denial=None, private_denial=Non
         if q:
             url += "?" + urlencode(q)
         async with _session(300) as session, _public_session(300) as redirected:
-            # OAuth when signed in, and only for our own page or a local program.
-            headers = await _authed_headers(session, _may_use_session(request))
+            headers = await _authed_headers(session, True)  # OAuth when signed in
             streaming = False  # once True, headers are sent — no 502 fallback
             try:
                 for _ in range(5):

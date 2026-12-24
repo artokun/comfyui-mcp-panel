@@ -279,14 +279,17 @@ def _run_state(prompt_id):
     return "unknown", None
 
 
-def register(routes, web, cross_origin_denial=None):
+def register(routes, web, cross_origin_denial=None, private_denial=None):
     """Register the Apps routes on ``PromptServer.instance.routes``.
 
-    ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
-    the request; ``None`` lets it through)."""
+    Both checks are the pack's own (callables taking the request; ``None`` lets it
+    through). ``cross_origin_denial`` refuses another site's page. ``private_denial``
+    also refuses a caller on another computer that names no page. comfyui-mcp uses
+    only the first kind of route, so only this page needs the others from elsewhere.
+    Neither is a login."""
 
-    def _refused(request):
-        if cross_origin_denial is not None and cross_origin_denial(request) is not None:
+    def _refused(request, denial=cross_origin_denial):
+        if denial is not None and denial(request) is not None:
             return web.json_response(
                 {"error": "Refused: this route only answers the ComfyUI page it was served from. "
                           "Behind a reverse proxy, pass the Host header through "
@@ -295,6 +298,8 @@ def register(routes, web, cross_origin_denial=None):
                 status=403,
             )
         return None
+
+    private = private_denial or cross_origin_denial
 
     def _failed(action, status):
         """A disk or parse failure. The details name paths on this machine, so
@@ -434,7 +439,7 @@ def register(routes, web, cross_origin_denial=None):
     async def _get_bundle(request):
         """The full bundle for publish/import round-trips: manifest + prompt +
         workflow (when not hidden) + thumbnail as base64."""
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         try:
@@ -469,7 +474,7 @@ def register(routes, web, cross_origin_denial=None):
 
     @routes.put("/comfyui_mcp_panel/apps/{id}")
     async def _update_app(request):
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         try:
@@ -544,7 +549,7 @@ def register(routes, web, cross_origin_denial=None):
 
     @routes.delete("/comfyui_mcp_panel/apps/{id}")
     async def _delete_app(request):
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         try:
@@ -570,7 +575,7 @@ def register(routes, web, cross_origin_denial=None):
 
     @routes.get("/comfyui_mcp_panel/apps/{id}/thumbnail")
     async def _get_thumbnail(request):
-        refused = _refused(request)
+        refused = _refused(request, private)
         if refused is not None:
             return refused
         try:

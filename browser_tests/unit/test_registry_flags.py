@@ -64,15 +64,9 @@ SHARED = {
     ("GET", "/apps"): "comfyui-mcp's app tools",
     ("POST", "/apps"): "comfyui-mcp's app tools",
     ("GET", "/apps/{id}"): "comfyui-mcp's app tools",
-    ("PUT", "/apps/{id}"): "comfyui-mcp's app tools",
-    ("DELETE", "/apps/{id}"): "comfyui-mcp's app tools",
-    ("GET", "/apps/{id}/bundle"): "comfyui-mcp's app tools",
-    ("GET", "/apps/{id}/thumbnail"): "comfyui-mcp's app tools",
     ("POST", "/apps/{id}/run"): "comfyui-mcp's app tools",
     ("GET", "/apps/{id}/runs/{prompt_id}"): "comfyui-mcp's app tools",
-    ("POST", "/civitai/api"): "public CivitAI data, without the user's session",
     ("GET", "/civitai/media"): "public CivitAI pictures",
-    ("GET", "/civitai/download"): "public CivitAI files, without the user's session",
     ("GET", "/media/list"): "comfyui-mcp's media tools",
     ("POST", "/media/trash"): "comfyui-mcp's media tools; can be restored",
     ("POST", "/media/restore"): "comfyui-mcp's media tools",
@@ -311,7 +305,7 @@ class EveryRoute(_Routes):
     async def test_the_security_page_lists_every_route_with_its_check(self):
         """SECURITY.md is for people who review the package, so it must match the code."""
         with open(os.path.join(_REPO, "SECURITY.md"), encoding="utf-8") as page:
-            rows = [line.split("|") for line in page if line.startswith(("| `GET /", "| `POST /"))]
+            rows = [line.split("|") for line in page if re.match(r"\| `(GET|POST|PUT|DELETE) /", line)]
         listed = {}
         for row in rows:
             for method, path in re.findall(r"`(GET|POST|PUT|DELETE) (/[^`]*)`", row[1]):
