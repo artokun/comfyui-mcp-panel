@@ -1,0 +1,127 @@
+/**
+ * Which pictures and videos in an agent's reply load by themselves: this ComfyUI's own
+ * files and the panel's CivitAI pictures. One from any other address is a link.
+ */
+import type { Page } from '@playwright/test'
+
+import { expect, test } from './fixtures/panelTest'
+import { COMFY_BASE_URL } from './global-workflow-litter'
+
+const HERE = COMFY_BASE_URL.replace(/\/$/, '')
+const POD = 'https://abc123-8188.proxy.example'
+const FOREIGN = 'https://pictures.example'
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==', 'base64')
+
+/** A picture and a video that this ComfyUI really made. */
+async function results() {
+  const prompt = {
+    1: { class_type: 'EmptyImage', inputs: { width: 64, height: 64, batch_size: 4, color: 255 } },
+    2: { class_type: 'SaveImage', inputs: { images: ['1', 0], filename_prefix: 'reply/picture' } },
+    3: { class_type: 'SaveWEBM', inputs: { images: ['1', 0], filename_prefix: 'reply/clip', codec: 'vp9', fps: 4, crf: 40 } }
+  }
+  const sent = await fetch(`${HERE}/prompt`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt }) })
+  const { prompt_id: id } = await sent.json()
+  let outputs: Record<string, any> = {}
+  await expect.poll(async () => {
+    outputs = (await (await fetch(`${HERE}/history/${id}`)).json())[id]?.outputs ?? {}
+    return Object.keys(outputs).length
+  }, { timeout: 60_000 }).toBe(2)
+  const view = (node: string) => `/view?${new URLSearchParams(outputs[node].images[0])}`
+  return { picture: view('2'), video: view('3') }
+}
+
+/** Serves the page under a pod's https address. */
+async function asPod(page: Page) {
+  await page.route(`${POD}/**`, async (route) => {
+    const real = await route.fetch({ url: route.request().url().replace(POD, HERE) }).catch(() => null)
+    if (!real) return route.abort()
+    if (!/\/api\/settings$/.test(route.request().url()) || route.request().method() !== 'GET') return route.fulfill({ response: real })
+    const json = Object.fromEntries(Object.entries(await real.json()).filter(([k]) => !k.startsWith('comfyui-mcp.')))
+    return route.fulfill({ json: { ...json, 'comfyui-mcp.autostartMcp': false } })
+  })
+  await page.route('**/comfyui_mcp_panel/status*', (route) => route.fulfill({ json: { running: false } }))
+  await page.route('**/comfyui_mcp_panel/bridge_url*', (route) => route.fulfill({ json: { url: null } }))
+}
+
+for (const [where, base] of [['this computer', HERE], ['a pod', POD]] as const) {
+  test.describe(`ComfyUI on ${where}`, () => {
+    test.use({ baseURL: base })
+    test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
+
+    test('own results, CivitAI pictures and attached files load; a foreign picture is a link', async ({ context, page, panel, mockBridge }) => {
+      const made = await results()
+      const foreign: { url: string, headers: Record<string, string> }[] = []
+      await context.route(`${FOREIGN}/**`, async (route) => {
+        foreign.push({ url: route.request().url(), headers: await route.request().allHeaders() })
+        await route.fulfill({ contentType: 'text/html', body: '<title>foreign</title>' })
+      })
+      if (base === POD) await asPod(page)
+      await page.route('**/comfyui_mcp_panel/civitai/media*', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
+      await panel.goto()
+      await panel.setBridgeUrl(mockBridge.url)
+      await panel.openSidebar()
+      await panel.connect()
+
+      await panel.root.locator('input[type="file"][multiple]').first().setInputFiles({ name: 'attached.png', mimeType: 'image/png', buffer: PNG })
+      await expect(panel.root.locator('.cmcp-attach-chip')).toBeVisible()
+      const received = mockBridge.waitForUserMessage()
+      await panel.composerInput.press('End')
+      await panel.composerInput.pressSequentially('look')
+      await panel.composerInput.press('Enter')
+      const sent = await received
+      const file = JSON.stringify(sent).match(/attached[^"\\/&]*?\.png/)![0]
+
+      mockBridge.say([
+        'Pictures:',
+        `![result](${made.picture})`,
+        `![full address](${base}/api${made.picture})`,
+        `<video controls src="${made.video}"></video>`,
+        '![civitai](/comfyui_mcp_panel/civitai/media?uuid=a)',
+        `![attached](/view?filename=${encodeURIComponent(file)}&type=input)`,
+        `![a cat](${FOREIGN}/cat.png)`,
+        `<video src="${FOREIGN}/cat.mp4" poster="${FOREIGN}/poster.png"></video>`
+      ].join('\n\n'))
+      const reply = panel.agentBubbles.filter({ hasText: 'Pictures:' })
+      for (const alt of ['result', 'full address', 'civitai', 'attached']) {
+        const img = reply.locator(`img[alt="${alt}"]`)
+        await expect(img, alt).toBeVisible()
+        await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth), { message: alt }).toBeGreaterThan(0)
+      }
+      await expect.poll(() => reply.locator('video[controls]').evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(64)
+
+      const link = reply.getByRole('link', { name: 'a cat' })
+      await expect(link).toHaveAttribute('href', `${FOREIGN}/cat.png`)
+      await expect(reply.getByRole('link', { name: `${FOREIGN}/cat.mp4` })).toBeVisible()
+      await page.waitForTimeout(1000)
+      expect(foreign, 'nothing is loaded before the click').toEqual([])
+
+      const opened = context.waitForEvent('page')
+      await link.click()
+      const tab = await opened
+      await tab.waitForLoadState()
+      expect(tab.url()).toBe(`${FOREIGN}/cat.png`)
+      expect(await tab.evaluate(() => [document.referrer, window.opener])).toEqual(['', null])
+      expect(new URL(page.url()).origin).toBe(base)
+      expect(foreign[0].url).toBe(`${FOREIGN}/cat.png`)
+      for (const { url, headers } of foreign) {
+        const told = JSON.stringify([url, headers])
+        for (const own of [new URL(base).host, new URL(HERE).host, 'referer']) expect(told).not.toContain(own)
+      }
+    })
+  })
+}
+
+test.describe('page open at localhost', () => {
+  test.use({ baseURL: HERE.replace('127.0.0.1', 'localhost') })
+  test('a result written with 127.0.0.1 still loads', async ({ page, panel, mockBridge }) => {
+    const made = await results()
+    await panel.goto()
+    await panel.setBridgeUrl(mockBridge.url)
+    await panel.openSidebar()
+    await panel.connect()
+    mockBridge.say(`Pictures:\n\n![result](${HERE}${made.picture})`)
+    const img = panel.agentBubbles.filter({ hasText: 'Pictures:' }).locator('img[alt="result"]')
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+  })
+})
