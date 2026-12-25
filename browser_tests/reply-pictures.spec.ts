@@ -131,7 +131,7 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
 }
 
 const LOCALHOST = HERE.replace('127.0.0.1', 'localhost')
-for (const base of [HERE, LOCALHOST, LAN, POD]) {
+for (const base of new Set([HERE, LOCALHOST, LAN, POD])) {
   test.describe(`page open at ${base.replace(/:\d+$/, '')}`, () => {
     test.use({ baseURL: base })
     test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
