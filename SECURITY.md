@@ -42,13 +42,11 @@ most when ComfyUI is started with `--listen`.
 What counts as ComfyUI's computer is decided by `_same_machine` in `__init__.py`: the
 connection comes from the same computer, no proxy says that it passed the request on, and the
 Host and the page both name this computer. So a page opened through a reverse proxy, a tunnel
-or Docker normally counts as another computer. These cases can't be recognised:
-
-- A proxy on ComfyUI's computer that replaces the Host and adds nothing, when a program without
-  a page calls through it.
-- A tunnel that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
-- A port forward on ComfyUI's computer to ComfyUI's own network address. If you set up a forward
-  yourself, point it at 127.0.0.1 instead.
+or Docker normally counts as another computer. If you set up a port forward to ComfyUI
+yourself, point it at 127.0.0.1. With the computer's own network address as the target, another
+computer can count as this one. A proxy on ComfyUI's computer that replaces the Host and adds
+nothing can't be recognised when a program without a page calls through it. Nor can a tunnel
+that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
 
 All routes start with `/comfyui_mcp_panel`.
 
@@ -84,7 +82,7 @@ By the Python code:
 | Host | Why |
 |---|---|
 | 127.0.0.1 | The agent's port, the user's launcher, and this ComfyUI. If ComfyUI listens on one certain address, that address is used for ComfyUI. |
-| `civitai.red`, `auth.civitai.com`, `image.civitai.com` | CivitAI search, sign-in and pictures. Redirects are followed only over https and only to public addresses. Workflow files come only from CivitAI's own hosts and its storage. |
+| `civitai.red`, `auth.civitai.com`, `image.civitai.com` | CivitAI search, sign-in and pictures. Redirects are followed only over https and only to public addresses. Workflow files come only from `civitai.com`, `civitai.red` and their subdomains, and from the storage providers CivitAI uses: any address under `backblazeb2.com` (Backblaze B2), and CivitAI's delivery service on Cloudflare R2 (`_redirect_host_ok` in `py/civitai_proxy.py`). |
 | Hugging Face (`huggingface.co`, `hf.co`, the mirror `hf-mirror.com`), CivitAI (`civitai.com`, `civitai.red`), `github.com`, ModelScope (`modelscope.cn`, `modelscope.ai`) | Model downloads. Redirects are followed only to these sites and their download servers (`_MODEL_HOSTS` and `_DOWNLOAD_SERVERS` in `py/model_download.py`), only over https and only to public addresses. The address is checked again while connecting. Only `.safetensors`, `.sft` and `.gguf` files, up to a size limit. |
 
 By the browser, besides links that the user opens:
