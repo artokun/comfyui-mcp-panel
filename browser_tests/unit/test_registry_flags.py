@@ -26,6 +26,7 @@ from unittest.mock import patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from yarl import URL
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -428,6 +429,51 @@ class EveryRoute(_Routes):
             with self.subTest(route=route):
                 if REQUESTS.get(route, ("", None, None, False))[3]:
                     self.assertTrue(reached, "this route no longer reads or writes files")
+
+
+class SignIn(_Case):
+    async def test_a_redirect_gets_no_sign_in(self):
+        """credential-exfiltration: only CivitAI's own address gets the CivitAI sign-in."""
+        await self.ask("GET", "/version")  # loads the last module of the pack
+        civitai = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
+        asked = []
+
+        class Answer:
+            def __init__(self, url):
+                self.url, self.content, self.content_length = URL(url), self, 0
+                first = len(asked) == 1
+                self.status = 307 if first else 404
+                self.headers = {"Location": "https://b2.civitai.com/file.zip"} if first else {}
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def iter_chunked(self, _size):
+                yield b"gone"
+
+        def get(_session, url, headers=None, **_options):
+            asked.append((URL(url).host, dict(headers or {})))
+            return Answer(url)
+
+        async def yes(*_args, **_options):
+            return True
+
+        async def token(*_args, **_options):
+            return "made-up"
+
+        with patch("aiohttp.ClientSession.get", get), patch.object(civitai, "_resolves_public", yes), \
+                patch.object(civitai, "_valid_access_token", token):
+            resp = await self.client.request(
+                "GET", P + "/civitai/download?versionId=1",
+                headers={"Origin": self.own, "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(resp.status, 404)
+        self.assertEqual([host for host, _ in asked], [URL(civitai._DOWNLOAD_BASE).host, "b2.civitai.com"])
+        self.assertEqual(asked[0][1].get("Authorization"), "Bearer made-up")
+        self.assertNotIn("made-up", repr(asked[1][1]))
+        self.assertNotIn("authorization", {name.lower() for name in asked[1][1]})
 
 
 class StartCommand(_Case):

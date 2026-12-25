@@ -336,3 +336,18 @@ test("#1818 the panel feeds the decision its PERSISTED choice, and opens no card
     "only the choose action may open the provider card",
   );
 });
+
+test("a chosen provider whose address is set is kept while it isn't ready", () => {
+  for (const chosen of ["custom", "ollama"]) {
+    const decide = (props) => providerDiscoveryDecision({
+      backends: [provider(chosen, false), provider("openrouter", true)],
+      selectedBackend: chosen, hasSavedChoice: true, discoveryComplete: true, ...props,
+    });
+    assert.equal(decide({ addressSet: true }).action, "keep");
+    assert.equal(decide({ addressSet: true, hasSavedChoice: false }).action, "keep");
+    assert.equal(decide({ addressSet: true, backends: [provider(chosen, false), provider("openrouter", true), provider("codex", true)] }).action, "keep");
+    assert.equal(decide({ addressSet: false }).backend, "openrouter", "no address: as before");
+    assert.equal(decide({ addressSet: true, enabled: (id) => id !== chosen }).backend, "openrouter", "switched off in Settings");
+    assert.equal(decide({ addressSet: true, discoveryComplete: false }).action, "wait");
+  }
+});

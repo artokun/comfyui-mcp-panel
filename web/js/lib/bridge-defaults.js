@@ -48,5 +48,5 @@ export function defaultDialOrder() {
 export function resolvedDefaultBridgeUrl(saved) {
   const n = normalizeBridgeUrl(saved);
   if (!n || isDefaultBridgeUrl(n)) return DEFAULT_BRIDGE_URL;
-  return n;
+  return saved.trim(); // a slash at the end of a path or query counts
 }

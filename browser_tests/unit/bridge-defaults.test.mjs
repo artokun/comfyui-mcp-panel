@@ -43,6 +43,7 @@ test("#1596 a saved exact 9180 migrates as default; a custom URL does not", () =
   assert.equal(isDefaultBridgeUrl(pin), false);
   assert.equal(isDefaultBridgeUrl("ws://localhost:9180"), false, "localhost is a pin, not the compiled default");
   assert.equal(resolvedDefaultBridgeUrl(pin), pin);
+  for (const url of ["wss://agent.example/x/", "wss://agent.example/?a=b/"]) assert.equal(resolvedDefaultBridgeUrl(` ${url} `), url, "the end slash counts");
 });
 
 test("#1596 dial order when nothing advertised is [9199, 9180]", () => {

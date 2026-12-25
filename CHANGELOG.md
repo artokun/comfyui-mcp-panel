@@ -46,6 +46,7 @@ All notable changes to this project are documented here. This project adheres to
 - RunPod: after **Use Local**, the panel says when your pod is still running and still costs money, with **Stop** right there and a link to stop it on RunPod, which also works without a key. It still says so after you close the drawer or reload the page, until RunPod reports the pod stopped or gone. If RunPod can't be asked, it says that the pod may still cost money, and **Stop** stays available. The pod list then says that the pods couldn't be listed, not that you have none.
 
 ### Security
+- The panel asks before it uses a new address for the agent, Ollama, the custom endpoint or a remote ComfyUI from ComfyUI's settings. Addresses on this computer need no question. If you use one on another computer, press **Use this address** in each browser and confirm it. If you press **Don't use it** for Ollama or the custom endpoint, the agent also clears the address it has saved. Until you confirm the agent's address, the panel starts no agent on this computer by itself. The panel also asks before a link replaces a saved pairing code, and the prompts for API keys name the address the key is used with.
 - Tighter checks on requests to the panel's own server. If ComfyUI is behind a reverse proxy over plain http, the proxy must pass on the address you opened. In nginx: `proxy_set_header Host $http_host;`
 
 ## [1.2.2] - 2026-12-23

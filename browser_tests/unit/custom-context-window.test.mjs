@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createConfirmedAddresses } from "../../web/js/lib/confirmed-addresses.js";
 
 const src = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
 const start = src.indexOf("  function sendAgentModelConfig(");
@@ -10,7 +11,7 @@ const sendSource = src.slice(start, end);
 
 function send(settings, force = false, customOnly = false) {
   const frames = [];
-  const build = new Function("client", "getSetting", `
+  const build = new Function("client", "getSetting", "confirmedAddresses", `
     const SETTING_PREFERRED_MODELS = "preferred";
     const SETTING_OLLAMA_API = "api";
     const SETTING_OLLAMA_BASE_URL = "ollamaUrl";
@@ -18,10 +19,11 @@ function send(settings, force = false, customOnly = false) {
     const SETTING_CUSTOM_BASE_URL = "customUrl";
     const SETTING_CUSTOM_NUM_CTX = "customCtx";
     const SETTING_MODEL = { custom: "customModel" };
+    const savedAddress = (purpose) => getSetting(purpose === "ollama" ? SETTING_OLLAMA_BASE_URL : SETTING_CUSTOM_BASE_URL);
     ${sendSource}
     return sendAgentModelConfig;
   `);
-  build({ isConnected: () => true, sendFrame: (f) => frames.push(f) }, (k) => settings[k])(force, customOnly);
+  build({ isConnected: () => true, sendFrame: (f) => frames.push(f) }, (k) => settings[k], createConfirmedAddresses(() => null))(force, customOnly);
   return frames;
 }
 

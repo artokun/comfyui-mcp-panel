@@ -4,6 +4,7 @@ export function providerDiscoveryDecision({
   selectedBackend,
   hasSavedChoice,
   discoveryComplete,
+  addressSet = false,
   enabled = () => true,
 } = {}) {
   if (discoveryComplete !== true || !Array.isArray(backends)) {
@@ -23,6 +24,11 @@ export function providerDiscoveryDecision({
     if (entry.backend === "dsh" && !(hasSavedChoice && selectedBackend === "dsh")) return false;
     return !entry.experimental && !entry.hidden && enabled(entry.backend);
   });
+  // An address for the chosen provider is set in ComfyUI's settings. The agent may not have
+  // it yet, for example while the panel asks about it, so "not ready" says nothing.
+  if (addressSet && offerable.some((entry) => entry.backend === selectedBackend)) {
+    return { action: "keep", candidates: [] };
+  }
   // Reachable = "can the host see it working RIGHT NOW". `available` is the
   // orchestrator's live probe and outranks the static `ready` snapshot when it
   // is present; an older orchestrator sends no `available` at all, hence the

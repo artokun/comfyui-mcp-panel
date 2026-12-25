@@ -379,6 +379,7 @@ import {
   storedPairingKey,
   trustChosenBridgeUrl,
 } from "./lib/bridge-pairing.js";
+import { addressInSentence, addressText, confirmedAddresses, fullAddress, isOwnComputer } from "./lib/confirmed-addresses.js";
 import {
   DEFAULT_BRIDGE_URL,
   LEGACY_BRIDGE_URL,
@@ -3459,14 +3460,23 @@ try {
   /* no window (tests) */
 }
 let cmcpPairedFromLink = false;
+let cmcpOtherPairingKey = null; // from the link, until the person says whether it replaces the saved one
 try {
   cmcpPairedFromLink = !!consumePairingFragment({
     location: globalThis.location,
     history: globalThis.history,
     storage: globalThis.localStorage,
+    onDifferent: (key) => { cmcpOtherPairingKey = key; },
   });
 } catch {
   /* no window (tests) or storage blocked — the paste field still works */
+}
+
+// The connection to the agent ended or goes elsewhere: the next one names its own console.
+function cmcpForgetConsole() {
+  cmcpConsoleUrl = null;
+  cmcpConsoleToken = null;
+  cmcpConsoleBridgeUrl = null;
 }
 
 function cmcpConsoleAllowed() {
@@ -3504,6 +3514,9 @@ let cmcpOauthOnBackendsPush = null;
 // panel-console-http.ts). The token travels as a query param; values are write-only
 // and never read back (only a masked preview comes down).
 function cmcpApiBase() {
+  if (!cmcpConsoleUrl || !cmcpConsoleToken) {
+    throw new Error(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
+  }
   // Defence in depth: the same-host-or-loopback rule onBackends enforces at capture is
   // re-checked here, where the token and the user's key values actually leave the page.
   if (!cmcpConsoleAllowed()) {
@@ -4035,21 +4048,28 @@ function defaultBridgeUrlFor(backend) {
   return DEFAULT_BRIDGE_URL_BY_BACKEND[backend] || DEFAULT_BRIDGE_URL;
 }
 
+/** The saved Bridge URL, or the default while this browser hasn't confirmed it. */
+function usableBridgeUrl() {
+  const saved = resolvedDefaultBridgeUrl(getSetting(SETTING_BRIDGE));
+  return confirmedAddresses.allowed("bridge", saved) ? saved : DEFAULT_BRIDGE_URL;
+}
+
 function loadBridgeUrl() {
   // Single-port: the single (advanced) Bridge URL override, else the default. Old
   // per-port localStorage / per-backend values are intentionally ignored so a
   // stale custom port can't make the initial connect dial a dead bridge. A saved
   // exact 9180/9101 is the old compiled default, not a pin — migrate it.
   try {
-    const v = getSetting(SETTING_BRIDGE);
-    return resolvedDefaultBridgeUrl(v);
+    return usableBridgeUrl();
   } catch {
     // settings not ready yet — fall through to the default.
   }
   return DEFAULT_BRIDGE_URL;
 }
 
-function saveBridgeUrl(url) {
+function saveBridgeUrl(url, { byPerson = false } = {}) {
+  // An address that isn't confirmed in this browser stays saved: another browser may use it.
+  if (!byPerson && confirmedAddresses.unconfirmed("bridge", getSetting(SETTING_BRIDGE))) return;
   try {
     window.localStorage.setItem(STORAGE_KEY_BRIDGE, url);
   } catch {
@@ -6928,6 +6948,7 @@ const panelHooks = {
   applyEffort: null, // (id|"")
   applyBridgeUrl: null, // (url)
   applyAutostartMcp: null, // (bool)
+  askAboutAddresses: null, // () — show the question for an address that was just entered
   applyStallConfig: null, // () — push the live render-stall threshold to the orchestrator
   applyAgentModelConfig: null, // () — push preferred models + ollama endpoint config
   applyMobileBeta: null, // (bool) — show/hide the header Remote-control (QR) button
@@ -7217,9 +7238,26 @@ function stallSettingSeconds() {
 
 // Optional remote ComfyUI URL (panel setting). Blank → drive the local ComfyUI.
 // Sent to the agent when it connects. The panel's own server doesn't check it.
+// An address this browser hasn't confirmed counts as blank.
 function remoteUrlSetting() {
-  const v = getSetting(SETTING_REMOTE_URL);
-  return typeof v === "string" ? v.trim() : "";
+  const url = savedAddress("comfyui");
+  return confirmedAddresses.allowed("comfyui", url) ? url : "";
+}
+// The settings that hold an address the agent or its keys go to, by the purpose the person
+// confirms it for (lib/confirmed-addresses.js).
+const ADDRESS_SETTINGS = {
+  bridge: SETTING_BRIDGE,
+  ollama: SETTING_OLLAMA_BASE_URL,
+  custom: SETTING_CUSTOM_BASE_URL,
+  comfyui: SETTING_REMOTE_URL,
+};
+function savedAddress(purpose) {
+  const value = getSetting(ADDRESS_SETTINGS[purpose]);
+  // In the form the agent uses, so that the address shown and confirmed is the one it gets.
+  const address = fullAddress(purpose, value);
+  // The ComfyUI this page is from is the default anyway.
+  if (purpose === "comfyui" && address === fullAddress(purpose, pageComfyOrigin() ?? "")) return "";
+  return address;
 }
 // External/local orchestrator mode (panel setting). The agent is run by the USER
 // on their own machine (`npx -y comfyui-mcp --panel-orchestrator`), NOT spawned by
@@ -7242,7 +7280,7 @@ function configuredBridgeUrlFor(backend) {
   // per-backend value from the pre-single-port layout. (backend kept for
   // call-site compatibility.)
   void backend;
-  return resolvedDefaultBridgeUrl(getSetting(SETTING_BRIDGE));
+  return usableBridgeUrl();
 }
 // Best-effort ComfyUI URL to put in the "start it locally" hint — the address of
 // the ComfyUI the user is viewing (a remote pod when opened over its proxy URL).
@@ -8017,9 +8055,12 @@ function panelSettingsList() {
         "follows whichever ComfyUI you opened in the browser.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         // No live apply: the URL is baked into the orchestrator's MCP at spawn, so
         // it takes effect on the next Connect (Disconnect → Connect).
+        if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("comfyui", v);
+        panelHooks.askAboutAddresses?.();
       },
     },
     {
@@ -8038,6 +8079,7 @@ function panelSettingsList() {
       defaultValue: DEFAULT_BRIDGE_URL,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("bridge", v);
         panelHooks.applyBridgeUrl?.(v);
       },
     },
@@ -8171,8 +8213,9 @@ function panelSettingsList() {
         "sessions — Disconnect then Connect after changing.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("ollama", v);
         panelHooks.applyAgentModelConfig?.();
       },
     },
@@ -8193,8 +8236,9 @@ function panelSettingsList() {
         "immediately; if the server needs a key, use “Set API key…” below. Leave blank to disable this provider.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("custom", v);
         panelHooks.applyAgentModelConfig?.();
       },
     },
@@ -30236,7 +30280,7 @@ function noteActiveWorkflowMove() {
 function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onCalliopeCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
   let sock = null;
   let url = loadBridgeUrl();
-  // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
+  // loadBridgeUrl gives only an address the person confirmed, or one on this computer.
   trustChosenBridgeUrl(url);
   let closed = false;
   let attempt = 0;
@@ -30622,6 +30666,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     // cross-bridge check that exists to stop exactly that.
     const socketUrl = url;
     let thisSock;
+    cmcpForgetConsole();
     try {
       thisSock = new WebSocket(socketUrl);
     } catch (err) {
@@ -32061,6 +32106,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // comfyui tool server with pixel-withholding env when true.
             blind: AGENT_BLIND,
             comfyuiUrl,
+            comfyuiUrlConfirmed: confirmedAddresses.confirmed("comfyui", comfyuiUrl),
             // #296/#291 — advertise the embedded local ComfyUI path so the
             // orchestrator registers panel_* tools + local panel management.
             comfyuiPath: localComfyuiPathForAgent(),
@@ -32816,16 +32862,19 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       });
     },
     setUrl(next, opts) {
-      url = next || DEFAULT_BRIDGE_URL;
+      const target = next || DEFAULT_BRIDGE_URL;
+      if (!opts || opts.persist !== false) trustChosenBridgeUrl(target);
+      if (bridgeSecretRefused(target)) return; // nobody chose it: stay where we are
+      url = target;
+      cmcpForgetConsole();
       // Ephemeral URLs (e.g. a per-session secure wss:// tunnel advertised by a
       // remote-driving orchestrator) pass { persist: false } so they don't get
       // saved as the bridge default and go stale next load.
       if (!opts || opts.persist !== false) {
-        saveBridgeUrl(url);
         // A persisted URL is the user's (or the pack's own /connect reply) — never an
         // advertisement, which always passes persist:false. Pasting the banner's wss URL
         // by hand therefore keeps working even though the same URL was advertised.
-        trustChosenBridgeUrl(url);
+        saveBridgeUrl(url, { byPerson: opts?.byPerson === true });
       }
       attempt = 0;
       // Pointing at a new bridge is a fresh connect → restart the patience window.
@@ -32886,6 +32935,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // Close the socket and stop reconnecting, but stay re-startable (unlike
       // destroy, which also tears down the title observer for good).
       closed = true;
+      cmcpForgetConsole();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -35409,7 +35459,7 @@ function buildPanel() {
       : tr("panel.save", "Save");
     pairBody.textContent = {
       needed: tr("panel.pairing_card_body", "It opens this page again, paired with your computer."),
-      mismatch: tr("panel.pairing_card_mismatch", "This browser's pairing code is no longer the right one. Opening this page from the app replaces it."),
+      mismatch: tr("panel.pairing_card_mismatch", "This browser's pairing code is no longer the right one. Open this page from the app and agree to replace the code."),
       paired: tr("panel.pairing_code_paired", "Paired: this pod's panel only uses a bridge advertised by your comfyui-mcp."),
       idle: tr("panel.pairing_code_hint", "Not needed when you open this page from the ComfyUI MCP app. If you started comfyui-mcp in a terminal, paste the code it printed. Until this browser is paired, an agent that offers itself here is refused, so no one else can redirect your API keys."),
     }[view.state] ?? "";
@@ -35422,6 +35472,7 @@ function buildPanel() {
   // click, but never while connected. The code field isn't focused: most people open the
   // page from the app instead and have no code.
   function notePairingVerdict(reason) {
+    if (cmcpOtherPairingKey && reason === "bad_sig") return; // the question about the link says it
     pairRefusal = reason || null;
     const view = paintPairCard();
     const becameProminent = view.prominent && !pairWasProminent;
@@ -35439,6 +35490,11 @@ function buildPanel() {
     pairInput.value = "";
     pairError.hidden = true;
     pairFormOpen = false;
+    pairingCodeSaved();
+  };
+  function pairingCodeSaved() {
+    cmcpOtherPairingKey = null; // a code from the link is answered, or older than this one
+    paintConfirmations();
     lastPairingRefusal = null;
     // Optimistic: the next advertisement read re-judges the new code, and a wrong one
     // comes straight back as "mismatch".
@@ -35448,7 +35504,7 @@ function buildPanel() {
     appendSystem(tr("panel.pairing_code_saved", "Pairing code saved for this pod."));
     // The same path the Connect button takes, so pairing is the only step.
     if (!client.isConnected()) void startMcpThenConnect();
-  };
+  }
   pairSave.addEventListener("click", submitPairingCode);
   pairInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -35770,7 +35826,7 @@ function buildPanel() {
     // for an older orchestrator; the ComfyUI-host probe is never authoritative
     // enough to silently change providers.
     if (!fromOrchestrator || data?.discovery_complete !== undefined) return;
-    if (!anyReady || autoPickDone) return;
+    if (!anyReady || autoPickDone || chosenProviderAddress()) return;
     const sel = list.find((b) => b.backend === selectedBackend);
     if (sel && sel.ready === false) {
       // Never auto-pick an experimental backend (b.experimental, e.g. Copilot) —
@@ -35796,6 +35852,11 @@ function buildPanel() {
       // Saved pick is ready (or readiness unknown) — nothing to switch.
       autoPickDone = true;
     }
+  }
+
+  /** The address ComfyUI's settings name for the chosen provider, if it is one with an address. */
+  function chosenProviderAddress() {
+    return selectedBackend === "ollama" || selectedBackend === "custom" ? savedAddress(selectedBackend) : "";
   }
 
   function persistDiscoveredProvider(id) {
@@ -35841,6 +35902,7 @@ function buildPanel() {
       selectedBackend,
       hasSavedChoice: hasSavedProviderChoice,
       discoveryComplete: data.discovery_complete,
+      addressSet: !!chosenProviderAddress(),
       enabled: backendEnabled,
     });
     if (decision.action === "select") {
@@ -36043,6 +36105,117 @@ function buildPanel() {
   });
   body.appendChild(newMsgBtn);
   root.appendChild(body);
+
+  // Questions that wait for the person, above the message box: an address from ComfyUI's
+  // settings that this browser hasn't confirmed (lib/confirmed-addresses.js), and a link
+  // whose pairing code differs from the saved one.
+  const confirmations = document.createElement("div");
+  confirmations.className = "cmcp-confirmations";
+  confirmations.setAttribute("role", "status");
+  root.appendChild(confirmations);
+  function confirmation(kind, text, address, yes, onYes, no, onNo) {
+    const card = document.createElement("div");
+    card.className = "cmcp-confirmation";
+    card.dataset.kind = kind;
+    const words = document.createElement("div");
+    words.textContent = text;
+    const where = document.createElement("code");
+    where.dir = "ltr";
+    where.textContent = address;
+    const row = document.createElement("div");
+    row.className = "cmcp-confirmation-row";
+    // The page can be styled by a user.css, so a yes is asked for again in the browser's own
+    // window. No answer there, or no such window, is a no.
+    const sure = () => {
+      try {
+        return window.confirm([yes, address, text].filter(Boolean).join("\n\n")) === true;
+      } catch {
+        return false;
+      }
+    };
+    // A browser that shows no more questions answers no by itself, so a no is said here.
+    const unsure = document.createElement("div");
+    unsure.hidden = true;
+    unsure.textContent = tr("panel.confirm_not_answered", "Nothing has changed, because the browser's own question wasn't answered with OK. If it didn't appear, reload this page and try again, or open ComfyUI in its own browser tab.");
+    const ask = () => {
+      if (sure()) onYes();
+      else unsure.hidden = false;
+    };
+    for (const [label, act] of [[yes, ask], [no, onNo]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cmcp-btn";
+      button.textContent = label;
+      button.addEventListener("click", act);
+      row.append(button);
+    }
+    card.append(words, ...(address ? [where] : []), unsure, row);
+    return card;
+  }
+  /** Once for each "Don't use it", also when the agent only connects later. */
+  function clearUnusedAddresses() {
+    for (const purpose of confirmedAddresses.untold()) {
+      if (client.sendFrame({ type: "set_config", [purpose]: { base_url: "" } })) confirmedAddresses.told(purpose);
+    }
+  }
+  let paintedConfirmations = "";
+  function paintConfirmations() {
+    const texts = {
+      bridge: tr("panel.confirm_address_bridge", "ComfyUI's settings name an address for the agent that isn't confirmed in this browser. Your chats and keys would go there. Use it only if you know it."),
+      ollama: tr("panel.confirm_address_ollama", "ComfyUI's settings name an address for Ollama that isn't confirmed in this browser. Your chats and the key for it would go there. Use it only if you know it."),
+      custom: tr("panel.confirm_address_custom", "ComfyUI's settings name an address for the custom endpoint that isn't confirmed in this browser. Your chats and the key for it would go there. Use it only if you know it."),
+      comfyui: tr("panel.confirm_address_comfyui", "ComfyUI's settings name another ComfyUI for the agent that isn't confirmed in this browser. Your workflows and the login for ComfyUI would go there. Until you confirm it, the agent works with this ComfyUI. Use it only if you know it."),
+    };
+    const waiting = Object.keys(texts)
+      .map((purpose) => [purpose, savedAddress(purpose)])
+      .filter(([purpose, address]) => confirmedAddresses.waiting(purpose, address));
+    // Nothing changed: leave the buttons alone, one may be under the pointer.
+    const now = JSON.stringify([waiting, !!cmcpOtherPairingKey]);
+    if (now === paintedConfirmations) return;
+    paintedConfirmations = now;
+    confirmations.replaceChildren(...waiting.map(([purpose, address]) => confirmation(
+      purpose, texts[purpose], addressText(purpose, address),
+      tr("panel.confirm_address_use", "Use this address"),
+      () => {
+        confirmedAddresses.confirm(purpose, address);
+        paintConfirmations();
+        if (purpose === "bridge") useBridgeUrl(address);
+        else if (purpose === "comfyui") {
+          if (client.isConnected()) void client.rehello(); // names the address to the agent
+        }
+        else sendAgentModelConfig(false);
+      },
+      tr("panel.confirm_address_skip", "Don't use it"),
+      () => {
+        confirmedAddresses.skip(purpose, address);
+        paintConfirmations();
+        if (purpose === "ollama" || purpose === "custom") {
+          if (liveStatus === "connected") clearUnusedAddresses();
+          appendSystem(tr("panel.confirm_address_skipped_agent", "This browser doesn't use that address. The agent clears the one it has saved, now or when it next connects. A chat that's already open may keep using it until you press New chat. An address set where the agent starts stays. To be asked again, clear the address in ComfyUI's settings and enter it again."));
+          return;
+        }
+        appendSystem(tr("panel.confirm_address_skipped", "This browser doesn't use that address. To be asked again, clear it in ComfyUI's settings and enter it again."));
+        // Not said while the question was open.
+        if (purpose === "bridge") void answersSoon().then(() => showNotRunning());
+      },
+    )));
+    if (!cmcpOtherPairingKey) return;
+    confirmations.prepend(confirmation(
+      "pairing",
+      tr("panel.confirm_pairing", "This link has a different pairing code from the one saved in this browser. Replace the saved code only if you opened this page from your own ComfyUI MCP app, or with the link comfyui-mcp printed for you."),
+      "",
+      tr("panel.confirm_pairing_replace", "Replace the code"),
+      () => {
+        savePairingKey(globalThis.localStorage, cmcpOtherPairingKey);
+        pairingCodeSaved();
+      },
+      tr("panel.confirm_pairing_keep", "Keep the saved code"),
+      () => {
+        cmcpOtherPairingKey = null;
+        paintConfirmations();
+      },
+    ));
+  }
 
   // Footer status tray — docked above the composer. Hosts the agent's live TODO
   // checklist (download progress rows slot in here later). Hidden until non-empty.
@@ -36652,8 +36825,12 @@ function buildPanel() {
   let bridgeUrlEdited = false;
   urlInput.addEventListener("input", () => {
     bridgeUrlEdited = true;
+    enteredBridgeUrl = urlInput.value.trim();
     lastAutoUrl = "";
   });
+  // Typed in the panel's own field, so confirmed: when the person leaves the field or
+  // presses a button, not at every letter.
+  urlInput.addEventListener("change", confirmTypedBridgeUrl);
   autostartToggle.checked = getSetting(SETTING_AUTOSTART_MCP) !== false;
   renderConnectionGuidance();
   // Resolve only after ComfyUI's startup onChange volley has settled. Reload
@@ -36670,6 +36847,8 @@ function buildPanel() {
         resolve();
       }, 2500);
     });
+  paintConfirmations();
+  void settingsHydrated.then(paintConfirmations);
 
   refreshModelChip();
 
@@ -40262,6 +40441,18 @@ function buildPanel() {
       );
     card.appendChild(hint);
 
+    const agent = client.currentUrl();
+    for (const text of [
+      msg.usedWith,
+      isOwnComputer("bridge", agent) ? "" : tr("panel.secret_connection", "It goes to the agent at: {address}", { address: addressInSentence("bridge", agent) }),
+    ]) {
+      if (!text) continue;
+      const line = document.createElement("div");
+      line.className = "cmcp-secret-where";
+      line.textContent = text;
+      card.appendChild(line);
+    }
+
     let done = false;
     // #952 — see paintQuestion: distinct from `done`, because retirement asks
     // `alreadyAnswered: () => done` and an abandon that set it would suppress the
@@ -42783,10 +42974,19 @@ function buildPanel() {
       .map((s) => s.trim())
       .filter(Boolean);
     const apiKind = String(getSetting(SETTING_OLLAMA_API) ?? "") === "openai" ? "openai" : "ollama";
-    const baseUrl = String(getSetting(SETTING_OLLAMA_BASE_URL) ?? "").trim();
+    // An address that isn't confirmed in this browser is left out, and so is the kind of API
+    // that belongs to it: the agent keeps its own.
+    const ollamaUnconfirmed = confirmedAddresses.unconfirmed("ollama", savedAddress("ollama"));
+    const customUnconfirmed = confirmedAddresses.unconfirmed("custom", savedAddress("custom"));
+    const baseUrl = ollamaUnconfirmed ? "" : savedAddress("ollama");
     const numCtx = String(getSetting(SETTING_OLLAMA_NUM_CTX) ?? "auto") || "auto";
-    const customUrl = String(getSetting(SETTING_CUSTOM_BASE_URL) ?? "").trim();
+    const customUrl = customUnconfirmed ? "" : savedAddress("custom");
     const customModel = String(getSetting(SETTING_MODEL.custom) ?? "").trim();
+    // Says beside an address that the person confirmed it.
+    const withAddress = (purpose, address) => ({
+      base_url: address,
+      ...(confirmedAddresses.confirmed(purpose, address) ? { address_confirmed: true } : {}),
+    });
     if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl) {
       // A context-only reconnect must not clear another tab's favorites or Ollama endpoint.
       if (customCtx) client.sendFrame?.({ type: "set_config", custom: { num_ctx: customCtx } });
@@ -42800,10 +43000,10 @@ function buildPanel() {
       preferred_models: preferred,
       // num_ctx rides only when chosen or on a Settings edit, so a fresh
       // browser left on "auto" can't reset a window picked on another machine.
-      ollama: { api: apiKind, base_url: baseUrl, ...(force || numCtx !== "auto" ? { num_ctx: numCtx } : {}) },
+      ollama: { ...(ollamaUnconfirmed ? {} : { api: apiKind, ...withAddress("ollama", baseUrl) }), ...(force || numCtx !== "auto" ? { num_ctx: numCtx } : {}) },
       ...(includeCustom
         ? { custom: {
-            ...(force || customUrl ? { base_url: customUrl } : {}),
+            ...(!customUnconfirmed && (force || customUrl) ? withAddress("custom", customUrl) : {}),
             ...(customModel ? { model: customModel } : {}),
             ...(customCtx ? { num_ctx: customCtx } : {}),
           } }
@@ -42925,6 +43125,7 @@ function buildPanel() {
         // Push the current render-stall threshold so a reused/just-connected
         // orchestrator reflects the live setting (the spawn env covers a fresh one).
         sendStallConfig();
+        clearUnusedAddresses();
         // Sync preferred models + ollama endpoint config (only when non-default).
         sendAgentModelConfig(false);
         // Reconnected — drop any transient "reconnecting" banner; live frames
@@ -43739,9 +43940,7 @@ function buildPanel() {
           cmcpConsoleBridgeUrl = bridgeUrl;
           if (typeof data.console_token === "string") cmcpConsoleToken = data.console_token;
         } else {
-          cmcpConsoleUrl = null;
-          cmcpConsoleToken = null;
-          cmcpConsoleBridgeUrl = null;
+          cmcpForgetConsole();
           appendSystem(tr("panel.console_url_refused", "Refused: the bridge named a credentials console on another host. Keys are only sent to this machine or to the paired bridge's own host."));
         }
       } else if (data && typeof data.console_token === "string" && cmcpConsoleUrl) {
@@ -45763,7 +45962,9 @@ function buildPanel() {
 
   saveBtn.addEventListener("click", () => {
     const url = urlInput.value.trim();
-    client.setUrl(url, { persist: !url || url !== lastAutoUrl }); // empty: back to the default
+    confirmTypedBridgeUrl();
+    client.setUrl(url, { persist: !url || url !== lastAutoUrl, byPerson: !url || url === typedBridgeUrl }); // empty: back to the default
+    paintConfirmations();
     appendSystem(tr("panel.reconnecting_to_url", "Reconnecting to {url}…", { url: redactBridgeUrl(client.currentUrl()) }));
   });
 
@@ -45788,6 +45989,26 @@ function buildPanel() {
   // pinnedUrl() decides from it whether the person chose the address, so set it with the
   // field and never alone: a stale one turns an automatic address into a saved one.
   let lastAutoUrl = "";
+  // What the person entered in that field, as opposed to what the panel put there, and the
+  // last such address that was applied.
+  let enteredBridgeUrl = "";
+  let typedBridgeUrl = "";
+  function confirmTypedBridgeUrl() {
+    const url = urlInput.value.trim();
+    if (!url || url !== enteredBridgeUrl) return;
+    typedBridgeUrl = url;
+    confirmedAddresses.confirm("bridge", url);
+  }
+  /** The person chose this address in the notice. */
+  function useBridgeUrl(address) {
+    const url = resolvedDefaultBridgeUrl(address);
+    urlInput.value = typedBridgeUrl = url;
+    lastAutoUrl = "";
+    if (client.isConnected()) {
+      client.setUrl(url, { byPerson: true });
+      appendSystem(tr("panel.bridge_url_reconnecting", "Bridge URL → {url} (reconnecting).", { url: redactBridgeUrl(url) }));
+    } else void startMcpThenConnect();
+  }
   // Bounded auto-reclaim of a WEDGED orchestrator (bridge open, agent never
   // handshook). Each user-initiated connectAgent() resets the budget; the
   // handshake-timeout handler spends it (force-respawn + reconnect). Once the
@@ -46147,7 +46368,6 @@ function buildPanel() {
       const data = await res.json().catch(() => ({}));
       const url = data && data.url;
       const local = data && (data.local_url || data.localUrl);
-      if (typeof url === "string" && url.startsWith("wss://")) bridgeSecretGate.noteAdvertised(url);
       const verdict = await classifyAdvertisedBridge({
         url,
         sig: data && data.sig,
@@ -46174,6 +46394,7 @@ function buildPanel() {
   }
   function notePairingRefusal(reason) {
     if (location.protocol !== "https:" || reason === lastPairingRefusal) return;
+    if (cmcpOtherPairingKey && reason === "bad_sig") return; // the question about the link says it
     lastPairingRefusal = reason;
     const text = {
       unsigned: tr("panel.bridge_pairing_unsigned", "Refused the agent offered to this page: it has no pairing proof, so it may not be yours. Update the ComfyUI MCP app or comfyui-mcp, then open this page from the app, or with the link printed in the terminal."),
@@ -46280,6 +46501,8 @@ function buildPanel() {
   function showNotRunning(foreign = false) {
     if (answers(foreign)) return;
     if (appGeneration === launcherStartGeneration) return; // the app is on its way
+    // The agent may be at the address the panel is asking about.
+    if (confirmedAddresses.waiting("bridge", getSetting(SETTING_BRIDGE))) return;
     note(tr("app.not_running", "The agent isn't running."))
       ?.append(makeStartAgentBlock(() => void startMcpThenConnect(true), connectCommand()));
   }
@@ -46478,9 +46701,13 @@ function buildPanel() {
       else if (!plan.running && isLoopbackHostname(location.hostname)) showNotRunning(plan.foreign);
       return;
     }
-    if (getSetting(SETTING_AUTOSTART_MCP) === false) {
+    // ComfyUI's settings name an agent elsewhere that this browser doesn't use (yet), so
+    // none is started here unasked.
+    const elsewhere = confirmedAddresses.unconfirmed("bridge", getSetting(SETTING_BRIDGE));
+    if (getSetting(SETTING_AUTOSTART_MCP) === false || (elsewhere && !connectPressed)) {
       // Autostart off means nothing starts by itself. Pressing Connect still may.
       if (takePress()) void startWithApp(generation, plan);
+      else if (elsewhere) void answersSoon(plan.foreign).then(() => { if (generation === launcherStartGeneration) showNotRunning(plan.foreign); });
       void connectAgent();
       return;
     }
@@ -46591,7 +46818,7 @@ function buildPanel() {
     // overwritten by /connect's default bridge_url. A per-backend DEFAULT url still
     // isn't an override, so a normal switch keeps following /connect's bridge_url.
     const manualOverride = !!wanted;
-    if (manualOverride && wanted !== client.currentUrl()) client.setUrl(wanted);
+    if (manualOverride && wanted !== client.currentUrl()) client.setUrl(wanted, { byPerson: wanted === typedBridgeUrl });
     // EXTERNAL/LOCAL ORCHESTRATOR MODE: the agent is run by the user on THEIR
     // machine, not spawned by this ComfyUI host — so do NOT POST /connect (this
     // host may have no Node/agent, e.g. a remote pod). Dial the advertised local
@@ -46674,7 +46901,11 @@ function buildPanel() {
     if (myGen !== connectGen) return;
     client.start();
   }
-  connectBtn.addEventListener("click", () => void startMcpThenConnect(true));
+  connectBtn.addEventListener("click", () => {
+    confirmTypedBridgeUrl();
+    paintConfirmations();
+    void startMcpThenConnect(true);
+  });
 
   // Pick a backend chip → remember it, repaint the chips so it highlights, then
   // run the normal Connect flow (which now POSTs this backend and follows the
@@ -48751,6 +48982,14 @@ function buildPanel() {
       revealSettings();
       return;
     }
+    // The chosen provider's address waits for an answer: the message stays in the box.
+    if (confirmedAddresses.waiting(selectedBackend, chosenProviderAddress())) {
+      paintConfirmations();
+      const question = confirmations.querySelector(`[data-kind="${selectedBackend}"]`);
+      question?.scrollIntoView({ block: "nearest" });
+      appendSystem(question?.firstChild?.textContent ?? "");
+      return;
+    }
     // Another agent's chat is never continued by this one, so the message starts a new chat.
     if (thread && !isOwnThread(thread)) {
       const kept = [attachments, attachSeq];
@@ -49488,7 +49727,8 @@ function buildPanel() {
   };
   panelHooks.applyBridgeUrl = (url) => {
     const u = (url || "").trim();
-    if (!u) return;
+    paintConfirmations();
+    if (!u || !confirmedAddresses.allowed("bridge", u)) return; // the notice asks
     lastAutoUrl = "";
     if (u === urlInput.value.trim()) return;
     urlInput.value = u;
@@ -49503,8 +49743,12 @@ function buildPanel() {
     renderConnectionGuidance();
     if (on && !client.isConnected()) void startMcpThenConnect();
   };
+  panelHooks.askAboutAddresses = () => paintConfirmations();
   panelHooks.applyStallConfig = () => sendStallConfig();
-  panelHooks.applyAgentModelConfig = (kind) => sendAgentModelConfig(true, kind === "customContext");
+  panelHooks.applyAgentModelConfig = (kind) => {
+    paintConfirmations();
+    sendAgentModelConfig(true, kind === "customContext");
+  };
   panelHooks.requestSecret = (envKey, friendly) => {
     // EVERY key button is agent-free: paint the same masked card the agent
     // flow uses, then ship the value in a set_secret frame the ORCHESTRATOR
@@ -49522,14 +49766,20 @@ function buildPanel() {
       );
       return;
     }
+    const usedAt = envKey === "OPENROUTER_API_KEY" ? "https://openrouter.ai/api/v1" : savedAddress("custom");
+    const agent = addressText("bridge", client.currentUrl());
     paintSecret({
       label: tr("panel.friendly_api_key", "{friendly} API key", { friendly }),
+      usedWith: confirmedAddresses.allowed("custom", usedAt) || envKey === "OPENROUTER_API_KEY"
+        ? tr("panel.secret_used_with", "This key is used with: {address}", { address: addressInSentence("custom", usedAt) })
+        : tr("panel.secret_address_unknown", "The agent's own settings decide which address this key is used with."),
       get hint() { return tr("panel.sent_straight_to_the_orchestrator_s_0600", "Sent straight to the orchestrator's 0600 config (~/.comfyui-mcp) — never into ComfyUI settings, chat history, or the agent's context."); },
     })
       .then((value) => {
         if (!value) return;
         pendingSetSecret = { key: envKey, friendly };
-        if (!client.sendFrame({ type: "set_secret", key: envKey, value })) {
+        // Only to the agent the card named: the connection may have changed since.
+        if (addressText("bridge", client.currentUrl()) !== agent || !client.sendFrame({ type: "set_secret", key: envKey, value })) {
           pendingSetSecret = null;
           appendSystem(`Couldn't reach the orchestrator to save the ${friendly} key — reconnect and try again.`);
         }
@@ -49692,6 +49942,7 @@ function buildPanel() {
       panelHooks.applyEffort = null;
       panelHooks.applyBridgeUrl = null;
       panelHooks.applyAutostartMcp = null;
+      panelHooks.askAboutAddresses = null;
       panelHooks.applyStallConfig = null;
       panelHooks.applyAgentModelConfig = null;
       panelHooks.applyMobileBeta = null;

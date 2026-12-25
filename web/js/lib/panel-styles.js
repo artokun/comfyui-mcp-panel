@@ -259,6 +259,21 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-pair-card--prominent .cmcp-input { width: 100%; }
 .cmcp-settings-body .cmcp-pair-card--prominent .cmcp-pair-row .cmcp-btn { width: 100%; justify-content: center; }
 
+/* Questions above the message box: an address or a pairing code to confirm. Several of
+   them scroll, so that the message box stays in view. */
+.cmcp-confirmations { flex: none; max-height: 45cqh; overflow-y: auto; }
+.cmcp-confirmation {
+  display: flex; flex-direction: column; gap: 0.5rem;
+  margin: 0.5rem 0.75rem; padding: 0.75rem; line-height: 1.4;
+  border: 1px solid var(--cmcp-blue); border-radius: var(--cmcp-radius-lg);
+  background: var(--cmcp-tint); color: var(--cmcp-ink);
+}
+.cmcp-confirmation code, .cmcp-secret-where { overflow-wrap: anywhere; }
+.cmcp-confirmation code { max-height: 6rem; overflow-y: auto; font-family: ui-monospace, monospace; }
+.cmcp-confirmation .cmcp-btn { background: var(--cmcp-hover); color: var(--cmcp-ink); border: 1px solid var(--cmcp-line); }
+.cmcp-confirmation-row { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.cmcp-secret-where { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8369); margin-bottom: 0.4rem; }
+
 /* Conversations */
 .cmcp-history-pop:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
 .cmcp-hist-tools { padding-inline: 0.75rem; border-bottom: 1px solid var(--cmcp-line); }

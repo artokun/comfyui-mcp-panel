@@ -218,7 +218,6 @@ test("secrets may travel over the direct URL: it is a loopback ws:// bridge", ()
   // tunnel is untouched.
   assert.equal(bridgeSecretGate.allows(DIRECT), true);
   const planted = "wss://planted.example/?token=x";
-  bridgeSecretGate.noteAdvertised(planted);
   assert.equal(bridgeSecretGate.allows(planted), false);
 });
 
@@ -689,6 +688,7 @@ function realBridgeClient({ planner, tunnelStandIn, dialAllowanceMs }) {
       openReceipts: [],
       trackerStillOwnsCanvas: () => true,
       getWorkflowTitle: () => "Untitled",
+      confirmedAddresses: { confirmed: () => false },
       comfyuiUrlForAgent: () => "https://pod.test",
       localComfyuiPathForAgent: () => null,
       workflowStableUuid: () => "workflow-direct-local",
