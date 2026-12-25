@@ -826,6 +826,7 @@
       "search_models_across_connected_providers_2": "جست‌وجوی مدل در همهٔ سرویس‌دهنده‌های متصل",
       "second_copy": "دو نسخه از این پنل نصب شده است. نسخهٔ custom_nodes/{own} را نگه دارید. ComfyUI را ببندید، نام custom_nodes/{other} را به {other}.disabled تغییر دهید و سپس ComfyUI را دوباره اجرا کنید.",
       "second_copy_link": "custom_nodes/{own} و custom_nodes/{other} یک پوشه هستند؛ یکی پیوندی به دیگری است. ComfyUI را ببندید، فقط نام پیوند را با افزودن .disabled تغییر دهید و سپس ComfyUI را دوباره اجرا کنید.",
+      "second_copy_unknown": "این پنل دو بار در custom_nodes هست: {own} و {other}. ComfyUI را ببندید. اگر یکی از این دو پیوندی به دیگری است، فقط نام پیوند را تغییر دهید؛ وگرنه نام نسخه‌ای را که لازم ندارید تغییر دهید. به انتهای نام .disabled اضافه کنید و سپس ComfyUI را دوباره اجرا کنید.",
       "secret_request": "درخواست رمز",
       "see_thinking": "دیدن روند اندیشیدن",
       "send": "فرستادن",

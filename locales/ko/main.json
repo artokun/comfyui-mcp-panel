@@ -786,6 +786,7 @@
       "search_models_across_connected_providers_2": "연결된 제공자 전체에서 모델 검색",
       "second_copy": "이 패널이 두 개 설치되어 있습니다. custom_nodes/{own} 폴더는 그대로 두세요. ComfyUI를 종료하고 custom_nodes/{other} 폴더의 이름을 {other}.disabled 로 바꾼 다음 ComfyUI를 다시 시작하세요.",
       "second_copy_link": "custom_nodes/{own} 및 custom_nodes/{other} 폴더는 같은 폴더이며, 하나는 다른 하나에 대한 링크입니다. ComfyUI를 종료하고 링크의 이름에만 .disabled 를 덧붙인 다음 ComfyUI를 다시 시작하세요.",
+      "second_copy_unknown": "이 패널이 custom_nodes에 두 번 들어 있습니다: {own} 및 {other}. ComfyUI를 종료하세요. 둘 중 하나가 다른 하나에 대한 링크라면 링크의 이름만 바꾸고, 아니면 필요 없는 쪽의 이름을 바꾸세요. 이름 끝에 .disabled 를 덧붙인 다음 ComfyUI를 다시 시작하세요.",
       "secret_request": "비밀 값 요청",
       "see_thinking": "생각 과정 보기",
       "send": "보내기",

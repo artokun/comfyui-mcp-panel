@@ -786,6 +786,7 @@
       "search_models_across_connected_providers_2": "在已连接的服务商中搜索模型",
       "second_copy": "此面板安装了两个副本。请保留 custom_nodes/{own}。请关闭 ComfyUI,将 custom_nodes/{other} 重命名为 {other}.disabled ,然后重新启动 ComfyUI。",
       "second_copy_link": "custom_nodes/{own} 和 custom_nodes/{other} 是同一个文件夹,其中一个是指向另一个的链接。请关闭 ComfyUI,只重命名该链接,在其名称后加上 .disabled ,然后重新启动 ComfyUI。",
+      "second_copy_unknown": "此面板在 custom_nodes 中有两份：{own} 和 {other}。请关闭 ComfyUI。如果其中一个是指向另一个的链接，请只重命名该链接；否则请重命名你不需要的那一份。在名称结尾加上 .disabled ，然后重新启动 ComfyUI。",
       "secret_request": "密钥请求",
       "see_thinking": "查看思考过程",
       "send": "发送",

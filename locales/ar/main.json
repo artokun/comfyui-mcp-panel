@@ -986,6 +986,7 @@
       "search_models_across_connected_providers_2": "ابحث في النماذج لدى المزوّدين المتصلين",
       "second_copy": "توجد نسختان مثبّتتان من هذه اللوحة. احتفظ بالنسخة custom_nodes/{own}. أغلق ComfyUI، وأعد تسمية custom_nodes/{other} إلى {other}.disabled، ثم شغّل ComfyUI من جديد.",
       "second_copy_link": "custom_nodes/{own} و custom_nodes/{other} هما المجلد نفسه؛ أحدهما رابط إلى الآخر. أغلق ComfyUI، وأعد تسمية الرابط فقط بإضافة .disabled إلى اسمه، ثم شغّل ComfyUI من جديد.",
+      "second_copy_unknown": "هذه اللوحة موجودة مرتين في custom_nodes: {own} و {other}. أغلق ComfyUI. إذا كان أحدهما رابطًا إلى الآخر، فأعد تسمية الرابط فقط، وإلا فأعد تسمية النسخة التي لا تحتاجها. أضف .disabled إلى نهاية الاسم، ثم شغّل ComfyUI من جديد.",
       "secret_request": "طلبًا سريًا",
       "see_thinking": "عرض التفكير",
       "send": "إرسال",

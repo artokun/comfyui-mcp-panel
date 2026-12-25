@@ -216,6 +216,11 @@ class StatusPath(_Case):
         one_copy = [(await self.ask("GET", "/version", headers=headers)) for headers in others]
         with self.from_other_computer():
             one_copy_far = await self.ask("GET", "/version")
+        # No links is an answer for those who may know, and a missing field is not.
+        for headers in ({}, page, network, proxied):
+            self.assertEqual((await self.ask("GET", "/version", headers=headers))[1].get("linked_copies"), {}, headers)
+        for _, body in (*one_copy, one_copy_far):
+            self.assertNotIn("linked_copies", body)
         nodes = os.path.join(self.base, "custom_nodes")
         os.makedirs(os.path.join(nodes, "marker-folder"))
         os.symlink(os.path.join(nodes, "marker-folder"), os.path.join(nodes, "marker-link"), target_is_directory=True)

@@ -173,15 +173,30 @@ export function otherPanelFolders(scripts, ownUrl) {
  * custom_nodes that are only a link, with the folder behind each. Renaming that folder
  * would leave a dead link and no panel, so then the link is the one to rename. `null`
  * means it isn't certain which one is the link: then `unsure`, and no folder is picked.
+ * Without `links` nothing is known: only a copy in `different`, whose version is another
+ * one, is surely a folder of its own. With none of those, `unknown`, and no folder is picked.
  */
-export function copyToRename(own, others, links) {
-  const known = links ?? {};
+export function copyToRename(own, others, links, different = []) {
+  if (!links || typeof links !== "object") {
+    const separate = others.find((folder) => different.includes(folder));
+    return separate ? { keep: own, rename: separate } : { keep: own, rename: others[0], unknown: true };
+  }
+  const known = links;
   if (others.includes(known[own])) return { keep: known[own], rename: own };
   const link = others.find((folder) => known[folder]);
   if (link) return { keep: own, rename: link };
   const separate = known[own] === null ? undefined : others.find((folder) => known[folder] !== null);
   if (separate) return { keep: own, rename: separate };
   return { keep: own, rename: others.find((folder) => known[folder] === null) ?? others[0], unsure: true };
+}
+
+/** The folders whose panel has another version than `own`. A version that can't be read
+ *  proves nothing. `versionOf` reads a folder's version, or gives nothing. */
+export async function foldersOfOtherVersions(own, others, versionOf) {
+  const [mine, ...theirs] = await Promise.all([own, ...others].map(async (folder) => {
+    try { return await versionOf(folder); } catch { return undefined; }
+  }));
+  return mine ? others.filter((_, i) => theirs[i] && theirs[i] !== mine) : [];
 }
 
 /** A folder as the person sees it on disk, from the way an address spells it. */

@@ -906,6 +906,7 @@
       "search_models_across_connected_providers_2": "Поиск моделей у подключённых провайдеров",
       "second_copy": "Установлены две копии этой панели. Оставьте custom_nodes/{own}. Закройте ComfyUI, переименуйте custom_nodes/{other} в {other}.disabled и снова запустите ComfyUI.",
       "second_copy_link": "custom_nodes/{own} и custom_nodes/{other} — это одна и та же папка; одна из них — ссылка на другую. Закройте ComfyUI, переименуйте только ссылку, добавив к её имени .disabled, и снова запустите ComfyUI.",
+      "second_copy_unknown": "Эта панель есть в custom_nodes дважды: {own} и {other}. Закройте ComfyUI. Если одна из них — ссылка на другую, переименуйте только ссылку, иначе — ту копию, которая вам не нужна. Добавьте .disabled в конец имени и снова запустите ComfyUI.",
       "secret_request": "запрос секрета",
       "see_thinking": "Посмотреть размышления",
       "send": "Отправить",

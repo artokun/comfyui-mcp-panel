@@ -123,6 +123,7 @@ import {
   installDirFromBundleUrl,
   otherPanelFolders,
   copyToRename,
+  foldersOfOtherVersions,
   countExtensionsNamed,
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
@@ -50248,13 +50249,24 @@ async function warnAboutSecondCopy() {
     if (!others.length) return;
     const { linked_copies: links } = await api.fetchApi("/comfyui_mcp_panel/version", { cache: "no-store" })
       .then((response) => response.json()).catch(() => ({}));
-    const { keep, rename, unsure } = copyToRename(folderName(installDirFromBundleUrl(import.meta.url)), others, links);
+    const own = folderName(installDirFromBundleUrl(import.meta.url));
+    // No answer about links: the version each folder serves can still tell two copies apart.
+    const different = links ? [] : await foldersOfOtherVersions(own, others, async (folder) => {
+      const url = new URL(`../../${encodeURIComponent(folder)}/changelog.json`, import.meta.url);
+      const response = await fetch(url, { cache: "no-store" });
+      return response.ok ? (await response.json()).releases?.[0]?.version : undefined;
+    });
+    const { keep, rename, unsure, unknown } = copyToRename(own, others, links, different);
     await applyPanelLocale();
     if (!panelCopyArbitration.active()) return; // a newer copy says it
     toast.add({
       severity: "warn",
       summary: "ComfyUI-MCP",
-      detail: unsure
+      detail: unknown
+        ? tr("panel.second_copy_unknown",
+          "This panel is in custom_nodes twice: {own} and {other}. Close ComfyUI. If one of the two is a link to the other, rename only the link; otherwise rename the one you don't need. Add .disabled to the end of its name, then start ComfyUI again.",
+          { own: keep, other: rename })
+        : unsure
         ? tr("panel.second_copy_link",
           "custom_nodes/{own} and custom_nodes/{other} are the same folder; one is a link to the other. Close ComfyUI, rename only the link by adding .disabled to its name, then start ComfyUI again.",
           { own: keep, other: rename })

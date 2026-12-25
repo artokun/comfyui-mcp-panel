@@ -826,6 +826,7 @@
       "search_models_across_connected_providers_2": "Bağlı sağlayıcılarda model ara",
       "second_copy": "Bu panelin iki kopyası yüklü. custom_nodes/{own} kalsın. ComfyUI'yi kapatın, custom_nodes/{other} klasörünün adını {other}.disabled yapın ve ComfyUI'yi yeniden açın.",
       "second_copy_link": "custom_nodes/{own} ve custom_nodes/{other} aynı klasör; biri diğerine bağlantı. ComfyUI'yi kapatın, yalnızca bağlantının adına .disabled ekleyin ve ComfyUI'yi yeniden açın.",
+      "second_copy_unknown": "Bu panel custom_nodes içinde iki kez var: {own} ve {other}. ComfyUI'yi kapatın. İkisinden biri diğerine bağlantıysa yalnızca bağlantının adını, değilse ihtiyacınız olmayanın adını değiştirin. Adın sonuna .disabled ekleyin ve ComfyUI'yi yeniden açın.",
       "secret_request": "gizli bilgi isteği",
       "see_thinking": "Düşünme adımlarını gör",
       "send": "Gönder",

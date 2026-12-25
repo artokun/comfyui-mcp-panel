@@ -23,6 +23,7 @@ import {
   describeUnguardedDuplicatePanelCopy,
   installDirFromBundleUrl,
   copyToRename,
+  foldersOfOtherVersions,
   otherPanelFolders,
   PANEL_EXTENSION_NAME,
 } from "../../web/js/lib/duplicate-panel-guard.js";
@@ -187,7 +188,7 @@ test("#1269 wiring invariants: module-scope arbitration, guarded registration, s
 });
 
 test("copyToRename: the running copy stays, unless it is only a link to the other one", () => {
-  assert.deepEqual(copyToRename("a", ["b"]), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b"], {}), { keep: "a", rename: "b" });
   assert.deepEqual(copyToRename("a", ["b"], { b: "a" }), { keep: "a", rename: "b" });
   assert.deepEqual(copyToRename("a", ["b"], { a: "b" }), { keep: "b", rename: "a" });
   assert.deepEqual(copyToRename("a", ["b"], { a: "elsewhere" }), { keep: "a", rename: "b" });
@@ -201,5 +202,24 @@ test("copyToRename: no folder is picked when it isn't certain which one is the l
   assert.deepEqual(copyToRename("a", ["b"], { b: null }), unsure);
   assert.deepEqual(copyToRename("a", ["c", "b"], { a: null, b: null }), unsure);
   assert.deepEqual(copyToRename("a", ["b", "c"], { b: null }), { keep: "a", rename: "c" }, "one that is certain first");
-  assert.deepEqual(copyToRename("a", ["b"], null), { keep: "a", rename: "b" });
+});
+
+test("copyToRename: without an answer about links only another version proves a separate folder", () => {
+  const unknown = { keep: "a", rename: "b", unknown: true };
+  for (const links of [undefined, null, "x"]) {
+    assert.deepEqual(copyToRename("a", ["b"], links), unknown);
+    assert.deepEqual(copyToRename("a", ["b", "c"], links, ["c"]), { keep: "a", rename: "c" });
+  }
+});
+
+test("foldersOfOtherVersions: a version that can't be read proves nothing", async () => {
+  const from = (versions) => (folder) => {
+    if (versions[folder] === "throws") throw new Error("offline");
+    return versions[folder];
+  };
+  const ask = (versions) => foldersOfOtherVersions("a", ["b", "c"], from(versions));
+  assert.deepEqual(await ask({ a: "1.3.0", b: "1.3.0", c: "1.2.2" }), ["c"]);
+  assert.deepEqual(await ask({ a: "1.3.0", b: "throws" }), []);
+  assert.deepEqual(await ask({ a: "throws", b: "1.2.2", c: "1.2.2" }), []);
+  assert.deepEqual(await ask({ b: "1.2.2" }), []);
 });

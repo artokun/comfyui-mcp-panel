@@ -960,6 +960,7 @@
       "search_models_across_connected_providers_2": "Search models across connected providers",
       "second_copy": "Two copies of this panel are installed. Keep custom_nodes/{own}. Close ComfyUI, rename custom_nodes/{other} to {other}.disabled, then start ComfyUI again.",
       "second_copy_link": "custom_nodes/{own} and custom_nodes/{other} are the same folder; one is a link to the other. Close ComfyUI, rename only the link by adding .disabled to its name, then start ComfyUI again.",
+      "second_copy_unknown": "This panel is in custom_nodes twice: {own} and {other}. Close ComfyUI. If one of the two is a link to the other, rename only the link; otherwise rename the one you don't need. Add .disabled to the end of its name, then start ComfyUI again.",
       "secret_request": "secret request",
       "see_thinking": "See thinking",
       "send": "Send",
