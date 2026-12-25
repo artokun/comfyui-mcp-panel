@@ -18,14 +18,17 @@ security level.
 
 ## Who can use the routes
 
-**ComfyUI has no login, and this package doesn't add one.** The checks below stop web pages.
-They do not stop a program that can reach ComfyUI and imitates its page. Whoever starts
-ComfyUI with `--listen` should let only trusted people reach it, as for ComfyUI itself.
+**ComfyUI has no login, and this package doesn't add one.** The checks below refuse requests
+from other sites' pages. As with ComfyUI's own routes, a page counts as ComfyUI's own if this
+ComfyUI serves it, or if its address and the requested address have the same name and port
+(80 and 443 count as one). The checks do not stop a program that can reach ComfyUI and
+imitates its page. Whoever starts ComfyUI with `--listen` should let only trusted people reach
+it, as for ComfyUI itself.
 
-- **Page check** (`_cross_origin_denial` in `__init__.py`): refuses a request that another
-  site's page makes. A program that names no page passes.
-- **Private check** (`_private_denial`): the same, and a program that names no page must run
-  on ComfyUI's computer.
+- **Page check** (`_cross_origin_denial` in `__init__.py`): refuses a request that names another
+  site's page. One that names no page passes, as a program's does.
+- **Private check** (`_private_denial`): the same, and a request that names no page must
+  come from ComfyUI's computer.
 - **This computer only** (`_register_launcher_routes`): the panel's page, in a browser on
   ComfyUI's computer.
 - **Owner setting**: the page check, and other computers are refused until whoever starts
@@ -40,10 +43,16 @@ ComfyUI with `--listen` should let only trusted people reach it, as for ComfyUI 
 
 What counts as ComfyUI's computer is decided by `_same_machine` in `__init__.py`: the
 connection comes from the same computer, no proxy says that it passed the request on, and the
-Host and the page both name this computer. So a page opened through a reverse proxy, a tunnel
-or Docker counts as another computer. A proxy on ComfyUI's computer that replaces the Host and
-adds nothing can't be recognised when a program without a page calls through it. Nor can a
-tunnel that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
+Host and the page both name this computer and ComfyUI's port. So a page opened through a
+reverse proxy, a tunnel or Docker normally counts as another computer. Known cases that can't
+be recognised:
+
+- A proxy on ComfyUI's computer that replaces the Host and adds nothing, when a program without
+  a page calls through it.
+- A tunnel that makes ComfyUI look like `localhost` with the same port on both ends, such as an
+  SSH port forward.
+- A port forward on ComfyUI's computer to ComfyUI's own network address, if it keeps the port
+  number and ComfyUI is opened by the computer's name.
 
 All routes start with `/comfyui_mcp_panel`.
 
