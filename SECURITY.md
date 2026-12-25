@@ -42,11 +42,13 @@ most when ComfyUI is started with `--listen`.
 What counts as ComfyUI's computer is decided by `_same_machine` in `__init__.py`: the
 connection comes from the same computer, no proxy says that it passed the request on, and the
 Host and the page both name this computer. So a page opened through a reverse proxy, a tunnel
-or Docker normally counts as another computer. If you set up a port forward to ComfyUI
-yourself, point it at 127.0.0.1. With the computer's own network address as the target, another
-computer can count as this one. A proxy on ComfyUI's computer that replaces the Host and adds
-nothing can't be recognised when a program without a page calls through it. Nor can a tunnel
-that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
+or Docker normally counts as another computer. These cases can't be recognised:
+
+- A proxy on ComfyUI's computer that replaces the Host and adds nothing, when a program without
+  a page calls through it.
+- A tunnel that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
+- A port forward on ComfyUI's computer to ComfyUI's own network address. If you set up a forward
+  yourself, point it at 127.0.0.1 instead.
 
 All routes start with `/comfyui_mcp_panel`.
 
