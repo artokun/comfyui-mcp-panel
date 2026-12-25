@@ -6,7 +6,7 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-24
+## [1.3.0] - 2026-12-25
 
 ### Changed
 - The panel's tab in the sidebar is now called **ComfyUI-MCP**, in every language. ComfyUI's own **Agent** tab is a different feature.
