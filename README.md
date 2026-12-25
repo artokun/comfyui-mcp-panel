@@ -108,6 +108,8 @@ To update, follow the same steps and choose the entry with the highest version n
 they can install an older version. If that happened, follow the steps again. Your chats,
 settings, apps and keys are kept.
 
+Manager 3.x has a different window: press **Switch Ver** there and pick the number.
+
 **Via git:**
 
 ```bash
