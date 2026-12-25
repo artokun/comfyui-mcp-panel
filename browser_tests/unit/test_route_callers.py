@@ -682,9 +682,17 @@ class Apps(_Case):
                 "prompt": {"1": {"class_type": "A", "inputs": {"text": text}}},
             }
 
-        async def refused(method, path, sent, words):
+        async def as_text(method, path, sent):
+            """Sent the way a browser does: one character stays one character."""
+            data = json.dumps(sent, ensure_ascii=False).encode()
+            self.assertLess(len(data), apps._MAX_APP_BYTES)
+            resp = await self.client.request(
+                method, P + path, data=data, headers={"Content-Type": "application/json"})
+            return resp.status, await resp.json()
+
+        async def refused(method, path, sent, words, ask=self.ask):
             before = sorted(os.listdir(root)) if os.path.isdir(root) else []
-            status, reply = await self.ask(method, path, sent)
+            status, reply = await ask(method, path, sent)
             self.assertEqual(status, 413, reply)
             self.assertIn(words, reply["error"])
             self.assertEqual(sorted(os.listdir(root)) if os.path.isdir(root) else [], before)
@@ -692,10 +700,10 @@ class Apps(_Case):
         with patch.object(apps, "_MAX_APP_BYTES", 2000):
             await refused("POST", "/apps", body(1, "x" * 3000), "too large")
             # Small when sent, large on disk.
-            await refused("POST", "/apps", body(1, "\u00e9" * 500), "too large")
+            await refused("POST", "/apps", body(1, "\u00e9" * 500), "too large", as_text)
             self.assertEqual((await self.ask("POST", "/apps", body(1, "x" * 900)))[0], 200)
             one = "/apps/" + APP_ID[:-1] + "1"
-            await refused("PUT", one, {"prompt": body(1, "\u00e9" * 400)["prompt"]}, "too large")
+            await refused("PUT", one, {"prompt": body(1, "\u00e9" * 400)["prompt"]}, "too large", as_text)
         with patch.object(apps, "_MAX_APPS", 2):
             self.assertEqual((await self.ask("POST", "/apps", body(2)))[0], 200)
             await refused("POST", "/apps", body(3), "already 2 saved apps")

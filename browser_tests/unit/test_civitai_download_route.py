@@ -179,6 +179,29 @@ class DownloadRouteIntegration(unittest.TestCase):
                 await client.close()
         self._run(go())
 
+    def test_a_redirect_to_an_unknown_host_is_not_followed(self):
+        async def go():
+            asked = []
+
+            async def public(host):
+                asked.append(host)
+                return False
+
+            client = await self._client("mock")
+            try:
+                with patch.object(cp, "_resolves_public", public):
+                    for target, expected in (("https://files.example/x", []),
+                                             ("http://civitai.com/x", []),
+                                             ("https://civitai.com/x", ["civitai.com"])):
+                        asked.clear()
+                        REDIRECT_TARGET[0] = target
+                        resp = await client.get("/comfyui_mcp_panel/civitai/download?versionId=5")
+                        self.assertEqual((resp.status, asked), (502, expected), target)
+            finally:
+                await client.close()
+
+        self._run(go())
+
     def test_a_redirect_is_dialed_only_at_a_public_address(self):
         # The name passes the check, then answers with this machine when it is dialed.
         async def go():
