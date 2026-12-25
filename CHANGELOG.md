@@ -14,7 +14,7 @@ All notable changes to this project are documented here. This project adheres to
 - The pairing box says first what to do in the ComfyUI MCP app. The code from the terminal comes second.
 - The ComfyUI MCP app can open ComfyUI with the panel already showing and the cursor in the message box. It never sends anything for you. (#2474)
 - The README says which panel version to choose in ComfyUI Manager. (#2475)
-- While ComfyUI-Manager shows a warning triangle on the panel, don't use its **Update** button: it can install an older version. To update, click the version number on the panel's card and choose the newest version. If you already have an older version, do the same.
+- Don't use the **Update** or **Update All** buttons in ComfyUI-Manager for the panel: they can install an older version. To update, click the version number on the panel's card and choose the entry with the highest version number, not **Latest stable**. If you got an older version, do the same. Your chats, settings, apps and keys are kept.
 - If ComfyUI runs in Docker and its folder has the same path outside the container, set `COMFYUI_PATH` for comfyui-mcp.
 - After a model download to a ComfyUI on another computer, the agent shows the path inside the models folder instead of the full path.
 - **Connect** uses ComfyUI's own launcher only in a browser on ComfyUI's computer. From another computer, or through a proxy, it opens the ComfyUI MCP app on the computer you're using.

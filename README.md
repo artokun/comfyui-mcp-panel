@@ -100,12 +100,13 @@ Every provider shares one orchestrator on one loopback port (default
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
-Manager shows a warning triangle, because the Comfy Registry hasn't finished reviewing
+Manager can show a warning triangle, because the Comfy Registry hasn't finished reviewing
 this version. If Manager doesn't allow the install, use git.
 
-To update, follow the same steps and choose the newest version. While Manager shows a
-warning triangle on the panel, don't use its **Update** button: it can install an older
-version. If that happened, choose the newest version again.
+To update, follow the same steps and choose the entry with the highest version number, not
+**Latest stable**. Don't use Manager's **Update** or **Update All** buttons for the panel:
+they can install an older version. If that happened, follow the steps again. Your chats,
+settings, apps and keys are kept.
 
 **Via git:**
 
