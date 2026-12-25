@@ -228,6 +228,11 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    @staticmethod
+    def any_host():
+        """Without the list of model sites, to reach the checks behind it."""
+        return mock.patch.object(md, "_check_host", lambda parts, redirected=False: None)
+
     def allow_mock_upstream(self):
         """Admit the plain-http loopback mock — and ONLY loopback: a redirect to
         any other private address must still be refused."""
@@ -238,6 +243,7 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
         for p in (
             mock.patch.object(md, "_ALLOWED_SCHEMES", ("http", "https")),
             mock.patch.object(md, "_host_is_public", loopback_only),
+            self.any_host(),
         ):
             p.start()
             self.addCleanup(p.stop)
@@ -246,7 +252,7 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
         return str((server or self.upstream).make_url(path))
 
     async def start(self, **spec):
-        body = {"url": "https://example.com/model.safetensors", "folder": "loras",
+        body = {"url": "https://huggingface.co/model.safetensors", "folder": "loras",
                 "filename": "model.safetensors"}
         body.update(spec)
         return await self.client.post(
@@ -285,22 +291,66 @@ class Refusals(_RouteCase):
 
     async def test_non_https_scheme_is_refused(self):
         for bad in (
-            "http://example.com/model.safetensors",
-            "ftp://example.com/model.safetensors",
+            "http://huggingface.co/model.safetensors",
+            "ftp://huggingface.co/model.safetensors",
             "file:///etc/passwd",
-            "//example.com/model.safetensors",
+            "//huggingface.co/model.safetensors",
         ):
             with self.subTest(url=bad):
                 await self.refused(400, "scheme_not_allowed", url=bad)
         self.assertEqual(self.files_under_models(), [])
 
     async def test_url_with_embedded_credentials_is_refused(self):
-        await self.refused(400, "bad_url", url="https://user:pw@example.com/model.safetensors")
+        await self.refused(400, "bad_url", url="https://user:pw@huggingface.co/model.safetensors")
+
+    async def test_only_the_known_model_sites_are_asked(self):
+        for url in (
+            "https://example.com/m.safetensors",
+            "https://1.1.1.1/m.safetensors",
+            "https://127.0.0.1/m.safetensors",
+            "https://huggingface.co.example.com/m.safetensors",
+            "https://example.com/huggingface.co/m.safetensors",
+            "https://nothuggingface.co/m.safetensors",
+            "https://huggingface.co:8443/m.safetensors",
+            "https://raw.githubusercontent.com/a/b/m.safetensors",
+            # A download server is only for redirects.
+            "https://us.aws.cdn.hf.co/m.safetensors",
+        ):
+            with self.subTest(url=url):
+                body = await self.refused(400, "host_not_allowed", url=url)
+                for words in ("Hugging Face", "CivitAI", "GitHub", "ModelScope", "Tell the user",
+                              "models folder", "ComfyUI-Manager"):
+                    self.assertIn(words, body["error"])
+        self.assertEqual(self.files_under_models(), [])
+
+    def test_the_sites_and_their_download_servers(self):
+        """The chains the sites really used on 2026-12-24."""
+        r2 = "civitai-delivery-worker-prod.0a1b.r2.cloudflarestorage.com"
+        for chain in (
+            ("huggingface.co", "huggingface.co", "us.aws.cdn.hf.co"),
+            ("www.huggingface.co", "huggingface.co", "us.aws.cdn.hf.co"),
+            ("hf.co", "huggingface.co", "cas-bridge.xethub.hf.co"),
+            ("hf-mirror.com", "huggingface.co", "cdn-lfs-us-1.huggingface.co"),
+            ("civitai.com", r2),
+            ("civitai.red", "b2.civitai.com"),
+            ("github.com", "release-assets.githubusercontent.com"),
+            ("www.modelscope.cn", "cdn-lfs-cn-1.modelscope.cn"),
+            ("modelscope.ai", "cdn-lfs-ap-1.modelscope.ai"),
+        ):
+            for hop, host in enumerate(chain):
+                md._check_host(md.urlsplit("https://{}/m.safetensors".format(host)), redirected=hop > 0)
+        for host in (
+            "example.com", "10.0.0.5", "xhf.co", "hf.co.example.com", "gist.githubusercontent.com",
+            "other.0a1b.r2.cloudflarestorage.com", "bucket.s3.amazonaws.com",
+        ):
+            with self.subTest(host=host), self.assertRaises(md._Refusal) as caught:
+                md._check_host(md.urlsplit("https://{}/m.safetensors".format(host)), redirected=True)
+            self.assertIn("sent on to '{}'".format(host), caught.exception.message)
 
     async def test_private_and_loopback_addresses_are_refused(self):
         # Literal addresses, so the REAL resolver check runs without the network.
         for host in ("127.0.0.1", "10.0.0.1", "192.168.1.10", "169.254.169.254", "[::1]", ANY_V4):
-            with self.subTest(host=host):
+            with self.subTest(host=host), self.any_host():
                 await self.refused(
                     400, "private_address", url="https://{}/model.safetensors".format(host)
                 )
@@ -358,7 +408,7 @@ class Refusals(_RouteCase):
 
     async def test_non_json_post_is_refused(self):
         payload = json.dumps(
-            {"url": "https://example.com/m.safetensors", "folder": "loras", "filename": "m.safetensors"}
+            {"url": "https://huggingface.co/m.safetensors", "folder": "loras", "filename": "m.safetensors"}
         )
         # The three content types a cross-site <form> or no-cors fetch can send,
         # plus none at all.
@@ -405,7 +455,7 @@ class OperatorOptIn(_RouteCase):
     """Off for anything that is not plainly local, until the operator says so."""
 
     async def test_local_caller_is_allowed_by_default(self):
-        cap = (md.capability(mock.Mock(remote="127.0.0.1", headers={})))
+        cap = (md.capability(mock.Mock(remote="127.0.0.1", headers={"Host": "127.0.0.1:8188"})))
         self.assertTrue(cap["enabled"])
         self.assertEqual(cap["api"], md.API_VERSION)
         self.assertEqual(cap["extensions"], [".safetensors", ".sft", ".gguf"])
@@ -430,6 +480,21 @@ class OperatorOptIn(_RouteCase):
                 )
                 self.assertEqual(resp.status, 403)
                 self.assertEqual((await resp.json())["code"], "opt_in_required")
+
+    async def test_a_page_that_points_its_domain_at_this_machine_needs_opt_in(self):
+        # DNS rebinding: loopback peer and matching Origin, but its own name as Host.
+        host = "evil.example:8188"
+        resp = await self.client.post(
+            "/comfyui_mcp_panel/models/download", data=b"{}",
+            headers=dict(JSON, Host=host, Origin="http://" + host),
+        )
+        self.assertEqual((resp.status, (await resp.json())["code"]), (403, "opt_in_required"))
+
+    async def test_a_file_error_does_not_name_the_path(self):
+        job = {"_headers": {}}
+        error = PermissionError(13, "Permission denied", "/home/somebody/models/x.partial")
+        self.assertEqual(md._failure_reason(error, job), "Permission denied")
+        self.assertEqual(md._failure_reason(OSError("connection reset"), job), "connection reset")
 
     async def test_opt_in_enables_remote_callers_and_opt_out_disables_everyone(self):
         with mock.patch.object(md, "_listen_hosts", lambda: [ANY_V4]):
@@ -518,11 +583,48 @@ class Transfers(_RouteCase):
                 self.assertEqual(self.files_under_models(), [])
                 md._JOBS.clear()
 
+    async def test_a_redirect_to_another_site_is_refused_and_not_asked(self):
+        self.allow_mock_upstream()
+        other_seen = []
+        other = TestServer(_upstream_app(other_seen))
+        await other.start_server()
+        self.addAsyncCleanup(other.close)
+        first = md.urlsplit(self.url("/")).netloc
+
+        def only_first(parts, redirected=False):
+            if parts.netloc != first:
+                raise md._Refusal(400, "host_not_allowed", "no")
+
+        with mock.patch.object(md, "_check_host", only_first):
+            resp = await self.start(url=self.url("/hop?to=" + self.url("/model.safetensors", other)))
+            body = await self.settle((await resp.json())["id"])
+        self.assertEqual((body["status"], body["code"]), ("error", "host_not_allowed"))
+        self.assertEqual(other_seen, [])
+        self.assertEqual(self.files_under_models(), [])
+
     async def test_redirect_to_a_private_address_is_refused(self):
         started = await (await self.start(url=self.url("/to-private"))).json()
         final = await self.settle(started["id"])
         self.assertEqual((final["status"], final["code"]), ("error", "private_address"), final)
         self.assertEqual(self.files_under_models(), [])
+
+    async def test_the_address_is_checked_again_while_connecting(self):
+        # The name passes the first check, then answers with this machine.
+        async def public(_host):
+            return True
+
+        named = self.url("/model.safetensors").replace("127.0.0.1", "localhost")
+        with mock.patch.object(md, "_host_is_public", public):
+            started = await (await self.start(url=named)).json()
+            final = await self.settle(started["id"])
+            self.assertEqual(final["status"], "error", final)
+            self.assertEqual(self.seen, [])
+            self.assertEqual(self.files_under_models(), [])
+            # Only that check stands in the way.
+            md._JOBS.clear()
+            with mock.patch.object(md, "_ip_is_public", lambda _ip: True):
+                started = await (await self.start(url=named)).json()
+                self.assertEqual((await self.settle(started["id"]))["status"], "done")
 
     async def test_redirect_that_downgrades_the_scheme_is_refused(self):
         with mock.patch.object(md, "_ALLOWED_SCHEMES", ("http",)):

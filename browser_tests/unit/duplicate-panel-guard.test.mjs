@@ -22,6 +22,9 @@ import {
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
   installDirFromBundleUrl,
+  copyToRename,
+  foldersOfOtherVersions,
+  otherPanelFolders,
   PANEL_EXTENSION_NAME,
 } from "../../web/js/lib/duplicate-panel-guard.js";
 
@@ -103,7 +106,7 @@ test("describeDuplicatePanelCopies: names BOTH install directories and the remed
   assert.match(msg, /0\.11\.43/);
   assert.match(msg, /0\.15\.1/);
   assert.match(msg, /standing down/);
-  assert.match(msg, /Remove one of the two panel installs/);
+  assert.match(msg, /rename one of the two panel folders/);
   const takeover = describeDuplicatePanelCopies({
     outcome: "took-over",
     self: { version: "0.15.1", url: "/extensions/comfyui-mcp-panel/x.js" },
@@ -119,7 +122,8 @@ test("describeUnguardedDuplicatePanelCopy: names the cause without claiming the 
   assert.match(msg, /another copy of the panel pack is registered/);
   assert.match(msg, /comfyui-mcp-panel/);
   assert.match(msg, /0\.15\.1/);
-  assert.match(msg, /remove it, and restart/);
+  assert.match(msg, /ends in \.disabled, and start ComfyUI again/);
+  assert.doesNotMatch(msg, /remove|move it/i);
 });
 
 test("countExtensionsNamed: our own registration is one; above one is a duplicate pack", () => {
@@ -133,6 +137,22 @@ test("countExtensionsNamed: our own registration is one; above one is a duplicat
     ),
     2,
   );
+});
+
+test("otherPanelFolders: every other loaded copy, by the folder name on disk", () => {
+  const own = "http://127.0.0.1:8188/extensions/comfyui-agent-panel/js/comfyui-mcp-panel.js?v=1";
+  const mine = "/extensions/comfyui-agent-panel/js/comfyui-mcp-panel.js";
+  assert.deepEqual(otherPanelFolders([mine, "/extensions/core/x.js"], own), []);
+  assert.deepEqual(otherPanelFolders([
+    mine,
+    "/extensions/comfyui-mcp-panel/js/comfyui-mcp-panel.js",
+    "/extensions/comfyui-mcp-panel/js/lib/comfyui-mcp-panel.js",
+    "/extensions/my%20panel/js/comfyui-mcp-panel.js",
+    "/extensions/100%/js/comfyui-mcp-panel.js",
+    null,
+  ], own), ["comfyui-mcp-panel", "my panel", "100%"]);
+  assert.deepEqual(otherPanelFolders({ error: "no" }, own), []);
+  assert.deepEqual(otherPanelFolders([mine], "blob:x"), []);
 });
 
 // The wiring is browser plumbing (module scope / registration / setup), so its
@@ -165,4 +185,41 @@ test("#1269 wiring invariants: module-scope arbitration, guarded registration, s
     backstop > src.indexOf("if (!panelCopyArbitration.active()) {", helper),
     "the backstop runs only for the copy that survived arbitration",
   );
+});
+
+test("copyToRename: the running copy stays, unless it is only a link to the other one", () => {
+  assert.deepEqual(copyToRename("a", ["b"], {}), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b"], { b: "a" }), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b"], { a: "b" }), { keep: "b", rename: "a" });
+  assert.deepEqual(copyToRename("a", ["b"], { a: "elsewhere" }), { keep: "a", rename: "b" });
+  assert.deepEqual(copyToRename("a", ["b", "c"], { c: "b" }), { keep: "a", rename: "c" }, "a link first");
+});
+
+test("copyToRename: no folder is picked when it isn't certain which one is the link", () => {
+  const unsure = { keep: "a", rename: "b", unsure: true };
+  assert.deepEqual(copyToRename("a", ["b"], { a: null, b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["b"], { a: null }), unsure, "the server couldn't look at all");
+  assert.deepEqual(copyToRename("a", ["b"], { b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["c", "b"], { a: null, b: null }), unsure);
+  assert.deepEqual(copyToRename("a", ["b", "c"], { b: null }), { keep: "a", rename: "c" }, "one that is certain first");
+});
+
+test("copyToRename: without an answer about links only another version proves a separate folder", () => {
+  const unknown = { keep: "a", rename: "b", unknown: true };
+  for (const links of [undefined, null, "x"]) {
+    assert.deepEqual(copyToRename("a", ["b"], links), unknown);
+    assert.deepEqual(copyToRename("a", ["b", "c"], links, ["c"]), { keep: "a", rename: "c" });
+  }
+});
+
+test("foldersOfOtherVersions: a version that can't be read proves nothing", async () => {
+  const from = (versions) => (folder) => {
+    if (versions[folder] === "throws") throw new Error("offline");
+    return versions[folder];
+  };
+  const ask = (versions) => foldersOfOtherVersions("a", ["b", "c"], from(versions));
+  assert.deepEqual(await ask({ a: "1.3.0", b: "1.3.0", c: "1.2.2" }), ["c"]);
+  assert.deepEqual(await ask({ a: "1.3.0", b: "throws" }), []);
+  assert.deepEqual(await ask({ a: "throws", b: "1.2.2", c: "1.2.2" }), []);
+  assert.deepEqual(await ask({ b: "1.2.2" }), []);
 });

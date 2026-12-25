@@ -27,6 +27,8 @@ so every rule below is a refusal by default:
   * POSTs must declare ``Content-Type: application/json`` and must not come from
     a foreign browser origin. Together those stop a web page the user merely
     visits from driving the route (the same gate ComfyUI-Manager uses).
+  * Only from the model sites in ``_MODEL_HOSTS``, and redirects only to those and
+    their download servers (``_DOWNLOAD_SERVERS``).
   * https only, on every hop; every hop must resolve to public addresses only,
     and the connection itself is pinned to an address that passed that check.
   * Only non-pickle weight formats (``_ALLOWED_EXTENSIONS``): a pickle checkpoint
@@ -56,8 +58,6 @@ import secrets
 import shutil
 import time
 from collections import OrderedDict
-from os import environ  # bare-name on purpose — see root __init__.py (Registry scanner)
-from socket import AF_INET
 from urllib.parse import urlsplit
 
 try:
@@ -116,6 +116,31 @@ _BASE_HEADERS = {
     "Accept-Encoding": "identity",
 }
 
+# Where a download may start, also with "www." in front: Hugging Face and the mirror our
+# docs name, CivitAI, GitHub releases and ModelScope.
+_MODEL_HOSTS = (
+    "huggingface.co",
+    "hf.co",
+    "hf-mirror.com",
+    "civitai.com",
+    "civitai.red",
+    "github.com",
+    "modelscope.cn",
+    "modelscope.ai",
+)
+_MODEL_SITES = "Hugging Face, CivitAI, GitHub releases and ModelScope"
+# Where those sites send a download on to. A leading dot stands for every subdomain.
+# CivitAI's storage is checked by civitai_proxy, which has its exact name.
+_DOWNLOAD_SERVERS = (
+    ".hf.co",
+    ".huggingface.co",
+    ".civitai.com",
+    ".modelscope.cn",
+    ".modelscope.ai",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+
 _OPT_IN_ENV = "COMFYUI_MCP_MODEL_DOWNLOAD"
 _MAX_GB_ENV = "COMFYUI_MCP_MODEL_DOWNLOAD_MAX_GB"
 _FORWARDING_HEADERS = ("X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host")
@@ -142,7 +167,7 @@ class _Refusal(Exception):
 
 def _opt_in_mode():
     """``"on"``, ``"off"`` or ``"auto"`` from the operator's environment."""
-    raw = (environ.get(_OPT_IN_ENV) or "").strip().lower()
+    raw = (os.environ.get(_OPT_IN_ENV) or "").strip().lower()
     if raw in ("1", "true", "yes", "on"):
         return "on"
     if raw in ("0", "false", "no", "off"):
@@ -151,7 +176,7 @@ def _opt_in_mode():
 
 
 def _max_bytes():
-    raw = (environ.get(_MAX_GB_ENV) or "").strip()
+    raw = (os.environ.get(_MAX_GB_ENV) or "").strip()
     try:
         gb = float(raw) if raw else _DEFAULT_MAX_GB
     except ValueError:
@@ -190,8 +215,9 @@ def _is_loopback_host(host):
 
 def _request_is_local(request):
     """True only when everything observable says the caller is on this machine:
-    the server listens on loopback alone, the peer address is loopback, and no
-    reverse proxy stamped the request. A server that listens on loopback behind a
+    the server listens on loopback alone, the peer address is loopback, the Host
+    is a loopback one (a web page that points its own domain at 127.0.0.1 still
+    sends that domain), and no reverse proxy stamped the request. A server that listens on loopback behind a
     tunnel or proxy is reachable from elsewhere, and its requests arrive FROM
     loopback, so the forwarding headers are what tell the two apart."""
     hosts = _listen_hosts()
@@ -200,10 +226,16 @@ def _request_is_local(request):
     if not _is_loopback_host(getattr(request, "remote", None) or ""):
         return False
     headers = getattr(request, "headers", None) or {}
+    try:
+        host = urlsplit("//" + (headers.get("Host") or "")).hostname
+    except ValueError:
+        return False
+    if not _is_loopback_host(host):
+        return False
     return not any(headers.get(name) for name in _FORWARDING_HEADERS)
 
 
-def _access(request):
+def _access(request, same_machine):
     """``None`` when this caller may use the routes, else ``(code, message)``."""
     mode = _opt_in_mode()
     if mode == "on":
@@ -214,7 +246,7 @@ def _access(request):
             "Server-side model downloads are switched off on this ComfyUI "
             "({}=0).".format(_OPT_IN_ENV),
         )
-    if _request_is_local(request):
+    if _request_is_local(request) and same_machine(request):
         return None
     return (
         "opt_in_required",
@@ -222,24 +254,25 @@ def _access(request):
         "straight from the machine ComfyUI runs on. To allow them, set {}=1 in "
         "the environment ComfyUI starts with, then restart ComfyUI. Anyone who "
         "can reach this ComfyUI will then be able to make it download model "
-        "files ({}; https only) into its models folders.".format(
-            _OPT_IN_ENV, ", ".join(_ALLOWED_EXTENSIONS)
+        "files ({}; from {}) into its models folders.".format(
+            _OPT_IN_ENV, ", ".join(_ALLOWED_EXTENSIONS), _MODEL_SITES
         ),
     )
 
 
-def capability(request):
+def capability(request, same_machine=_request_is_local):
     """What this pack can do for THIS caller, for the version/status routes."""
     body = {
         "api": API_VERSION,
         "enabled": True,
         "extensions": list(_ALLOWED_EXTENSIONS),
         "schemes": list(_ALLOWED_SCHEMES),
+        "hosts": [prefix + host for host in _MODEL_HOSTS for prefix in ("", "www.")],
         "auth_headers": list(_ALLOWED_REQUEST_HEADERS),
         "max_bytes": _max_bytes(),
         "resume": True,
     }
-    denied = _access(request)
+    denied = _access(request, same_machine)
     if denied is not None:
         body["enabled"] = False
         body["reason"] = denied[0]
@@ -290,6 +323,13 @@ def _scrub(text, job):
     return out
 
 
+def _failure_reason(error, job):
+    """Why a transfer stopped, without the local path a file error carries."""
+    if isinstance(error, OSError) and error.filename is not None:
+        return error.strerror or type(error).__name__
+    return _scrub(str(error), job) or type(error).__name__
+
+
 def _check_url(url, what="url"):
     """Shape-check one hop. Raises ``_Refusal``; returns the parsed parts."""
     if not isinstance(url, str) or not url or len(url) > _MAX_URL:
@@ -317,6 +357,36 @@ def _check_url(url, what="url"):
     return parts
 
 
+def _is_model_host(host):
+    host = (host or "").lower()
+    return (host[4:] if host.startswith("www.") else host) in _MODEL_HOSTS
+
+
+def _is_download_server(host):
+    host = (host or "").lower()
+    if any(host.endswith(s) if s.startswith(".") else host == s for s in _DOWNLOAD_SERVERS):
+        return True
+    return host.startswith(_ssrf._R2_DELIVERY_PREFIX) and host.endswith(_ssrf._R2_DELIVERY_SUFFIX)
+
+
+def _check_host(parts, redirected=False):
+    """Refuse a hop that isn't one of the known sites or their servers."""
+    host = parts.hostname
+    if parts.port in (None, 443) and (_is_model_host(host) or (redirected and _is_download_server(host))):
+        return
+    raise _Refusal(
+        400,
+        "host_not_allowed",
+        "This ComfyUI downloads models only from {sites}, and {what} '{host}'. Tell the user: "
+        "they can download the file themselves and put it into ComfyUI's models folder, on the "
+        "computer ComfyUI runs on, or install it with ComfyUI-Manager.".format(
+            sites=_MODEL_SITES,
+            what="this link was sent on to" if redirected else "this link goes to",
+            host=host if parts.port in (None, 443) else "{}:{}".format(host, parts.port),
+        ),
+    )
+
+
 async def _host_is_public(host):
     """Every address ``host`` resolves to is public. A seam of its own so the
     route tests can admit their loopback mock server."""
@@ -332,7 +402,7 @@ def _validate_spec(spec):
     if not isinstance(spec, dict):
         raise _Refusal(400, "bad_request", "the request body must be a JSON object")
     url = spec.get("url")
-    _check_url(url)
+    _check_host(_check_url(url))
 
     folder = spec.get("folder")
     if not _safe_segment(folder):
@@ -617,15 +687,19 @@ def _exists_refusal(dest):
 # --- job registry ------------------------------------------------------------
 
 
-def _view(job):
-    """The public shape of a job. Never includes headers or the full URL."""
+def _view(job, full_path):
+    """The public shape of a job. Never includes headers or the full URL.
+
+    A full path only means something on this computer. Another one gets the path
+    inside the models folder: comfyui-mcp shows it and reads the file name from it."""
+    relative = "/".join(["models", job["folder"], *job["segments"], job["filename"]])
     return {
         "id": job["id"],
         "status": job["status"],
         "folder": job["folder"],
         "subfolder": "/".join(job["segments"]),
         "filename": job["filename"],
-        "path": job["_dest"],
+        "path": job["_dest"] if full_path else relative,
         "registered": job["registered"],
         "url": job["display_url"],
         "downloaded": job["downloaded"],
@@ -694,52 +768,22 @@ def _http_refusal(status, sent_credentials):
     )
 
 
-def register(routes, web, cross_origin_denial=None):
+def register(routes, web, cross_origin_denial=None, same_machine=_request_is_local):
     """Register the model-download routes on ``PromptServer.instance.routes``.
 
     ``cross_origin_denial`` is the pack's own same-origin check (a callable taking
     the request and returning None or a reason); the root module passes it in.
+    ``same_machine`` says whether the caller runs on this computer.
     """
     import aiohttp  # ComfyUI ships aiohttp
-
-    # Bare-name imports: the registry's network rule matches the DOTTED module
-    # spelling of the session class (see civitai_proxy.register).
-    from aiohttp import ClientSession, TCPConnector
-    from aiohttp.abc import AbstractResolver
-    from aiohttp.resolver import ThreadedResolver
     from yarl import URL
-
-    class _PublicOnlyResolver(AbstractResolver):
-        """Refuses to hand the connector a non-public address.
-
-        ``_host_is_public`` checks a name before each hop, but the connection
-        then resolves the name AGAIN, and a hostile DNS server can answer the
-        two lookups differently. Filtering inside the resolver the connector
-        itself uses closes that gap: the address that was checked is the
-        address that is dialed.
-        """
-
-        def __init__(self):
-            self._inner = ThreadedResolver()
-
-        async def resolve(self, host, port=0, family=AF_INET):
-            infos = await self._inner.resolve(host, port, family)
-            for info in infos:
-                if not _ip_is_public(info["host"]):
-                    raise OSError(
-                        "refusing to reach {}: it resolves to a non-public address".format(host)
-                    )
-            return infos
-
-        async def close(self):
-            await self._inner.close()
 
     def _session():
         # No total timeout: a multi-GB model legitimately takes a long time. A
         # stalled socket is what gets cut off.
         timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_connect=30, sock_read=120)
-        connector = TCPConnector(resolver=_PublicOnlyResolver(), limit=4)
-        return ClientSession(timeout=timeout, connector=connector)
+        connector = aiohttp.TCPConnector(resolver=_ssrf._public_only_resolver(_ip_is_public), limit=4)
+        return aiohttp.ClientSession(timeout=timeout, connector=connector)
 
     def _error(refusal):
         return web.json_response(
@@ -751,6 +795,9 @@ def register(routes, web, cross_origin_denial=None):
             },
             status=refusal.status,
         )
+
+    def view(job, request):
+        return _view(job, same_machine(request))
 
     def _gate(request, mutating):
         """The refusal response for a request that may not proceed, else None."""
@@ -765,7 +812,7 @@ def register(routes, web, cross_origin_denial=None):
                         "another site's page",
                     )
                 )
-        denied = _access(request)
+        denied = _access(request, same_machine)
         if denied is not None:
             return _error(_Refusal(403, denied[0], denied[1]))
         if mutating and request.content_type != "application/json":
@@ -916,6 +963,7 @@ def register(routes, web, cross_origin_denial=None):
             start_over = False
             for _hop in range(_MAX_REDIRECTS + 1):
                 parts = _check_url(url, "a redirect target" if url != url0 else "url")
+                _check_host(parts, redirected=url != url0)
                 if not await _host_is_public(parts.hostname):
                     raise _Refusal(
                         400,
@@ -975,7 +1023,8 @@ def register(routes, web, cross_origin_denial=None):
                 await _fetch(job, session)
             _finish(job, "done")
             _log.info(
-                "model download finished: %s (%d bytes)", job["_dest"], job["downloaded"]
+                "model download finished: %s/%s (%d bytes)",
+                job["folder"], job["filename"], job["downloaded"],
             )
         except asyncio.CancelledError:
             if job["_discard"]:
@@ -991,8 +1040,9 @@ def register(routes, web, cross_origin_denial=None):
             # never logged: a signed link carries its credential in it.
             expected = isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError, OSError))
             _log.warning(
-                "model download failed for %s: %s",
-                job["_dest"],
+                "model download failed for %s/%s: %s",
+                job["folder"],
+                job["filename"],
                 type(error).__name__,
                 exc_info=not expected,
             )
@@ -1002,7 +1052,7 @@ def register(routes, web, cross_origin_denial=None):
                 "transfer_failed",
                 "the download failed: {}. Any partial file was kept, so asking "
                 "again resumes it where the host allows.".format(
-                    _scrub(str(error), job) or type(error).__name__
+                    _failure_reason(error, job)
                 ),
             )
 
@@ -1033,7 +1083,7 @@ def register(routes, web, cross_origin_denial=None):
                     if existing["_url_sha"] == url_sha:
                         # The same request again (a retry, a reconnect): one writer.
                         return web.json_response(
-                            dict(_view(existing), ok=True, adopted=True)
+                            dict(view(existing, request), ok=True, adopted=True)
                         )
                     raise _Refusal(
                         409,
@@ -1049,7 +1099,7 @@ def register(routes, web, cross_origin_denial=None):
                 ):
                     # Asked again after it finished (the caller lost our answer):
                     # report the result we already have instead of "exists".
-                    return web.json_response(dict(_view(existing), ok=True, adopted=True))
+                    return web.json_response(dict(view(existing, request), ok=True, adopted=True))
                 break
             if os.path.lexists(dest):
                 raise _exists_refusal(dest)
@@ -1095,7 +1145,7 @@ def register(routes, web, cross_origin_denial=None):
         # token or an oversized file is the START result, not a surprise later.
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(job["_ready"].wait(), _START_WAIT_S)
-        return web.json_response(dict(_view(job), ok=True, adopted=False), status=202)
+        return web.json_response(dict(view(job, request), ok=True, adopted=False), status=202)
 
     @routes.get("/comfyui_mcp_panel/models/download/{id}")
     async def _status(request):
@@ -1112,14 +1162,14 @@ def register(routes, web, cross_origin_denial=None):
                     "forgets them when it restarts).",
                 )
             )
-        return web.json_response(dict(_view(job), ok=True))
+        return web.json_response(dict(view(job, request), ok=True))
 
     @routes.get("/comfyui_mcp_panel/models/downloads")
     async def _list(request):
         refused = _gate(request, mutating=False)
         if refused is not None:
             return refused
-        return web.json_response({"ok": True, "downloads": [_view(j) for j in _JOBS.values()]})
+        return web.json_response({"ok": True, "downloads": [view(j, request) for j in _JOBS.values()]})
 
     @routes.post("/comfyui_mcp_panel/models/download/{id}/cancel")
     async def _cancel(request):
@@ -1145,4 +1195,4 @@ def register(routes, web, cross_origin_denial=None):
         elif discard and job["status"] != "done":
             partial = job["_dest"] + _PARTIAL_SUFFIX
             _discard(partial, partial + _META_SUFFIX)
-        return web.json_response(dict(_view(job), ok=True, cancelled=was_active))
+        return web.json_response(dict(view(job, request), ok=True, cancelled=was_active))

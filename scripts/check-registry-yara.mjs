@@ -15,6 +15,8 @@
 //   $socket_stage_recv  .send( / .sendall( / .recv(   socket traffic, EITHER DIRECTION
 //   $http5              aiohttp.ClientSession
 //
+// It also reports socket.socket( and socket.create_connection(. That rule's id here is ours.
+//
 // WHITESPACE IS ALLOWED BEFORE THE PAREN: web/changelog.json was flagged on the prose
 // "Function.prototype.bind (#1867)", where the changelog generator's own " (#N)" suffix
 // supplied the paren.
@@ -52,48 +54,170 @@ export const RULES = [
   // superset, because this gate must fail CLOSED — a miss ships a flagged release.
   { id: "$socket_stage_recv", re: /\.(?:send(?:all|to)?|recv(?:from|_into)?)\s*\(/ },
   { id: "$http5", re: /aiohttp\s*\.\s*ClientSession/ },
+  { id: "socket", re: /socket\s*\.\s*(?:socket|create_connection)\s*\(/ },
+  // The registry's rule for reading or changing environment variables. It hasn't published
+  // its pattern names for this pack, so these ids are ours.
+  { id: "env", rule: "python_environment_manipulation", re: /os\s*\.\s*(?:environ\s*\.\s*get\s*\(|environ\s*\[|getenv\s*\(|putenv\s*\()/ },
+];
+
+// The matches we accept, by exact file, call and number of calls. The registry's rule
+// python_network_operations looks for Python network code and also matches ordinary
+// JavaScript calls and release notes. A file can match two rules. Any other file, any other call or any other number fails, fewer too,
+// so this list always says exactly what ships. Changing it takes a reason beside the
+// change, and the same change in docs/registry-scan-exception.md.
+export const EXCEPTIONS = [
+  {
+    file: "web/js/comfyui-mcp-panel.js",
+    rule: "python_network_operations",
+    calls: { ".connect(": 6, ".send(": 14 },
+    reason: "WebSocket.send() to the agent the person connected, and LiteGraph's connect(), which joins two nodes.",
+  },
+  {
+    file: "web/js/lib/unpack-link-verify.js",
+    rule: "python_network_operations",
+    calls: { ".connect(": 1 },
+    reason: "LiteGraph's connect(), which joins two nodes.",
+  },
+  {
+    file: "web/js/lib/restart-tab-identity.js",
+    rule: "python_network_operations",
+    calls: { ".send(": 1 },
+    reason: "WebSocket.send() to the agent the person connected.",
+  },
+  {
+    file: "web/changelog.json",
+    rule: "python_network_operations",
+    calls: { ".recv(": 1, ".bind(": 1 },
+    reason: "Two old release notes that name these methods. The file is text and never runs.",
+  },
+  {
+    file: "__init__.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 10, "os.environ[": 1 },
+    reason: "Reads the agent's port, ComfyUI's address and folder, and where agent programs are installed. Nothing is changed.",
+  },
+  {
+    file: "py/apps_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 1 },
+    reason: "Reads COMFYUI_MCP_APPS_DIR, the folder for saved apps. Nothing is changed.",
+  },
+  {
+    file: "py/media_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 1 },
+    reason: "Reads whether another computer may change the trash. Nothing is changed.",
+  },
+  {
+    file: "py/model_download.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 2 },
+    reason: "Reads whether model downloads are allowed, and the size limit. Nothing is changed.",
+  },
+  {
+    file: "py/training_routes.py",
+    rule: "python_environment_manipulation",
+    calls: { "os.environ.get(": 2 },
+    reason: "Reads the two settings for the training folder. Nothing is changed.",
+  },
+  {
+    file: "__init__.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1, "socket.socket(": 1 },
+    reason: "Asks the launcher on this computer to start the agent, and checks whether an agent answers on its port.",
+  },
+  {
+    file: "py/apps_routes.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1 },
+    reason: "Queues a saved app's workflow in this ComfyUI.",
+  },
+  {
+    file: "py/civitai_proxy.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 2 },
+    reason: "Reaches CivitAI for the browser: one session for its fixed addresses, one for redirects to public addresses only.",
+  },
+  {
+    file: "py/model_download.py",
+    rule: "python_network_operations",
+    calls: { "aiohttp.ClientSession": 1 },
+    reason: "Downloads a model that the user asks for.",
+  },
 ];
 
 function posix(p) {
   return String(p ?? "").replace(/\\/g, "/");
 }
 
-// Blank comments while PRESERVING offsets so line numbers stay true. String literals
-// are skipped rather than scanned, so a URL's `//` is never read as a comment start.
+// Blank comments and string contents while PRESERVING offsets so line numbers stay true.
+// Code inside a template string's ${…} is code and stays. A regular expression is skipped
+// as one piece, because a quote or // inside it starts nothing.
 export function stripComments(text, path) {
   const js = /\.(?:js|mjs|cjs|ts|mts|cts)$/i.test(path);
   const py = /\.py$/i.test(path);
   if (!js && !py) return text;
-  const keep = (ch) => (ch === "\n" ? "\n" : " ");
   let out = "";
   let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    const n = text[i + 1];
-    if (c === '"' || c === "'" || (js && c === "`")) {
-      const quote = c;
-      out += keep(c);
-      i += 1;
-      while (i < text.length && text[i] !== quote) {
-        if (text[i] === "\\") { out += keep(text[i]) + keep(text[i + 1] || ""); i += 2; continue; }
-        out += keep(text[i]);
-        i += 1;
+  const blank = (n) => {
+    for (const end = Math.min(text.length, i + n); i < end; i += 1) out += text[i] === "\n" ? "\n" : " ";
+  };
+  const blankTo = (end) => blank(end - i);
+  const lineEnd = () => (text.indexOf("\n", i) + 1 || text.length + 1) - 1;
+  const string = (quote) => {
+    blank(quote.length);
+    while (i < text.length && !text.startsWith(quote, i)) blank(text[i] === "\\" ? 2 : 1);
+    blank(quote.length);
+  };
+  const template = () => {
+    blank(1);
+    while (i < text.length && text[i] !== "`") {
+      if (text[i] === "\\") blank(2);
+      else if (text.startsWith("${", i)) { blank(2); code(true); blank(1); }
+      else blank(1);
+    }
+    blank(1);
+  };
+  // A slash divides after a value and starts a regular expression anywhere else.
+  let last = ""; // the last word, or the last other sign; "value" for a string or regex
+  let lastAt = -1;
+  const KEYWORD = /^(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await|yield|instanceof)$/;
+  const startsRegex = () => KEYWORD.test(last) || !/[\w$)\]]$/.test(last);
+  const regex = () => {
+    blank(1);
+    for (let inClass = false; i < text.length && text[i] !== "\n" && (inClass || text[i] !== "/"); ) {
+      if (text[i] === "[") inClass = true;
+      else if (text[i] === "]") inClass = false;
+      blank(text[i] === "\\" ? 2 : 1);
+    }
+    blank(1);
+  };
+  const code = (inTemplate) => {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i];
+      const n = text[i + 1];
+      if (py && c === "#") { blankTo(lineEnd()); continue; }
+      if (js && c === "/" && n === "/") { blankTo(lineEnd()); continue; }
+      if (js && c === "/" && n === "*") { blankTo((text.indexOf("*/", i + 2) + 1 || text.length) + 1); continue; }
+      if (c === '"' || c === "'") {
+        string(py && text.startsWith(c.repeat(3), i) ? c.repeat(3) : c);
+        last = "value";
+        continue;
       }
-      if (i < text.length) out += keep(text[i]);
+      if (js && c === "`") { template(); last = "value"; continue; }
+      if (js && c === "/" && startsRegex()) { regex(); last = "value"; continue; }
+      if (inTemplate && c === "{") depth += 1;
+      if (inTemplate && c === "}" && depth-- === 0) return;
+      if (!/\s/.test(c)) {
+        last = /[\w$]/.test(c) && lastAt === i - 1 && /^[\w$]/.test(last) ? last + c : c;
+        lastAt = i;
+      }
+      out += c;
       i += 1;
-      continue;
     }
-    if (js && c === "/" && n === "/") { while (i < text.length && text[i] !== "\n") { out += " "; i += 1; } continue; }
-    if (js && c === "/" && n === "*") {
-      out += "  "; i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) { out += keep(text[i]); i += 1; }
-      out += "  "; i += 2;
-      continue;
-    }
-    if (py && c === "#") { while (i < text.length && text[i] !== "\n") { out += " "; i += 1; } continue; }
-    out += c;
-    i += 1;
-  }
+  };
+  code(false);
   return out;
 }
 
@@ -109,13 +233,20 @@ export function scanArchive(files) {
     const text = String(entry.text ?? "");
     const scanned = stripComments(text, file);
     for (const rule of RULES) {
-      const m = rule.re.exec(scanned);
-      if (!m) continue;
+      const all = [...scanned.matchAll(new RegExp(rule.re.source, "g"))];
+      if (!all.length) continue;
+      const m = all[0];
+      const calls = {};
+      for (const [text] of all) {
+        const call = text.replace(/\s+/g, "");
+        calls[call] = (calls[call] || 0) + 1;
+      }
       findings.push({
         file,
         rule: rule.id,
         line: scanned.slice(0, m.index).split("\n").length,
         match: m[0].trim(),
+        calls,
       });
     }
   }
@@ -127,12 +258,20 @@ export function scanArchive(files) {
   return { findings, byFile, files: [...byFile.keys()].sort() };
 }
 
-export function flaggedFileCount(result) {
-  return result.byFile.size;
-}
-
-export function exceedsAllowance(result, allow = 0) {
-  return flaggedFileCount(result) > Number(allow);
+/** Every difference between what ships and the accepted matches, one line each. */
+export function unexpectedMatches(result, exceptions = EXCEPTIONS) {
+  const problems = [];
+  const accepted = new Map();
+  for (const { file, calls } of exceptions) accepted.set(file, { ...accepted.get(file), ...calls });
+  for (const file of new Set([...result.files, ...accepted.keys()])) {
+    const found = Object.assign({}, ...(result.byFile.get(file) || []).map((f) => f.calls));
+    const allowed = accepted.get(file) || {};
+    for (const call of new Set([...Object.keys(found), ...Object.keys(allowed)])) {
+      const [has, may] = [found[call] || 0, allowed[call] || 0];
+      if (has !== may) problems.push(`${file}: ${has} × ${call} (accepted: ${may})`);
+    }
+  }
+  return problems;
 }
 
 function git(cwd, ...args) {
@@ -243,26 +382,26 @@ export function isRegistryClean(record) {
   return classifyRegistryVersion(record).verdict === "pass";
 }
 
-function printReport(result, { json, allow, scanned }) {
+function printReport(result, { json, problems, scanned }) {
   if (json) {
-    console.log(JSON.stringify({ files: result.files, findings: result.findings }, null, 2));
+    console.log(JSON.stringify({ files: result.files, findings: result.findings, problems }, null, 2));
     return;
   }
   console.log(`scanned ${scanned} shipped file(s)\n`);
   for (const file of result.files) {
     console.log(`  ${file}`);
-    for (const f of result.byFile.get(file)) console.log(`      ${f.rule} @${f.line}  ${f.match}`);
+    for (const f of result.byFile.get(file)) {
+      const calls = Object.entries(f.calls).map(([call, n]) => `${n} × ${call}`).join(", ");
+      console.log(`      ${f.rule} first @${f.line}  ${calls}`);
+    }
   }
-  console.log(
-    `\n${result.byFile.size} file(s) would be flagged python_network_operations` +
-      (allow ? ` (allowance ${allow})` : ""),
-  );
+  console.log(`\n${result.byFile.size} file(s) match a registry rule`);
+  for (const problem of problems) console.log(`NOT ACCEPTED  ${problem}`);
+  if (!problems.length) console.log("all of them are the accepted matches in EXCEPTIONS");
 }
 
 export function main(argv = process.argv.slice(2), { cwd } = {}) {
   const JSON_OUT = argv.includes("--json");
-  const allowIdx = argv.indexOf("--allow");
-  const ALLOW = allowIdx >= 0 ? Number(argv[allowIdx + 1]) : 0;
   const archiveIdx = argv.indexOf("--archive");
   const archiveDir = archiveIdx >= 0 ? argv[archiveIdx + 1] : null;
 
@@ -270,8 +409,9 @@ export function main(argv = process.argv.slice(2), { cwd } = {}) {
     || (archiveDir ? resolve(archiveDir) : git(".", "rev-parse", "--show-toplevel").trim());
   const files = archiveDir ? loadArchiveDir(resolve(archiveDir)) : loadShippedArchive(root);
   const result = scanArchive(files);
-  printReport(result, { json: JSON_OUT, allow: ALLOW, scanned: files.length });
-  return exceedsAllowance(result, ALLOW) ? 1 : 0;
+  const problems = unexpectedMatches(result);
+  printReport(result, { json: JSON_OUT, problems, scanned: files.length });
+  return problems.length ? 1 : 0;
 }
 
 const invokedDirectly =

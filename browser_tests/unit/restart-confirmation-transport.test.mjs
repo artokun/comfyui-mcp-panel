@@ -166,6 +166,6 @@ test("#1764 production caller path keeps the original ask rid on the answer", ()
     "the answer remains tied to the command's bridge scope",
   );
   assert.match(bridge, /reply = \{ rid: msg\.rid, ok: true, result: withViewingWitness\(result\) \}/);
-  assert.match(bridge, /thisSock\["send"\]\(JSON\.stringify\(reply\)\)/);
+  assert.match(bridge, /thisSock\.send\(JSON\.stringify\(reply\)\)/);
   assert.match(bridge, /settleRid\(reply\)/);
 });

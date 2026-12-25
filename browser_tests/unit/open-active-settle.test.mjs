@@ -1,3 +1,4 @@
+import { diagnosticsForRoot } from "../../web/js/lib/root-diagnostics.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -163,6 +164,7 @@ function productionExecutor(methodName, environment) {
     // bindings, so an import the executor body now references is an undefined identifier
     // here; without these the native-failure path throws a TypeError out of its own catch
     // and the open walks on down the success path.
+    diagnosticsForRoot,
     classifyOpenSwitchFailure,
     openSwitchFailureMessage,
     graphRootMatchesState,

@@ -25,13 +25,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  EXCEPTIONS,
   classifyRegistryVersion,
-  exceedsAllowance,
   isRegistryClean,
   listShippedPaths,
   loadArchiveDir,
+  loadShippedArchive,
   parseStatusReason,
   scanArchive,
+  unexpectedMatches,
 } from "../../scripts/check-registry-yara.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -66,7 +68,7 @@ test("#1886 a 0.15.112-shaped pack is dirty: one shipped .recv( is enough", () =
   assert.equal(result.byFile.size, 1);
   assert.equal(result.findings[0].rule, "$socket_stage_recv");
   assert.equal(result.findings[0].match, ".recv(");
-  assert.equal(exceedsAllowance(result, 0), true);
+  assert.equal(unexpectedMatches(result, []).length, 1);
 });
 
 test("#1886 a 0.15.113-shaped pack is clean: zero triggers in the archive", () => {
@@ -75,7 +77,7 @@ test("#1886 a 0.15.113-shaped pack is clean: zero triggers in the archive", () =
     { file: "web/js/comfyui-mcp-panel.js", text: "const x = 1;\n" },
   ]);
   assert.equal(result.byFile.size, 0);
-  assert.equal(exceedsAllowance(result, 0), false);
+  assert.deepEqual(unexpectedMatches(result, []), []);
 });
 
 // ---------------------------------------------------------------------------
@@ -201,6 +203,148 @@ test("#1886 a bare-name aiohttp import is not $http5; the dotted form is", () =>
 });
 
 // ---------------------------------------------------------------------------
+// the accepted matches: these files, these calls, this many
+// ---------------------------------------------------------------------------
+
+test("the shipped pack matches exactly the accepted exceptions", () => {
+  assert.deepEqual(unexpectedMatches(scanArchive(loadShippedArchive(ROOT))), []);
+  const net = "python_network_operations";
+  const env = "python_environment_manipulation";
+  assert.deepEqual(EXCEPTIONS.map((entry) => [entry.file, entry.rule]), [
+    ["web/js/comfyui-mcp-panel.js", net],
+    ["web/js/lib/unpack-link-verify.js", net],
+    ["web/js/lib/restart-tab-identity.js", net],
+    ["web/changelog.json", net],
+    ["__init__.py", env],
+    ["py/apps_routes.py", env],
+    ["py/media_routes.py", env],
+    ["py/model_download.py", env],
+    ["py/training_routes.py", env],
+    ["__init__.py", net],
+    ["py/apps_routes.py", net],
+    ["py/civitai_proxy.py", net],
+    ["py/model_download.py", net],
+  ]);
+  for (const entry of EXCEPTIONS) {
+    assert.ok(entry.reason.length > 20, `${entry.file} needs a reason`);
+  }
+});
+
+test("the exception document lists the same files and numbers", () => {
+  const doc = readFileSync(join(ROOT, "docs", "registry-scan-exception.md"), "utf8");
+  for (const { file, rule, calls } of EXCEPTIONS) {
+    const columns = rule !== "python_network_operations" ? ["os.environ.get(", "os.environ["]
+      : file.endsWith(".py") ? ["aiohttp.ClientSession", "socket.socket("]
+      : [".connect(", ".send(", ".recv(", ".bind("];
+    assert.ok(doc.includes(`| \`${file}\` | ${columns.map((call) => calls[call] || 0).join(" | ")} |`), file);
+  }
+});
+
+test("both workflows accept the same files for the SVG rule, with the numbers that ship", () => {
+  const lists = [CI, PUBLISH].map((path) => {
+    const block = readFileSync(path, "utf8").match(/SVG_ACCEPTED = \{([\s\S]*?)\n\s*\}/)[1];
+    return Object.fromEntries([...block.matchAll(/^\s*"([^"]+)": (\d+),$/gm)].map((m) => [m[1], Number(m[2])]));
+  });
+  assert.deepEqual(lists[0], lists[1]);
+  const found = {};
+  for (const { file, text } of loadShippedArchive(ROOT)) {
+    const low = text.toLowerCase();
+    const hits = low.match(/onload|onerror/g)?.length ?? 0;
+    if (hits && low.includes("svg")) found[file] = hits;
+  }
+  assert.deepEqual(lists[0], found);
+  const doc = readFileSync(join(ROOT, "docs", "registry-scan-exception.md"), "utf8");
+  for (const [file, n] of Object.entries(found)) assert.ok(doc.includes(`| \`${file}\` | ${n} |`), file);
+});
+
+test("reading an environment variable is a match in every dotted spelling", () => {
+  for (const [text, call] of [
+    ['os.environ.get("A")', "os.environ.get("],
+    ['os.environ["A"]', "os.environ["],
+    ['os.getenv("A")', "os.getenv("],
+  ]) {
+    assert.deepEqual(flags([{ file: "x.py", text: `v = ${text}\n` }]).findings.map((f) => f.calls), [{ [call]: 1 }]);
+  }
+});
+
+test("opening a socket is a match in both spellings, and Python never takes these in by name", () => {
+  for (const call of ["socket.socket(", "socket.create_connection("]) {
+    assert.deepEqual(flags([{ file: "x.py", text: `s = ${call}a)\n` }]).findings.map((f) => f.calls), [{ [call]: 1 }]);
+  }
+  for (const { file, text } of loadShippedArchive(ROOT).filter((f) => f.file.endsWith(".py"))) {
+    assert.doesNotMatch(text, /from (?:os|socket) import|from aiohttp import.*ClientSession/, file);
+  }
+});
+
+test("two rules in one file are both counted", () => {
+  const exceptions = [{ file: "a.py", calls: { "os.getenv(": 1 } }, { file: "a.py", calls: { "aiohttp.ClientSession": 1 } }];
+  const both = 'v = os.getenv("A")\n' + HTTP;
+  assert.deepEqual(unexpectedMatches(scanArchive([{ file: "a.py", text: both }]), exceptions), []);
+  assert.equal(unexpectedMatches(scanArchive([{ file: "a.py", text: HTTP }]), exceptions).length, 1);
+});
+
+test("a call is found inside a template string and after any regular expression", () => {
+  for (const text of [
+    "log(`sent ${sock.send(a)} ok`);",
+    "log(`a ${`b ${{ x: sock.send(a) }.x}`} c`);",
+    "const q = /'/; sock.send(a);",
+    "const u = /https?:\\/\\/[^/]+/; sock.send(a);",
+    "const u = /[/'\"]//2; sock.send(a);",
+    "const u = s.replace(/\"/g, '`'); sock.send(a);",
+    "const half = (a + b) / 2; sock.send(a); // it's / fine",
+    "const r = x / y / z; sock.send(a);",
+    "return /`/.test(s) || sock.send(a);",
+  ]) {
+    assert.deepEqual(flags([{ file: "a.js", text }]).findings.map((f) => f.calls), [{ ".send(": 1 }], text);
+  }
+  for (const text of ["`sock.send(a)`", "'sock.send(a)'", "/* sock.send(a) */", "// it's sock.send(a)", "/sock.send(a)/.test(s)"]) {
+    assert.equal(flags([{ file: "a.js", text }]).findings.length, 0, text);
+  }
+  assert.equal(flags([{ file: "a.py", text: '"""it\'s "quoted" """\nsock.send(a)\n' }]).findings.length, 1);
+});
+
+test("the count agrees with a real JavaScript parser on every file that ships", async () => {
+  const ts = (await import("typescript")).default;
+  for (const { file, text } of loadShippedArchive(ROOT).filter((f) => /\.m?js$/.test(f.file))) {
+    const parsed = {};
+    const visit = (node) => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && !node.questionDotToken) {
+        const call = `.${node.expression.name.text}(`;
+        if (/^\.(?:connect|bind|send(?:all|to)?|recv(?:from|_into)?)\($/.test(call)) parsed[call] = (parsed[call] || 0) + 1;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+    const found = Object.assign({}, ...scanArchive([{ file, text }]).findings.map((f) => f.calls));
+    assert.deepEqual(found, parsed, file);
+  }
+});
+
+test("anything beyond an exception fails: another file, another call, one more, one fewer", () => {
+  const exceptions = [{ file: "web/js/a.js", calls: { ".send(": 2 } }];
+  const check = (files) => unexpectedMatches(scanArchive(files), exceptions);
+  const accepted = { file: "web/js/a.js", text: SEND + SEND };
+  assert.deepEqual(check([accepted]), []);
+  assert.equal(check([accepted, { file: "web/js/b.js", text: SEND }]).length, 1);
+  assert.equal(check([{ ...accepted, text: SEND + SEND + CONNECT }]).length, 1);
+  assert.equal(check([{ ...accepted, text: SEND + SEND + RECV }]).length, 1);
+  assert.equal(check([{ ...accepted, text: SEND + SEND + SEND }]).length, 1);
+  assert.equal(check([{ ...accepted, text: SEND }]).length, 1);
+  assert.equal(check([]).length, 1);
+});
+
+test("a larger allowance can't be passed on the command line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "panel-registry-yara-allow-"));
+  try {
+    writeFileSync(join(dir, "__init__.py"), RECV);
+    const cli = spawnSync(process.execPath, [SCRIPT, "--archive", dir, "--allow", "99"], { encoding: "utf8" });
+    assert.equal(cli.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Pending is a queue position, not a pass
 // ---------------------------------------------------------------------------
 
@@ -269,8 +413,8 @@ test("#1886 both CI and the publish job run the archive replica before anything 
   for (const [name, wf] of [["ci.yml", ci], ["publish_action.yml", publish]]) {
     assert.match(
       wf,
-      /node scripts\/check-registry-yara\.mjs --allow 0/,
-      `${name} must invoke the replica at allowance 0`,
+      /node scripts\/check-registry-yara\.mjs$/m,
+      `${name} must invoke the replica, with nothing that loosens it`,
     );
     assert.match(
       wf,
@@ -279,7 +423,7 @@ test("#1886 both CI and the publish job run the archive replica before anything 
     );
   }
   const publishStep = publish.indexOf("- name: Publish custom node");
-  const networkStep = publish.indexOf("scripts/check-registry-yara.mjs --allow 0");
+  const networkStep = publish.indexOf("node scripts/check-registry-yara.mjs");
   assert.notEqual(publishStep, -1);
   assert.notEqual(networkStep, -1);
   assert.ok(

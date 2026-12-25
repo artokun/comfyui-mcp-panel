@@ -47,21 +47,102 @@ function scopes(data) {
  * @param before  serialized root graph at the start of the turn
  * @param after   serialized root graph at the end
  * @param liveNode  (graphId, nodeId) => the live node, used to name widgets
- * @returns {Array<object>} one entry per change, in graph order. Moves, resizes and
- *   recolors are left out, because nothing about the result depends on them.
+ * @returns {Array<object>} one entry per change, in graph order. Changes the list has no
+ *   own words for end it as one `layout` entry, one `other` entry, or both, so an empty
+ *   list means that nothing changed. Going back relies on that.
  */
 export function diffTurn(before, after, liveNode = () => null) {
   const out = [];
   if (!before || !after) return out;
   const was = scopes(before);
+  const rest = { layout: false, other: false };
   for (const [graphId, now] of scopes(after)) {
     const old = was.get(graphId);
-    if (old) diffScope(graphId, old, now, liveNode, out);
+    if (old) diffScope(graphId, old, now, liveNode, out, rest);
+  }
+  for (const kind of ["layout", "other"]) if (rest[kind]) out.push({ kind, graphId: null });
+  return out;
+}
+
+/**
+ * The same saved graph, with the seeds that a run re-rolled taken from `now`. A new seed after
+ * a run is nobody's edit. `asQueued` is the graph from just before ComfyUI queued the run: a
+ * seed that already differed from `saved` then was typed by someone, so it stays an edit.
+ */
+export function withRolledSeeds(saved, asQueued, now, liveNode = () => null) {
+  const out = structuredClone(saved);
+  const fresh = scopes(now), queued = scopes(asQueued);
+  for (const [graphId, graph] of scopes(out)) {
+    const nodes = new Map((fresh.get(graphId)?.nodes || []).map((n) => [n.id, n]));
+    const were = new Map((queued.get(graphId)?.nodes || []).map((n) => [n.id, n]));
+    for (const n of graph.nodes || []) {
+      const values = nodes.get(n.id)?.widgets_values;
+      if (!values || !n.widgets_values) continue;
+      const live = safely(() => liveNode(graphId, n.id));
+      const rolled = new Set(
+        controlAfterGenerateEntries(live)
+          .filter((e) => e.mode !== "fixed")
+          .map((e) => e.widget),
+      );
+      for (const key of Object.keys(values)) {
+        if (!rolled.has(Array.isArray(values) ? live?.widgets?.[key]?.name : key)) continue;
+        if (same(were.get(n.id)?.widgets_values?.[key], n.widgets_values[key])) n.widgets_values[key] = values[key];
+      }
+    }
   }
   return out;
 }
 
-function diffScope(graphId, old, now, liveNode, out) {
+// What a serialized graph holds besides the person's work: the view, counters, versions,
+// the panel's own stamp, and what is compared piece by piece below.
+const NOT_EDITS = new Set([
+  "ds", "frontendVersion", "workflowRendererVersion", "comfyui_mcp", "reroutes", "linkExtensions",
+  "id", "version", "revision", "state", "last_node_id", "last_link_id", "definitions", "extra",
+  "nodes", "links", "floatingLinks", "groups",
+]);
+const NODE_LAYOUT = ["pos", "size", "flags", "color", "bgcolor", "shape"];
+// `widgets_values_named` is a second copy of `widgets_values`.
+const NODE_LISTED = new Set([...NODE_LAYOUT, "id", "order", "mode", "title", "widgets_values", "widgets_values_named"]);
+// Wires are compared by their ends, so the numbers a socket keeps for them don't count.
+const SOCKET_WIRES = new Set(["link", "links", "linkIds"]);
+
+/** One form for everything that means "not set", with keys in order. */
+function tidy(value, skip) {
+  if (Array.isArray(value)) return value.map((v) => tidy(v, skip));
+  if (ArrayBuffer.isView(value)) return Array.from(value);
+  if (!value || typeof value !== "object") return value;
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    if (skip?.has(key)) continue;
+    // A node's properties belong to the node, so nothing in them is ours to call empty.
+    const v = key === "properties" ? value[key] : tidy(value[key], key === "inputs" || key === "outputs" ? SOCKET_WIRES : undefined);
+    if (v == null || v === false || (typeof v === "object" && !Object.keys(v).length)) continue;
+    out[key] = v;
+  }
+  return out;
+}
+const sameSaved = (a, b, skip) => same(tidy(a ?? {}, skip), tidy(b ?? {}, skip));
+
+const pick = (from, keys) => Object.fromEntries(keys.map((key) => [key, from?.[key]]));
+
+/** Groups, reroute dots and the two edge panels of a subgraph. */
+const furniture = (g) => ({
+  groups: g.groups,
+  reroutes: (g.reroutes ?? g.extra?.reroutes ?? []).map(({ id, parentId, pos }) => ({ id, parentId, pos })),
+  inputNode: g.inputNode,
+  outputNode: g.outputNode,
+});
+const SCOPE_LISTED = new Set([...NOT_EDITS, "inputNode", "outputNode"]);
+
+/** Wires with one loose end, without their numbers. */
+const loose = (g) => (g.floatingLinks ?? []).map((raw) => ({ ...readLink(raw), via: raw?.parentId }));
+// The panels at the edges of a subgraph, which a wire can end at but which aren't nodes.
+const isEdgePanel = (id) => id === -10 || id === -20;
+
+function diffScope(graphId, old, now, liveNode, out, rest) {
+  if (!sameSaved(furniture(old), furniture(now))) rest.layout = true;
+  if (!sameSaved(old, now, SCOPE_LISTED) || !sameSaved(old.extra, now.extra, NOT_EDITS)) rest.other = true;
+  if (!sameSaved(loose(old), loose(now))) rest.other = true;
   const P = new Map((old.nodes || []).map((n) => [n.id, n]));
   const C = new Map((now.nodes || []).map((n) => [n.id, n]));
   // A node saves its title only when it was renamed. Otherwise use the name shown on the node.
@@ -76,28 +157,39 @@ function diffScope(graphId, old, now, liveNode, out) {
     if (!p) continue;
     if ((c.mode ?? 0) !== (p.mode ?? 0)) push("mode", c, { from: p.mode ?? 0, to: c.mode ?? 0 });
     if (title(p) !== title(c)) push("title", c, { from: title(p), to: title(c) });
-    diffWidgets(p.widgets_values, c.widgets_values, safely(() => liveNode(graphId, id)), (more) =>
+    diffWidgets(p.widgets_values, c.widgets_values, safely(() => liveNode(graphId, id)), rest, (more) =>
       push("value", c, more),
     );
+    if (!sameSaved(pick(p, NODE_LAYOUT), pick(c, NODE_LAYOUT))) rest.layout = true;
+    if (!sameSaved(p, c, NODE_LISTED)) rest.other = true;
   }
 
   // One entry per input socket, so moving a wire is one change and not two. Wires that
   // came or went with a node are part of that node's own entry.
   const wires = (g) => {
     const m = new Map();
+    const vias = new Map((g.extra?.linkExtensions ?? []).map((x) => [x.id, x.parentId]));
     for (const raw of g.links || []) {
       const l = readLink(raw);
+      l.via = vias.get(Array.isArray(raw) ? raw[0] : raw?.id) ?? raw?.parentId;
       m.set(`${l.to}:${l.toSlot}`, l);
     }
     return m;
   };
   const PW = wires(old), CW = wires(now);
-  const stayed = (id) => P.has(id) && C.has(id);
+  const stayed = (id) => isEdgePanel(id) || (P.has(id) && C.has(id));
   for (const key of new Set([...PW.keys(), ...CW.keys()])) {
     const p = PW.get(key), c = CW.get(key);
-    if (p && c && p.from === c.from && p.fromSlot === c.fromSlot) continue;
+    if (p && c && p.from === c.from && p.fromSlot === c.fromSlot) {
+      if ((p.via ?? null) !== (c.via ?? null)) rest.layout = true; // through another reroute dot
+      continue;
+    }
     const l = c || p;
-    if (!stayed(l.to) || (!c && !stayed(l.from)) || (c && !P.has(c.from))) continue;
+    if (!stayed(l.to) || (!c && !stayed(l.from)) || (c && !stayed(c.from) && !P.has(c.from))) continue;
+    if (isEdgePanel(l.to) || isEdgePanel(l.from)) {
+      rest.other = true; // a subgraph's own input or output
+      continue;
+    }
     const target = C.get(l.to), input = target.inputs?.[l.toSlot];
     // The input tells two wires into the same node apart.
     const name = input?.label || input?.name;
@@ -108,21 +200,22 @@ function diffScope(graphId, old, now, liveNode, out) {
   }
 }
 
-function diffWidgets(pv, cv, live, push) {
-  if (same(pv, cv) || !pv || !cv || typeof pv !== "object" || typeof cv !== "object") return;
-  // A seed ComfyUI re-rolls on every run is not something the agent did.
-  const rolled = new Set(
-    controlAfterGenerateEntries(live)
-      .filter((e) => e.mode !== "fixed")
-      .map((e) => e.widget),
-  );
+function diffWidgets(pv, cv, live, rest, push) {
+  if (same(pv ?? null, cv ?? null)) return;
+  if (!pv || !cv || typeof pv !== "object" || typeof cv !== "object") {
+    rest.other = true;
+    return;
+  }
   for (const key of new Set([...Object.keys(pv), ...Object.keys(cv)])) {
     const from = pv[key], to = cv[key];
     if (same(from, to)) continue;
-    if ((from && typeof from === "object") || (to && typeof to === "object")) continue; // preview blobs
     // An array is positional, so its key needs the live widget to become a name.
     const widget = Array.isArray(cv) ? live?.widgets?.[key]?.name : key;
-    if (typeof widget !== "string" || !widget || rolled.has(widget)) continue;
+    // A list or a table has no short form, and a value without a name says nothing.
+    if ((from && typeof from === "object") || (to && typeof to === "object") || typeof widget !== "string" || !widget) {
+      rest.other = true;
+      continue;
+    }
     push({ widget, from: redactWidgetValue(widget, from), to: redactWidgetValue(widget, to), raw: to });
   }
 }
@@ -162,6 +255,10 @@ export function describeChange(c) {
       });
     case "connected":
       return tr("turn_changes.connected", "Connected {from} to {node}", { from: c.from, node: c.node });
+    case "layout":
+      return tr("turn_changes.layout_changed", "Layout changed");
+    case "other":
+      return tr("turn_changes.other_changes", "Other changes");
     case "disconnected":
       return tr("turn_changes.disconnected", "Disconnected {from} from {node}", { from: c.from, node: c.node });
     default:
@@ -244,18 +341,40 @@ function fit(ctx, line, room) {
   return `${line.slice(0, n).trimEnd()}…`;
 }
 
+function titleTag(ctx, line, x, y, w, head, u) {
+  // As large as the title bar allows, smaller where it would hide the title of a small node,
+  // and never over the dot at the left.
+  const font = (px) => { ctx.font = `500 ${px}px Inter, system-ui, sans-serif`; };
+  let size = Math.min(12 * u, head * 0.6);
+  font(size);
+  size = Math.min(size, Math.max(head * 0.4, (size * w * 0.4) / (ctx.measureText(line).width + size * 1.2)));
+  font(size);
+  const pad = size * 0.6, edge = head * 0.1;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const text = fit(ctx, line, w - head - edge - pad * 2);
+  const tw = ctx.measureText(text).width + pad * 2;
+  ctx.fillStyle = TAG;
+  ctx.beginPath();
+  ctx.roundRect(x + w - edge - tw, y + edge, tw, head - edge * 2, size / 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.fillText(text, x + w - edge - tw + pad, y + head / 2);
+}
+
 function drawMarks(ctx, canvas) {
   if (!shown?.changes.length || !shown.isCurrent()) return;
   const scale = canvas.ds?.scale || 1;
   // Text and strokes hold a readable size as the view zooms out, up to a point.
   const u = 1 / Math.min(1, Math.max(0.4, scale));
+  const head = globalThis.LiteGraph?.NODE_TITLE_HEIGHT ?? 30;
+  const boxOf = (node) =>
+    node.boundingRect?.[2]
+      ? node.boundingRect
+      : [node.pos[0], node.pos[1] - head, node.size[0], node.flags?.collapsed ? head : node.size[1] + head];
   ctx.save();
   for (const [node, lines] of marksFor(shown.changes, canvas.graph)) {
-    const head = globalThis.LiteGraph?.NODE_TITLE_HEIGHT ?? 30;
-    const box = node.boundingRect;
-    const [x, y, w, h] = box?.[2]
-      ? box
-      : [node.pos[0], node.pos[1] - head, node.size[0], node.flags?.collapsed ? head : node.size[1] + head];
+    const [x, y, w, h] = boxOf(node);
     const gap = 4 * u;
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 2 * u;
@@ -264,7 +383,12 @@ function drawMarks(ctx, canvas) {
     ctx.stroke();
     if (!lines.length || scale < 0.3) continue;
 
-    // The tag sits above the node, so it also shows where nodes are HTML drawn over the canvas.
+    // One line goes on the node's own title bar, at the right, where it can cover nothing else.
+    // Nodes drawn as HTML lie over the canvas and would hide it there, so it goes above them.
+    if (lines.length === 1 && !globalThis.LiteGraph?.vueNodesMode) {
+      titleTag(ctx, lines[0], x, y, w, head, u);
+      continue;
+    }
     const listed = lines.length > MAX_LINES
       ? [...lines.slice(0, MAX_LINES - 1), tr("turn_changes.more", "+{n} more", { n: lines.length - MAX_LINES + 1 })]
       : lines;
@@ -278,6 +402,17 @@ function drawMarks(ctx, canvas) {
     const tw = Math.max(...text.map((t) => ctx.measureText(t).width)) + pad * 2;
     const th = row * text.length + pad;
     const top = y - gap * 2 - th;
+    // Several lines go above the node, unless another node is there. Under HTML nodes the tag
+    // can't cover one.
+    const left = x - gap;
+    const covers = (other) => {
+      const [ox, oy, ow, oh] = boxOf(other);
+      return other !== node && left < ox + ow && left + tw > ox && top < oy + oh && top + th > oy;
+    };
+    if (!globalThis.LiteGraph?.vueNodesMode && (canvas.graph._nodes ?? []).some(covers)) {
+      titleTag(ctx, tr("turn_changes.count", { one: "{count} change", other: "{count} changes" }, { count: lines.length }), x, y, w, head, u);
+      continue;
+    }
     ctx.fillStyle = TAG;
     ctx.beginPath();
     ctx.roundRect(x - gap, top, tw, th, 6 * u);

@@ -33,7 +33,7 @@ const CONNECT_BODY = (() => {
 test("graph_connect snapshots the whole graph BEFORE the mutation", () => {
   const snap = CONNECT_BODY.indexOf("const graphBefore = snapshotGraphState(graph);");
   assert.ok(snap > 0, "no pre-mutation snapshot on the connect path");
-  const mutate = CONNECT_BODY.indexOf("origin[\"connect\"](outIdx, target, inIdx)");
+  const mutate = CONNECT_BODY.indexOf("origin.connect(outIdx, target, inIdx)");
   assert.ok(mutate > 0, "the connect mutation site moved — re-anchor this pin");
   assert.ok(
     snap < mutate,
@@ -95,7 +95,7 @@ test("both paths surface the verdict to the caller", () => {
 test("#2008 graph_connect reconciles dotted Autogrow names after the mutation", () => {
   const snap = CONNECT_BODY.indexOf("const namedSlotsBefore = captureNamedSlotLinks(target);");
   assert.ok(snap > 0, "no name→link snapshot on the connect path");
-  const mutate = CONNECT_BODY.indexOf("origin[\"connect\"](outIdx, target, inIdx)");
+  const mutate = CONNECT_BODY.indexOf("origin.connect(outIdx, target, inIdx)");
   assert.ok(mutate > 0, "the connect mutation site moved — re-anchor this pin");
   assert.ok(snap < mutate, "the name snapshot must be taken BEFORE the wire is made");
   const reconcile = CONNECT_BODY.indexOf("const reconciled = reconcileDynamicPrefixSlots({");

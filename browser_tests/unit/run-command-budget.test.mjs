@@ -242,6 +242,7 @@ function buildRuntimeBridgeClient({ routeRef, failNextSend = false } = {}) {
       createRehelloGate,
       trackDial,
       monotonicNow: () => performance.now(),
+      confirmedAddresses: { confirmed: () => false },
       buildHelloPayload: ({ tabId } = {}) => ({
         type: "hello",
         tab_id: tabId ?? routeRef.current,

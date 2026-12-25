@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import {
   bridgeProofFor,
+  bridgeSecretRefused,
   bridgeSigFor,
   classifyAdvertisedBridge,
   consoleUrlAllowed,
@@ -19,12 +20,15 @@ import {
   createBridgeSecretGate,
   extractPairingFromHash,
   normalizePairingCode,
+  pageNeedsPairing,
   pairingCardView,
   prepareBridgeProof,
   PAIRING_STORAGE_KEY,
   savePairingKey,
   storedPairingKey,
+  trustChosenBridgeUrl,
 } from "../../web/js/lib/bridge-pairing.js";
+import { confirmedAddresses } from "../../web/js/lib/confirmed-addresses.js";
 
 const subtle = webcrypto.subtle;
 // Same vector comfyui-mcp's src/__tests__/services/bridge-pairing.test.ts pins, so the
@@ -149,21 +153,47 @@ test("the paste field accepts the bare code or the whole pairing link, nothing e
   assert.equal(storedPairingKey(storage), VECTOR_KEY);
 });
 
-test("secrets are refused over an advertised bridge until it is verified", () => {
+test("a bridge is used when it is on this computer, verified, or chosen", () => {
   const gate = createBridgeSecretGate();
-  const evil = "wss://attacker.example/?token=x";
-  gate.noteAdvertised(evil);
-  assert.equal(gate.allows(evil), false, "unverified advertised bridge must not get set_secret");
-  gate.noteAdvertised(VECTOR_URL);
+  const other = "wss://bridge.example/?token=x";
+  assert.equal(gate.allows(other), false, "neither verified nor chosen");
   gate.markVerified(VECTOR_URL);
   assert.equal(gate.allows(VECTOR_URL), true);
-  // Unchanged paths: loopback ws:// and a Bridge URL the user typed (never advertised).
   assert.equal(gate.allows("ws://127.0.0.1:9199"), true);
-  assert.equal(gate.allows("wss://my-own-relay.example/s/abc?token=t"), true);
+  assert.equal(gate.allows("wss://my-own-relay.example/s/abc?token=t"), false);
   assert.equal(gate.allows(""), false);
-  // A user who pastes the (unverified) advertised URL into Bridge URL themselves chose it.
-  gate.trustChosen(evil);
-  assert.equal(gate.allows(evil), true);
+  gate.trustChosen(other);
+  assert.equal(gate.allows(other), true);
+});
+
+test("a saved Bridge URL counts as chosen once it is confirmed in this browser", () => {
+  const url = "ws://saved.example:9300/agent";
+  trustChosenBridgeUrl(url);
+  assert.equal(bridgeSecretRefused(url), true);
+  confirmedAddresses.confirm("bridge", url);
+  trustChosenBridgeUrl(url);
+  assert.equal(bridgeSecretRefused(url), false);
+});
+
+test("a link with another pairing code asks before it replaces the saved one", () => {
+  const other = "B".repeat(43);
+  const open = (storage, key) => {
+    const asked = [];
+    const moved = [];
+    const saved = consumePairingFragment({
+      location: { pathname: "/", search: "", hash: `#cmcp-pair=${key}` },
+      history: { state: null, replaceState: (...a) => moved.push(a[2]) },
+      storage,
+      onDifferent: (k) => asked.push(k),
+    });
+    assert.deepEqual(moved, ["/"], "the code leaves the address bar either way");
+    return { saved, asked };
+  };
+  const storage = memoryStorage();
+  assert.deepEqual(open(storage, VECTOR_KEY), { saved: VECTOR_KEY, asked: [] }, "first pairing");
+  assert.deepEqual(open(storage, VECTOR_KEY), { saved: VECTOR_KEY, asked: [] }, "the same code");
+  assert.deepEqual(open(storage, other), { saved: null, asked: [other] });
+  assert.equal(storedPairingKey(storage), VECTOR_KEY);
 });
 
 test("console_url secrets go only to loopback or the bridge's own host", () => {
@@ -179,14 +209,14 @@ test("console_url secrets go only to loopback or the bridge's own host", () => {
   assert.equal(consoleUrlAllowed("not a url", bridge), false);
 });
 
-test("the page-wide gate's free functions refuse an unverified advertised bridge", async () => {
+test("the page-wide gate's free functions follow the same rule", async () => {
   const lib = await import("../../web/js/lib/bridge-pairing.js");
-  const evil = "wss://attacker-free-fn.example/?token=x";
-  lib.bridgeSecretGate.noteAdvertised(evil);
-  assert.equal(lib.bridgeSecretRefused(evil), true);
+  const other = "wss://free-fn.example/?token=x";
+  assert.equal(lib.bridgeSecretRefused(other), true);
   assert.equal(lib.bridgeSecretRefused("ws://127.0.0.1:9199"), false);
-  lib.trustChosenBridgeUrl(evil);
-  assert.equal(lib.bridgeSecretRefused(evil), false);
+  confirmedAddresses.confirm("bridge", other);
+  lib.trustChosenBridgeUrl(other);
+  assert.equal(lib.bridgeSecretRefused(other), false);
 });
 
 test("pairing card: hidden off https, where an advertised bridge is never used", () => {
@@ -258,4 +288,14 @@ test("a bridge that wants a proof is dialled only on the port inside its signed 
   assert.equal(at("&proof=1"), null);
   assert.equal(at("&proof=1&local=9199%40evil.example"), null);
   assert.equal(at(""), "ws://127.0.0.1:6666/?token=k");
+});
+
+test("the app must open the page paired only on another computer's https page without a good code", () => {
+  const remote = { protocol: "https:", hostname: "abc123-8188.proxy.runpod.net" };
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: false }), true);
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: true, refusal: "bad_sig" }), true);
+  assert.equal(pageNeedsPairing({ ...remote, hasKey: true, refusal: null }), false);
+  for (const hostname of ["127.0.0.1", "localhost", "[::1]"]) {
+    for (const protocol of ["http:", "https:"]) assert.equal(pageNeedsPairing({ protocol, hostname, hasKey: false }), false);
+  }
 });

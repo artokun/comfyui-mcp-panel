@@ -15,6 +15,7 @@ Run (needs aiohttp, i.e. ComfyUI's interpreter):
 """
 
 import os
+import re
 import sys
 import unittest
 
@@ -82,7 +83,7 @@ def _build_app():
     app.router.add_get("/api/v1/models", mock_models)
 
     async def mock_cdn(request):
-        return web.Response(body=request.path.encode(), content_type="image/jpeg")
+        return web.Response(body=b"\xff\xd8\xff" + request.path.encode(), content_type="image/jpeg")
 
     app.router.add_get("/cdn/acct/{tail:.*}", mock_cdn)
     return app
@@ -192,6 +193,8 @@ class ApiPassthrough(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["source"], cp._PROXY_SOURCE)
         self.assertIs(body["retryable"], True)
         self.assertIn("could not reach CivitAI", body["error"])
+        # Which address was tried goes to ComfyUI's log, not to the caller.
+        self.assertNotIn("127.0.0.1", body["error"])
 
     # --- where redaction lives, pinned on purpose ----------------------------
 
@@ -256,7 +259,7 @@ class MediaRoute(unittest.IsolatedAsyncioTestCase):
                 params={"uuid": "u-1", "transform": "width=450", "ext": "jpeg"},
             )
             self.assertEqual(resp.status, 200)
-            self.assertEqual(await resp.text(), "/cdn/acct/u-1/width=450/x.jpeg")
+            self.assertEqual(await resp.read(), b"\xff\xd8\xff/cdn/acct/u-1/width=450/x.jpeg")
         finally:
             cp._CDN_BASE = orig
             await client.close()
@@ -291,6 +294,24 @@ class BrowserHeaderFilter(unittest.TestCase):
                     "https://auth.civitai.com/api/auth/oauth/token",
                     "https://civitai.red:9999/api/v1/images", "https://civitai.red/"):
             self.assertFalse(cp._host_ok(url), url)
+
+    def test_only_what_the_panel_asks_for_is_proxied(self):
+        for path in ("v1/models/12", "v1/models?limit=1", "v1/creators?query=a",
+                     "trpc/leaderboard.getLeaderboard?input=%7B%7D", "trpc/reaction.toggle"):
+            self.assertTrue(cp._host_ok("https://civitai.red/api/" + path), path)
+        for path in ("", "v1/me", "v1/models/", "v1/models/12/x", "v1/models/a",
+                     "v1/models/../me", "v1/models/%2e%2e/me", "v1/images/../me", "trpc/user.getSettings",
+                     "trpc/image.getInfinite,user.getSettings", "download/models/1"):
+            self.assertFalse(cp._host_ok("https://civitai.red/api/" + path), path)
+
+    def test_every_address_in_the_civitai_view_is_allowed(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(root, "web", "js", "cmcp-civitai.js"), encoding="utf-8") as handle:
+            found = set(re.findall(r"\$\{API\}(/[A-Za-z0-9_./-]+)", handle.read()))
+        self.assertGreater(len(found), 8)
+        for path in found:
+            path += "1" if path.endswith("/") else ""
+            self.assertTrue(cp._host_ok("https://civitai.red/api" + path), path)
 
 
 class SearchWithSession(unittest.IsolatedAsyncioTestCase):

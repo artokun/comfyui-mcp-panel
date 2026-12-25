@@ -73,6 +73,7 @@ const pinTurnOwnerSrc = extractOnce(
   /\n {2}function pinTurnOwnerAtDispatch\(\) \{[\s\S]*?\n {2}\}/,
   "pinTurnOwnerAtDispatch",
 );
+const isOwnThreadSrc = extractOnce(/\n {2}function isOwnThread\(t\) \{[\s\S]*?\n {2}\}/, "isOwnThread");
 const recordSrc = extractOnce(/\n {2}function record\(entry\) \{[\s\S]*?\n {2}\}/, "record");
 const onSaySrc = extractOnce(/\n {4}onSay\(text, meta\) \{[\s\S]*?\n {4}\},/, "onSay");
 const onStreamSrc = extractOnce(/\n {4}onStream\(msg\) \{[\s\S]*?\n {4}\},/, "onStream");
@@ -142,6 +143,7 @@ function buildRecorder() {
     let modelCatalog = [];
     const prefs = { model: "sonnet-test", effort: "medium" };
 
+    ${isOwnThreadSrc}
     ${turnOutputFencedSrc}
     ${pinTurnOwnerSrc}
     ${recordSrc}

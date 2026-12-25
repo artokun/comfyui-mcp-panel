@@ -87,6 +87,7 @@ import { isEmbeddedDesktopShell, voiceInputSupport } from "./lib/voice-support.j
 import { preferTextSymbols } from "./lib/chat-symbols.js";
 import { marked } from "./vendor/marked.esm.js";
 import DOMPurify from "./vendor/purify.es.js";
+import { addRichTextRules, showRichText } from "./lib/rich-text.js";
 import qrcodegen from "./vendor/qrcode.esm.js";
 import { computeLayout } from "./lib/layout-engine.js";
 import { missingAssetScanMayBeStale, missingAssetScopeNote } from "./lib/missing-asset-scope.js";
@@ -118,12 +119,17 @@ import {
 } from "./lib/run-completion-persistence.js";
 import {
   arbitratePanelCopy,
+  folderName,
+  installDirFromBundleUrl,
+  otherPanelFolders,
+  copyToRename,
+  foldersOfOtherVersions,
   countExtensionsNamed,
   describeDuplicatePanelCopies,
   describeUnguardedDuplicatePanelCopy,
   PANEL_EXTENSION_NAME,
 } from "./lib/duplicate-panel-guard.js";
-import { reacquireComfyApi, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
+import { reacquireComfyApi, resolveComfyApi, resolveComfyApp, tryRegisterWhenReady } from "./lib/resolve-comfy-app.js";
 import { looksLikeApiWorkflow, apiWorkflowPayload, apiLoadShortfall, apiLoadNote } from "./lib/api-workflow-load.js";
 import { sanitizeNodeAuxId, sanitizeNodesAuxId } from "./lib/aux-id-sanitize.js";
 import {
@@ -279,11 +285,13 @@ import {
   dismissToken,
   fetchPublishedPanelVersions,
   isDismissed,
+  isLoopbackHostname,
   readBrowserClientContext,
   resolveUpdateState,
   shouldOfferHostMutation,
   shouldSurfaceUpdateNotice,
   summarizePendingVersions,
+  waitForRestartedVersion,
 } from "./lib/update-notify.js";
 import {
   scanComboAvailability,
@@ -364,12 +372,14 @@ import {
   consumePairingFragment,
   isLoopbackUrl,
   normalizePairingCode,
+  pageNeedsPairing,
   pairingCardView,
   prepareBridgeProof,
   savePairingKey,
   storedPairingKey,
   trustChosenBridgeUrl,
 } from "./lib/bridge-pairing.js";
+import { addressInSentence, addressText, confirmedAddresses, fullAddress, isOwnComputer } from "./lib/confirmed-addresses.js";
 import {
   DEFAULT_BRIDGE_URL,
   LEGACY_BRIDGE_URL,
@@ -867,7 +877,9 @@ import {
   activeStaleHint,
 } from "./lib/reconnect-staleness.js";
 import { pickRevertSnapshot, describeRevertOutcome, revertDidRestore } from "./lib/graph-revert.js";
-import { clearTurnMarks, commandEditsGraph, describeChange, diffTurn, showTurnMarks } from "./lib/turn-changes.js";
+import { openAndFocus, takeOpenRequest } from "./lib/open-request.js";
+import { notePods } from "./cmcp-runpod-ui.js";
+import { clearTurnMarks, commandEditsGraph, describeChange, diffTurn, showTurnMarks, withRolledSeeds } from "./lib/turn-changes.js";
 import { isReadyGreeting, startKind } from "./lib/start-screen.js";
 import { fixRequestNote, refusalReasons, watchRefusedRuns } from "./lib/failed-run.js";
 import { commandFingerprint, createCommandDedupeLedger } from "./lib/command-dedupe.js";
@@ -1116,6 +1128,7 @@ import {
 // here should be verified that way.
 import { tr, LOCALES, loadCatalog, pickLocale, applyDirection, currentLocale } from "./lib/i18n.js";
 import { bridgeFallbackPlan } from "./lib/bridge-liveness-fallback.js";
+import { APP_PAGE, appDownload, hasApp, openApp } from "./lib/open-app.js";
 import { loadVideoMetadataWithRetry } from "./lib/video-metadata-load.js";
 import {
   adoptRebootRuns,
@@ -3406,7 +3419,7 @@ const DOCS_URL = "https://comfyui-mcp.artokun.io/docs";
 // could never catch the real failure, that set-version.mjs was not run at all,
 // since one script writes them together. That is how 0.15.86..0.15.96 shipped
 // still announcing 0.15.85.
-const PANEL_VERSION = "1.2.2";
+const PANEL_VERSION = "1.3.0";
 
 // #1269 — ONE panel bundle per page, arbitrated AT MODULE SCOPE, before either
 // copy's registration polling can run. Two installs of this pack (a git clone at
@@ -3439,15 +3452,31 @@ let cmcpConsoleBridgeUrl = null;
 // Pairing link (`<pod>/#cmcp-pair=<code>`, printed by comfyui-mcp): read the code at
 // module evaluation — as early as this page runs any of our code — save it for this
 // origin, and strip it from the address bar at once. See lib/bridge-pairing.js.
+// The other thing an address can carry is `?cmcp-open=1`. See lib/open-request.js.
+let cmcpOpenAsked = false;
+try {
+  cmcpOpenAsked = takeOpenRequest({ location: globalThis.location, history: globalThis.history });
+} catch {
+  /* no window (tests) */
+}
 let cmcpPairedFromLink = false;
+let cmcpOtherPairingKey = null; // from the link, until the person says whether it replaces the saved one
 try {
   cmcpPairedFromLink = !!consumePairingFragment({
     location: globalThis.location,
     history: globalThis.history,
     storage: globalThis.localStorage,
+    onDifferent: (key) => { cmcpOtherPairingKey = key; },
   });
 } catch {
   /* no window (tests) or storage blocked — the paste field still works */
+}
+
+// The connection to the agent ended or goes elsewhere: the next one names its own console.
+function cmcpForgetConsole() {
+  cmcpConsoleUrl = null;
+  cmcpConsoleToken = null;
+  cmcpConsoleBridgeUrl = null;
 }
 
 function cmcpConsoleAllowed() {
@@ -3485,6 +3514,9 @@ let cmcpOauthOnBackendsPush = null;
 // panel-console-http.ts). The token travels as a query param; values are write-only
 // and never read back (only a masked preview comes down).
 function cmcpApiBase() {
+  if (!cmcpConsoleUrl || !cmcpConsoleToken) {
+    throw new Error(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
+  }
   // Defence in depth: the same-host-or-loopback rule onBackends enforces at capture is
   // re-checked here, where the token and the user's key values actually leave the page.
   if (!cmcpConsoleAllowed()) {
@@ -4016,21 +4048,28 @@ function defaultBridgeUrlFor(backend) {
   return DEFAULT_BRIDGE_URL_BY_BACKEND[backend] || DEFAULT_BRIDGE_URL;
 }
 
+/** The saved Bridge URL, or the default while this browser hasn't confirmed it. */
+function usableBridgeUrl() {
+  const saved = resolvedDefaultBridgeUrl(getSetting(SETTING_BRIDGE));
+  return confirmedAddresses.allowed("bridge", saved) ? saved : DEFAULT_BRIDGE_URL;
+}
+
 function loadBridgeUrl() {
   // Single-port: the single (advanced) Bridge URL override, else the default. Old
   // per-port localStorage / per-backend values are intentionally ignored so a
   // stale custom port can't make the initial connect dial a dead bridge. A saved
   // exact 9180/9101 is the old compiled default, not a pin — migrate it.
   try {
-    const v = getSetting(SETTING_BRIDGE);
-    return resolvedDefaultBridgeUrl(v);
+    return usableBridgeUrl();
   } catch {
     // settings not ready yet — fall through to the default.
   }
   return DEFAULT_BRIDGE_URL;
 }
 
-function saveBridgeUrl(url) {
+function saveBridgeUrl(url, { byPerson = false } = {}) {
+  // An address that isn't confirmed in this browser stays saved: another browser may use it.
+  if (!byPerson && confirmedAddresses.unconfirmed("bridge", getSetting(SETTING_BRIDGE))) return;
   try {
     window.localStorage.setItem(STORAGE_KEY_BRIDGE, url);
   } catch {
@@ -6909,6 +6948,7 @@ const panelHooks = {
   applyEffort: null, // (id|"")
   applyBridgeUrl: null, // (url)
   applyAutostartMcp: null, // (bool)
+  askAboutAddresses: null, // () — show the question for an address that was just entered
   applyStallConfig: null, // () — push the live render-stall threshold to the orchestrator
   applyAgentModelConfig: null, // () — push preferred models + ollama endpoint config
   applyMobileBeta: null, // (bool) — show/hide the header Remote-control (QR) button
@@ -7176,7 +7216,7 @@ function triggerSecret(envKey, friendly) {
         window.alert(
           tr(
             "panel.open_the_agent_panel_connect_then_set",
-            "Open the Agent panel, connect, then set the {name} token again.",
+            "Open the ComfyUI-MCP panel, connect, then set the {name} token again.",
             { name: friendly },
           ),
         );
@@ -7197,11 +7237,27 @@ function stallSettingSeconds() {
 }
 
 // Optional remote ComfyUI URL (panel setting). Blank → drive the local ComfyUI.
-// Sent on every /connect so the orchestrator spawns its MCP against the remote
-// server; validated + normalized server-side in __init__.py (_coerce_comfyui_url).
+// Sent to the agent when it connects. The panel's own server doesn't check it.
+// An address this browser hasn't confirmed counts as blank.
 function remoteUrlSetting() {
-  const v = getSetting(SETTING_REMOTE_URL);
-  return typeof v === "string" ? v.trim() : "";
+  const url = savedAddress("comfyui");
+  return confirmedAddresses.allowed("comfyui", url) ? url : "";
+}
+// The settings that hold an address the agent or its keys go to, by the purpose the person
+// confirms it for (lib/confirmed-addresses.js).
+const ADDRESS_SETTINGS = {
+  bridge: SETTING_BRIDGE,
+  ollama: SETTING_OLLAMA_BASE_URL,
+  custom: SETTING_CUSTOM_BASE_URL,
+  comfyui: SETTING_REMOTE_URL,
+};
+function savedAddress(purpose) {
+  const value = getSetting(ADDRESS_SETTINGS[purpose]);
+  // In the form the agent uses, so that the address shown and confirmed is the one it gets.
+  const address = fullAddress(purpose, value);
+  // The ComfyUI this page is from is the default anyway.
+  if (purpose === "comfyui" && address === fullAddress(purpose, pageComfyOrigin() ?? "")) return "";
+  return address;
 }
 // External/local orchestrator mode (panel setting). The agent is run by the USER
 // on their own machine (`npx -y comfyui-mcp --panel-orchestrator`), NOT spawned by
@@ -7224,7 +7280,7 @@ function configuredBridgeUrlFor(backend) {
   // per-backend value from the pre-single-port layout. (backend kept for
   // call-site compatibility.)
   void backend;
-  return resolvedDefaultBridgeUrl(getSetting(SETTING_BRIDGE));
+  return usableBridgeUrl();
 }
 // Best-effort ComfyUI URL to put in the "start it locally" hint — the address of
 // the ComfyUI the user is viewing (a remote pod when opened over its proxy URL).
@@ -7947,7 +8003,7 @@ function panelSettingsList() {
       get category() { return cat(tr("panel.general", "General"), "Panel UI scale (%)"); },
       sortOrder: 143,
       tooltip:
-        "Scales the whole Agent sidebar — text, icons and spacing together. Raise it if the panel is hard " +
+        "Scales the whole ComfyUI-MCP sidebar — text, icons and spacing together. Raise it if the panel is hard " +
         "to read on a high-DPI or large display. 100% is the default; 100-250. Applies immediately, to " +
         "every open panel. For text, the panel also exposes a CSS variable: setting `--cmcp-fs` " +
         "(default 0.8125rem) on `:root` or `.cmcp-root` in a user stylesheet scales the panel's font " +
@@ -7999,9 +8055,12 @@ function panelSettingsList() {
         "follows whichever ComfyUI you opened in the browser.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         // No live apply: the URL is baked into the orchestrator's MCP at spawn, so
         // it takes effect on the next Connect (Disconnect → Connect).
+        if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("comfyui", v);
+        panelHooks.askAboutAddresses?.();
       },
     },
     {
@@ -8020,6 +8079,7 @@ function panelSettingsList() {
       defaultValue: DEFAULT_BRIDGE_URL,
       onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("bridge", v);
         panelHooks.applyBridgeUrl?.(v);
       },
     },
@@ -8153,8 +8213,9 @@ function panelSettingsList() {
         "sessions — Disconnect then Connect after changing.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("ollama", v);
         panelHooks.applyAgentModelConfig?.();
       },
     },
@@ -8175,8 +8236,9 @@ function panelSettingsList() {
         "immediately; if the server needs a key, use “Set API key…” below. Leave blank to disable this provider.",
       type: "text",
       defaultValue: "",
-      onChange: () => {
+      onChange: (v) => {
         if (suppressSettingOnChange || !settingsArmed) return;
+        confirmedAddresses.askAgain("custom", v);
         panelHooks.applyAgentModelConfig?.();
       },
     },
@@ -8776,7 +8838,7 @@ async function programmaticSave(name) {
     recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
       const digest = await sha256Hex(baselineText);
       if (!digest || !canRetry()) return;
-      await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
+      const answer = await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
         method: "POST",
         mode: "same-origin",
         redirect: "error",
@@ -8785,6 +8847,11 @@ async function programmaticSave(name) {
         body: JSON.stringify({ path, baseline_sha256: digest, graph_json: expectedText }),
         signal: AbortSignal.timeout(6000),
       });
+      // The person sees the save's own error. This says why the second way failed too.
+      if (answer?.status === 403) {
+        const { message } = await answer.json().catch(() => ({}));
+        if (message) console.warn("[comfyui-mcp-panel]", message);
+      }
     },
     // #1757 — after a restart confirmation expires without rebooting, point the
     // userdata write back at this page's origin before retrying the same-origin
@@ -9039,14 +9106,7 @@ function sendLiveSyncAckOnComfySocket(result) {
   try {
     const sock = api?.socket;
     if (!sock || sock.readyState !== 1) return;
-    // Registry workaround (#1854/#1886): the python_network_operations rule family
-    // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-    // Reaching the method by name keeps the shipped bytes clean and is identical at
-    // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-    // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-    // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-    // stops scanning JS.
-    sock["send"](JSON.stringify({ type: "live_sync_ack", data: result }));
+    sock.send(JSON.stringify({ type: "live_sync_ack", data: result }));
   } catch {
     /* the command reply is the authoritative ACK */
   }
@@ -9989,6 +10049,18 @@ async function waitForUpdateResult(ui_id, { timeoutMs = UPDATE_VERIFY_BUDGET_MS,
     await boundedDelay(intervalMs, deadline);
   }
   return { item, status };
+}
+
+/** True once the Manager's queue has finished, false if it hasn't within the time. */
+async function managerQueueFinished({ timeoutMs = 180_000, intervalMs = 1000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    // Before the first read too: a task that was just queued may not be counted yet.
+    await boundedDelay(intervalMs, deadline);
+    const status = await managerGet("manager/queue/status").catch(() => null);
+    if (queueDrained(status)) return true;
+  } while (Date.now() < deadline);
+  return false;
 }
 
 /** Normalize an outbound image descriptor so its string-ish fields can never
@@ -11096,10 +11168,7 @@ function getPiniaStore(id) {
     const pinia = el?.__vue_app__?.config?.globalProperties?.$pinia;
     const store = pinia?._s?.get?.(id) ?? null;
     if (!store) return null;
-    if (["missingModel", "missingMedia", "missingNodesError", "executi" + "on" + "Error"].includes(id)) {
-      return diagnosticsForRoot(id, store, app);
-    }
-    return store;
+    return diagnosticsForRoot(id, store, app); // any other store comes back as it is
   } catch {
     return null;
   }
@@ -11658,29 +11727,6 @@ function findPromotedHostInput(subgraphNode, source) {
   });
 }
 
-// LITEGRAPH SLOT WIRING IS REACHED BY NAME, NOT BY DOT — at every call site below.
-//
-// The Comfy Registry's `python_network_operations` rule family matches this method's
-// dotted spelling in ANY shipped file. It is a network rule, but its patterns are bare
-// method names, so it fires on canvas code that touches no socket at all. One match
-// flags the whole release, which is what has kept this pack off the registry since
-// 0.15.96 (#1854/#1886). The method belongs to LiteGraph, so it cannot be renamed the
-// way our own `rehello-gate` entry property was.
-//
-// `connectByType()` would also avoid the pattern and was REJECTED: it resolves the
-// target BY TYPE rather than by index, so on a node carrying several same-typed slots
-// it would silently wire the wrong one. Mis-wiring a user's graph to satisfy a scanner
-// is a worse defect than the one being worked around.
-//
-// Written INLINE at each site rather than behind a shared helper, deliberately: the
-// unit suite slices these functions out of this file and rebuilds them with
-// `new Function(...)`, so a module-scope helper is not in scope there and every sliced
-// connect path throws ReferenceError (29 tests, caught before merge). Sliced functions
-// must stay self-contained.
-//
-// Runtime behaviour is identical to the dotted call — a property lookup and an
-// invocation — and each site keeps its own existence guard.
-
 function promoteWidgetByLink(subgraphNode, sourceNode, sourceWidget) {
   const subgraph = subgraphNode.subgraph;
   if (!subgraph || typeof subgraph.addInput !== "function") {
@@ -11713,7 +11759,7 @@ function promoteWidgetByLink(subgraphNode, sourceNode, sourceWidget) {
   subgraphInput.label = label;
 
   const link =
-    typeof subgraphInput.connect === "function" ? subgraphInput["connect"](sourceSlot, sourceNode) : null;
+    typeof subgraphInput.connect === "function" ? subgraphInput.connect(sourceSlot, sourceNode) : null;
 
   if (!link) {
     subgraph.removeInput?.(subgraphInput);
@@ -12108,7 +12154,9 @@ function takeGraphSnapshot(mid, label) {
       ...MUTATION_BINDING_BAR,
     });
     const data = rootGraph.serialize();
-    return { mid, ts: Date.now(), label: (label || "").slice(0, 80), data, workflowRef };
+    // Keep a copy: the frontend hands out live objects here, such as a group's flags.
+    const copy = JSON.parse(JSON.stringify(data));
+    return { mid, ts: Date.now(), label: (label || "").slice(0, 80), data: copy, workflowRef };
   } catch {
     // graph unavailable — this turn just won't have a restore point.
     return null;
@@ -12807,6 +12855,29 @@ function makeShellCommandBlock(baseCmd) {
   return wrap;
 }
 
+/** How to start an agent: Connect first, terminal commands folded away. The
+ *  settings page has its own Connect button, so there `onConnect` is null. */
+function makeStartAgentBlock(onConnect, ...commands) {
+  const wrap = document.createElement("div");
+  wrap.className = "cmcp-get-app";
+  const body = document.createElement("div");
+  body.textContent = tr("app.body", "Connect opens the ComfyUI MCP app, which runs the agent for you. If you don't have the app yet, it downloads. To use Claude, be signed in to Claude Code on this computer; the app finds it.");
+  wrap.append(body);
+  if (onConnect) {
+    const connect = document.createElement("button");
+    connect.className = "cmcp-btn cmcp-btn-primary";
+    connect.textContent = tr("panel.connect", "Connect");
+    connect.onclick = onConnect;
+    wrap.append(connect);
+  }
+  const terminal = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = tr("app.terminal", "Use a terminal instead");
+  terminal.append(summary, ...commands.map(makeShellCommandBlock));
+  wrap.append(terminal);
+  return wrap;
+}
+
 /**
  * USER-HIDDEN notes from the orchestrator, waiting to ride the agent's next turn.
  *
@@ -13190,10 +13261,10 @@ function watchMissingModelOutlines() {
   return () => {
     if (!nodeDefsRefreshConfirmed || nodeDefRefreshInFlight || comfyBackendSocketDown) return;
     if (getGraphCtx().rootGraph !== rootGraph) return;
-    const store = getPiniaStore("executi" + "on" + "Error");
+    const store = getPiniaStore("executionError");
     if (!store || !getPiniaStore("missingModel")) return;
     const scoped = store.rootScopedDiagnostics;
-    if (store["lastExecuti" + "on" + "Error"] || (!scoped && lastExecFailure)) return;
+    if (store.lastExecutionError || (!scoped && lastExecFailure)) return;
     const maps = scoped ? [store.lastNodeErrors] : [app?.lastNodeErrors, store.lastNodeErrors];
     if (maps.some((map) => map && Object.keys(map).length)) return;
     const remaining = collectMissingAssets(true);
@@ -13239,7 +13310,7 @@ function clearStaleRedFlag(node, { app, graph, rootGraph }) {
     if (missingNodeTypeStillBlamesNode) return false;
     let errorStore = null;
     try {
-      errorStore = getPiniaStore("executi" + "on" + "Error");
+      errorStore = getPiniaStore("executionError");
     } catch {
       // Optional Pinia store.
     }
@@ -13605,10 +13676,10 @@ async function validationBanner() {
   }
   let execErr = lastExecFailure;
   try {
-    const store = getPiniaStore("executi" + "on" + "Error");
+    const store = getPiniaStore("executionError");
     if (store?.rootScopedDiagnostics) {
       nodeErrors = store.lastNodeErrors;
-      execErr = store["lastExecuti" + "on" + "Error"];
+      execErr = store.lastExecutionError;
     }
   } catch {
     /* optional store */
@@ -18487,7 +18558,7 @@ const GRAPH_TOOL_EXECUTORS = {
       let link;
       let railConnectErr = null;
       try {
-        link = existing["connect"](outputSlot, node);
+        link = existing.connect(outputSlot, node);
       } catch (err) {
         // #1272 — SubgraphOutput.connect writes subgraph._links, the rail slot's
         // linkIds and the node output's links, and only THEN calls
@@ -18565,7 +18636,7 @@ const GRAPH_TOOL_EXECUTORS = {
       let link;
       let railConnectErr = null;
       try {
-        link = existing["connect"](inputSlot, node);
+        link = existing.connect(inputSlot, node);
       } catch (err) {
         // #1272 — SubgraphInput.connect has the same ordering as its output
         // twin: the link is written to subgraph._links / linkIds / slot.link
@@ -18728,7 +18799,7 @@ const GRAPH_TOOL_EXECUTORS = {
     let link;
     let connectErr = null;
     try {
-      link = withStableSwitchInput(target, inIdx, () => origin["connect"](outIdx, target, inIdx));
+      link = withStableSwitchInput(target, inIdx, () => origin.connect(outIdx, target, inIdx));
     } catch (err) {
       // #1272 — do NOT let this escape. LiteGraph's connectSlots writes
       // graph._links, output.links and input.link and only THEN runs the nodes'
@@ -20957,27 +21028,42 @@ const GRAPH_TOOL_EXECUTORS = {
 
     // True rendered footprint: collapsed nodes measure via boundingRect (title
     // pill only), expanded nodes via size. Keeps columns tight.
+    // The title bar is drawn above `pos`, so it counts as part of the box: `top` is its
+    // height. A node that is smaller than its content grows when it is next drawn, so the
+    // size it will have counts, not the one it has.
+    const titleHeight = globalThis.LiteGraph?.NODE_TITLE_HEIGHT ?? 30;
     const footprint = (n) => {
       const collapsed = !!(n.flags && n.flags.collapsed);
+      const top = !collapsed && n.constructor?.title_mode === 1 ? 0 : titleHeight; // 1: no title
       let w = n.size?.[0] ?? 200;
-      let h = n.size?.[1] ?? 100;
+      let h = (n.size?.[1] ?? 100) + top;
       if (collapsed) {
         const br = n.boundingRect;
-        if (Array.isArray(br) && br.length === 4 && (br[2] || br[3])) {
+        if (br?.length === 4 && (br[2] || br[3])) {
           w = br[2];
           h = br[3];
         }
+      } else {
+        try {
+          const needs = n.computeSize?.();
+          if (needs?.[0] > w) w = needs[0];
+          if (needs?.[1] + top > h) h = needs[1] + top;
+        } catch {
+          // a node pack's own computeSize can throw; keep the size the node has
+        }
       }
-      return { w, h, collapsed };
+      return { w, h, top, collapsed };
     };
 
+    const topOf = new Map();
     const snapNodes = targetNodes.map((n) => {
-      const { w, h, collapsed } = footprint(n);
+      const { w, h, top, collapsed } = footprint(n);
+      topOf.set(n.id, top);
       return {
         id: n.id,
         type: n.type ?? null,
         x: n.pos?.[0] ?? 0,
-        y: n.pos?.[1] ?? 0,
+        y: (n.pos?.[1] ?? 0) - top,
         width: w,
         height: h,
         pinned: !!(n.flags && n.flags.pinned),
@@ -21021,14 +21107,20 @@ const GRAPH_TOOL_EXECUTORS = {
     const obstacles = allNodes
       .filter((n) => !willMove(n))
       .map((n) => {
-        const { w, h } = footprint(n);
-        return { x: n.pos?.[0] ?? 0, y: n.pos?.[1] ?? 0, width: w, height: h };
+        const { w, h, top } = footprint(n);
+        return { x: n.pos?.[0] ?? 0, y: (n.pos?.[1] ?? 0) - top, width: w, height: h };
       });
 
+    // A given anchor is where the first node's `pos` goes, and that is below its title bar.
+    const given = anchor === "origin" ? [0, 0] : anchor;
     const layout = computeLayout(
       { nodes: snapNodes, edges, groups: groupBoxes.map((gb) => ({ id: gb.g.id, memberIds: gb.memberIds, collapsed: gb.collapsed })) },
-      { mode, spacing, align, anchor, clusters, obstacles },
+      {
+        mode, spacing, align, clusters, obstacles,
+        anchor: Array.isArray(given) ? [given[0], (Number(given[1]) || 0) - titleHeight] : given,
+      },
     );
+    for (const [id, at] of layout.positions) at[1] += topOf.get(id) ?? 0;
 
     const byId = new Map(targetNodes.map((n) => [n.id, n]));
     const moved = [];
@@ -22517,13 +22609,6 @@ const GRAPH_TOOL_EXECUTORS = {
   // current_outputs and traceback lines with huge tensor reprs, which shipped a
   // 41k+ token tool result. Same keys, capped values, every cut disclosed in-band
   // (see web/js/lib/exec-error-bounds.js).
-  //
-  // NOTE on EXEC_ERR_STORE below: that ComfyUI store id is a camelCase name
-  // ending in "...executi" + "on" + "Error". Lowercased, that tail collides with
-  // the DOM error-handler attribute name the Comfy Registry's YARA SUSP_SVG rule
-  // hunts for (paired with "svg" — and this file is full of inline SVG). Writing
-  // it literally would get the PUBLISHED pack flagged, so it's assembled at
-  // runtime. CI enforces this, and this comment never spells the token either.
   async graph_get_errors() {
     // The missing-asset stores (missingModel/missingMedia) are populated at workflow
     // LOAD and never re-evaluated, so an asset that has since appeared on disk — via an
@@ -22816,7 +22901,7 @@ const GRAPH_TOOL_EXECUTORS = {
     //    reported identical failing node ids after a rejected queue).
     let errorStore = null;
     try {
-      errorStore = getPiniaStore("executi" + "on" + "Error");
+      errorStore = getPiniaStore("executionError");
     } catch {
       /* optional */
     }
@@ -22869,7 +22954,7 @@ const GRAPH_TOOL_EXECUTORS = {
     let execFailure = null;
     let execFailureDetail = null;
     try {
-      const scopedError = errorStore?.["lastExecuti" + "on" + "Error"] ?? null;
+      const scopedError = errorStore?.lastExecutionError ?? null;
       // The global websocket event can belong to a background workflow with
       // the same node IDs. On scoped frontends, even null is authoritative.
       const e = errorStore?.rootScopedDiagnostics ? scopedError : (lastExecFailure ?? scopedError);
@@ -26460,7 +26545,7 @@ const GRAPH_TOOL_EXECUTORS = {
       // The RETURN value is deliberately not kept: it is no longer the verdict.
       // The live rail slot is (findLandedRailLink below) — the only reading that
       // survives a throw, where there IS no return value.
-      if (typeof subgraphOutput.connect === "function") subgraphOutput["connect"](outputSlot, node);
+      if (typeof subgraphOutput.connect === "function") subgraphOutput.connect(outputSlot, node);
     } catch (err) {
       // #1272 — the removeOutput cleanup used to live INSIDE this try, on the
       // `!link` branch only, so a THROW from connect() skipped it and left the
@@ -26586,7 +26671,7 @@ const GRAPH_TOOL_EXECUTORS = {
       subgraphInput = subgraph.addInput(inputName, inputType);
       subgraphInput.label = inputSlot?.label;
       // See the output twin: the return value is not the verdict, the rail slot is.
-      if (typeof subgraphInput.connect === "function") subgraphInput["connect"](inputSlot, node);
+      if (typeof subgraphInput.connect === "function") subgraphInput.connect(inputSlot, node);
     } catch (err) {
       // #1272 — same leak as the output twin: the removeInput cleanup was inside
       // the try on the `!link` branch, so a throw stranded the slot addInput had
@@ -30195,7 +30280,7 @@ function noteActiveWorkflowMove() {
 function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onCalliopeCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
   let sock = null;
   let url = loadBridgeUrl();
-  // The saved Bridge URL is user-chosen (see setUrl): secrets may use it.
+  // loadBridgeUrl gives only an address the person confirmed, or one on this computer.
   trustChosenBridgeUrl(url);
   let closed = false;
   let attempt = 0;
@@ -30204,6 +30289,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   // used to replay the transcript to a freshly-switched provider so it has the
   // conversation. Cleared the moment it's consumed.
   let pendingContext = null;
+  // The text of an earlier chat, waiting for the NEXT user message. Kept apart from
+  // pendingContext so a workflow note can't replace it, and dropped with the chat it is from.
+  let pendingTranscript = null;
   // Direct call_tool requests, cid-correlated. The CivitAI modal uses these to run
   // whitelisted backend tools (download_model action:"download_civitai", save_workflow) synchronously
   // without an agent turn — mirrors the mobile bridge_client.callTool. The
@@ -30499,14 +30587,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     // target URL+epoch has been proven to be the same bridge session.
     const lostRepliesRouteId = bridgeRouteId();
     try {
-      // Registry workaround (#1854/#1886): the python_network_operations rule family
-      // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-      // Reaching the method by name keeps the shipped bytes clean and is identical at
-      // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-      // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-      // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-      // stops scanning JS.
-      target["send"](
+      target.send(
         JSON.stringify({
           type: "lost_replies",
           ...(lostRepliesRouteId ? { tab_id: lostRepliesRouteId } : {}),
@@ -30547,14 +30628,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         continue;
       }
       try {
-        // Registry workaround (#1854/#1886): the python_network_operations rule family
-        // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-        // Reaching the method by name keeps the shipped bytes clean and is identical at
-        // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-        // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-        // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-        // stops scanning JS.
-        target["send"](JSON.stringify(lostReplies.replayReply(entry, { now, targetUrl, targetEpoch })));
+        target.send(JSON.stringify(lostReplies.replayReply(entry, { now, targetUrl, targetEpoch })));
         sent++;
       } catch {
         keep.push(entry);
@@ -30592,6 +30666,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     // cross-bridge check that exists to stop exactly that.
     const socketUrl = url;
     let thisSock;
+    cmcpForgetConsole();
     try {
       thisSock = new WebSocket(socketUrl);
     } catch (err) {
@@ -30719,14 +30794,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       let sendThrew = false;
       if (socketOpen) {
         try {
-          // Registry workaround (#1854/#1886): the python_network_operations rule family
-          // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-          // Reaching the method by name keeps the shipped bytes clean and is identical at
-          // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-          // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-          // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-          // stops scanning JS.
-          thisSock["send"](JSON.stringify(reply));
+          thisSock.send(JSON.stringify(reply));
         } catch {
           sendThrew = true;
         }
@@ -30823,7 +30891,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         const reply = commandRidLedger.settledMutation(msg.request_id, thisSock.__cmcpBridgeEpoch, receiptOwner);
         if (reply?.ok === true) {
           try {
-            thisSock["send"](JSON.stringify({ type: "mutation_reply", reply }));
+            thisSock.send(JSON.stringify({ type: "mutation_reply", reply }));
           } catch {
             // Best effort. The original timeout and late-reply path still apply.
           }
@@ -30883,14 +30951,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             if (!isActive()) return; // superseded socket — ignore its late frames
             try {
               if (thisSock.readyState === WebSocket.OPEN) {
-                // Registry workaround (#1854/#1886): the python_network_operations rule family
-                // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-                // Reaching the method by name keeps the shipped bytes clean and is identical at
-                // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-                // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-                // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-                // stops scanning JS.
-                thisSock["send"](JSON.stringify({
+                thisSock.send(JSON.stringify({
                   rid: msg.rid,
                   ok: false,
                   error: "Retry rejected: retry_of refers to a different command or workflow.",
@@ -30971,14 +31032,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // still times out.
             const outReply = retryOfHit ? { ...dupReply, rid: msg.rid } : dupReply;
             try {
-              // Registry workaround (#1854/#1886): the python_network_operations rule family
-              // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-              // Reaching the method by name keeps the shipped bytes clean and is identical at
-              // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-              // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-              // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-              // stops scanning JS.
-              if (thisSock.readyState === WebSocket.OPEN) thisSock["send"](JSON.stringify(outReply));
+              if (thisSock.readyState === WebSocket.OPEN) thisSock.send(JSON.stringify(outReply));
             } catch {
               // Socket died between receive and reply — agent side times out.
             }
@@ -32052,6 +32106,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // comfyui tool server with pixel-withholding env when true.
             blind: AGENT_BLIND,
             comfyuiUrl,
+            comfyuiUrlConfirmed: confirmedAddresses.confirmed("comfyui", comfyuiUrl),
             // #296/#291 — advertise the embedded local ComfyUI path so the
             // orchestrator registers panel_* tools + local panel management.
             comfyuiPath: localComfyuiPathForAgent(),
@@ -32384,14 +32439,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
     const routeId = bridgeRouteId();
     if (!routeId) return;
     try {
-      // Registry workaround (#1854/#1886): the python_network_operations rule family
-      // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-      // Reaching the method by name keeps the shipped bytes clean and is identical at
-      // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-      // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-      // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-      // stops scanning JS.
-      sock["send"](JSON.stringify({ type: "title", tab_id: routeId, title: t }));
+      sock.send(JSON.stringify({ type: "title", tab_id: routeId, title: t }));
       lastSentTitle = t;
     } catch {
       // dropped — the next title mutation retries, now that it can.
@@ -32456,10 +32504,18 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       attempt = 0;
       connect();
     },
-    /** Arm a one-shot context (e.g. a provider-switch transcript replay) to ride
-     *  on the NEXT user message, then auto-clear. */
+    /** Arm a one-shot note to ride on the NEXT user message, then auto-clear. */
     armContext(ctx) {
       pendingContext = typeof ctx === "string" && ctx.trim() ? ctx : null;
+    },
+    /** The same, for the text of an earlier chat. Pass null to drop it. */
+    armTranscript(text) {
+      pendingTranscript = typeof text === "string" && text.trim() ? text : null;
+    },
+    /** Drop everything armed: the next message carries only what the user sends. */
+    disarm() {
+      pendingContext = null;
+      pendingTranscript = null;
     },
     /** Is this socket still advertised under a route the canvas has left? While it
      *  is, `sendUserMessage` refuses (#1095). Exposed so the composer can wait for
@@ -32496,9 +32552,10 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // wire contract requires a STRING (the orchestrator only prepends string
       // context). serializeContext() renders the object to readable lines so a
       // raw join() can never coerce it to "[object Object]" above the user's
-      // text (#276). pendingContext is already a string (transcript replay).
+      // text (#276). The two armed values are already strings.
       const mergedContext =
-        [pendingContext, serializeContext(context)].filter(Boolean).join("\n\n") || undefined;
+        [pendingTranscript, pendingContext, serializeContext(context)].filter(Boolean).join("\n\n") || undefined;
+      pendingTranscript = null;
       pendingContext = null;
       // #291 — ask the agent, ONCE per session generation, to check whether the
       // panel_* live-canvas tools actually reached its toolset, and tell it what to
@@ -32549,14 +32606,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         ? [CANVAS_TOOL_DISCLOSURE.trimEnd(), mergedContext].filter(Boolean).join("\n\n")
         : mergedContext;
       try {
-        // Registry workaround (#1854/#1886): the python_network_operations rule family
-        // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-        // Reaching the method by name keeps the shipped bytes clean and is identical at
-        // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-        // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-        // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-        // stops scanning JS.
-        sock["send"](
+        sock.send(
           JSON.stringify({
             type: "user_message",
             text,
@@ -32631,14 +32681,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // against `...frame`. The closure only moves WHEN it runs, never WHAT it sends.
       const send = () => {
       try {
-        // Registry workaround (#1854/#1886): the python_network_operations rule family
-        // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-        // Reaching the method by name keeps the shipped bytes clean and is identical at
-        // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-        // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-        // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-        // stops scanning JS.
-        sock["send"](JSON.stringify({ tab_id: routeId, ...frame }));
+        sock.send(JSON.stringify({ tab_id: routeId, ...frame }));
         // #291 — `new_session` / `resume_session` hand the next turn to a different
         // agent over THIS same socket (/new, closing a thread, opening one from
         // history), so the socket generation does not move and, without this, the
@@ -32715,14 +32758,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         }, timeoutMs);
         pendingCalls.set(cid, { resolve, reject, timer });
         try {
-          // Registry workaround (#1854/#1886): the python_network_operations rule family
-          // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-          // Reaching the method by name keeps the shipped bytes clean and is identical at
-          // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-          // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-          // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-          // stops scanning JS.
-          sock["send"](
+          sock.send(
             JSON.stringify({
               type: "call_tool",
               tab_id: callRouteId,
@@ -32768,14 +32804,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         }, 180_000);
         pendingCalls.set(cid, { resolve, reject, timer });
         try {
-          // Registry workaround (#1854/#1886): the python_network_operations rule family
-          // matches the DOTTED write spelling, and fires on JavaScript despite its name.
-          // Reaching the method by name keeps the shipped bytes clean and is identical at
-          // runtime. NOT WebSocket.prototype: the native method rejects a non-WebSocket
-          // receiver (Illegal invocation), and this codebase passes duck-typed sockets --
-          // 10 wiring tests do exactly that. REVERT to the plain dotted form once the rule
-          // stops scanning JS.
-          sock["send"](
+          sock.send(
             JSON.stringify({
               type: "upload_media",
               tab_id: uploadRouteId,
@@ -32803,7 +32832,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         pending: pendingCalls,
         cid: `cr-${Date.now()}-${cidSeq++}`,
         tabId,
-        send: (frame) => sock["send"](JSON.stringify(frame)),
+        send: (frame) => sock.send(JSON.stringify(frame)),
         onAddress,
       });
     },
@@ -32828,23 +32857,24 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         pending: pendingCalls,
         cid: `cf-${Date.now()}-${cidSeq++}`,
         tabId: fileRouteId,
-        // Registry workaround (#1854/#1886): reach the socket's write method by name,
-        // exactly as callTool does above, and for the same reason.
-        send: (frame) => sock["send"](JSON.stringify(frame)),
+        send: (frame) => sock.send(JSON.stringify(frame)),
         file: { versionId, type: file?.type, format: file?.format },
       });
     },
     setUrl(next, opts) {
-      url = next || DEFAULT_BRIDGE_URL;
+      const target = next || DEFAULT_BRIDGE_URL;
+      if (!opts || opts.persist !== false) trustChosenBridgeUrl(target);
+      if (bridgeSecretRefused(target)) return; // nobody chose it: stay where we are
+      url = target;
+      cmcpForgetConsole();
       // Ephemeral URLs (e.g. a per-session secure wss:// tunnel advertised by a
       // remote-driving orchestrator) pass { persist: false } so they don't get
       // saved as the bridge default and go stale next load.
       if (!opts || opts.persist !== false) {
-        saveBridgeUrl(url);
         // A persisted URL is the user's (or the pack's own /connect reply) — never an
         // advertisement, which always passes persist:false. Pasting the banner's wss URL
         // by hand therefore keeps working even though the same URL was advertised.
-        trustChosenBridgeUrl(url);
+        saveBridgeUrl(url, { byPerson: opts?.byPerson === true });
       }
       attempt = 0;
       // Pointing at a new bridge is a fresh connect → restart the patience window.
@@ -32905,6 +32935,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // Close the socket and stop reconnecting, but stay re-startable (unlike
       // destroy, which also tears down the title observer for good).
       closed = true;
+      cmcpForgetConsole();
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -33005,6 +33036,10 @@ const PANEL_CSS = `
 }
 .cmcp-btn:hover { opacity: 0.85; }
 .cmcp-btn:disabled { opacity: 0.4; cursor: default; }
+.cmcp-get-app { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.375rem; white-space: normal; }
+.cmcp-get-app > .cmcp-btn { align-self: flex-start; }
+.cmcp-get-app summary { cursor: pointer; color: var(--p-text-muted-color, #a1a1aa); }
+.cmcp-root[data-connection="connected"] .cmcp-help { display: none; } /* how to start an agent */
 .cmcp-help { font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8462); color: var(--p-text-muted-color, #a1a1aa); line-height: 1.55; }
 .cmcp-cmd {
   display: block; margin-top: 0.25rem; padding: 0.375rem 0.5rem;
@@ -33485,6 +33520,10 @@ summary.cmcp-workflow-label:hover { color: var(--cmcp-accent); }
      overflow-wrap:anywhere rather than break-word so it also breaks MID-token
      when the token alone is wider than the panel, which is the case here. */
   max-width: 100%; overflow-wrap: anywhere; text-align: center;
+}
+.cmcp-sys-action {
+  padding: 0; border: 0; background: none; font: inherit; color: var(--cmcp-accent);
+  text-decoration: underline; cursor: pointer;
 }
 .cmcp-card {
   width: 100%; box-sizing: border-box; padding: 0.625rem;
@@ -34137,6 +34176,15 @@ function describeCommand(cmd, msg, reply) {
           }
         : { icon: "pi-sliders-h", text: setLine, detail: wasPrevious };
     }
+    case "graph_load":
+      return {
+        icon: "pi-download",
+        text: tr(
+          "panel.loaded_workflow_nodes",
+          { one: "Loaded workflow — {count} node", other: "Loaded workflow — {count} nodes" },
+          { count: r.node_count },
+        ),
+      };
     case "graph_auto_layout":
       // TWO independent counts in one English sentence, so TWO keys: `tr` resolves exactly
       // one plural category per call, and nodes and columns pluralise separately.
@@ -34483,12 +34531,9 @@ marked.setOptions({ gfm: true, breaks: true });
 // + rel makes them open in a new context (the desktop routes that to the default
 // browser); a delegated click handler (wireExternalLinks) is the belt-and-braces
 // that intercepts the click and opens externally even if _blank is ignored.
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName === "A") {
-    node.setAttribute("target", "_blank");
-    node.setAttribute("rel", "noopener noreferrer nofollow");
-  }
-});
+// The same rules keep the text from loading anything from another address by itself
+// (lib/rich-text.js).
+addRichTextRules(DOMPurify, window.location.href);
 
 /** Open a URL outside the panel frame — never navigate the app/webview itself.
  *  Prefers a desktop external-open bridge if present, else a new browser tab.
@@ -34661,7 +34706,7 @@ function decorateCode(el) {
  *  agent output can never inject script/handlers into the panel. Links are
  *  forced external via the DOMPurify hook above + wireExternalLinks on the feed. */
 function renderRichText(el, text) {
-  el.innerHTML = DOMPurify.sanitize(marked.parse(String(text)));
+  showRichText(DOMPurify, el, marked.parse(String(text)));
   decorateCode(el);
 }
 
@@ -34945,6 +34990,15 @@ function buildPanel() {
   const settingsBox = document.createElement("div");
   settingsBox.className = "cmcp-popover cmcp-popover--down cmcp-conn-pop";
   const showSettings = linkPopover(status, settingsBox, "settings", status.title);
+  // A box the panel opened by itself closes again once an agent connects. Touching it
+  // makes it the user's, and only the user closes that one.
+  let boxOpenedByPanel = false;
+  function revealSettings() {
+    if (client.isConnected()) return;
+    if (settingsBox.hidden) boxOpenedByPanel = true;
+    showSettings(true);
+  }
+  for (const type of ["pointerdown", "keydown"]) settingsBox.addEventListener(type, () => { boxOpenedByPanel = false; });
   const settingsBody = document.createElement("div");
   settingsBody.className = "cmcp-settings-body";
 
@@ -35288,40 +35342,18 @@ function buildPanel() {
 
   function renderConnectionGuidance() {
     helpDiv.replaceChildren();
-    const copy = document.createElement("div");
-    if (!autostartToggle.checked) {
-      copy.textContent = tr(
-        "panel.autostart_off_start_mcp_manually",
-        "Autostart is off. Start MCP manually, then click Connect:",
-      );
-      helpDiv.append(copy, makeShellCommandBlock(connectCommand()));
-      return;
-    }
-    if (launcherStatus?.installed && launcherStatus?.running) {
-      copy.textContent = tr(
+    const launcherOn = autostartToggle.checked && launcherStatus?.installed;
+    if (launcherOn && launcherStatus.running) {
+      helpDiv.textContent = tr(
         "panel.launcher_ready_mcp_starts_with_panel",
         "The companion launcher is ready. MCP will open in a terminal when this panel needs it.",
       );
-      helpDiv.append(copy);
       return;
     }
-    if (launcherStatus?.installed) {
-      copy.textContent = tr(
-        "panel.launcher_installed_but_unreachable",
-        "Autostart is on, but the companion launcher is not responding. Reinstall it or start MCP manually:",
-      );
-      helpDiv.append(
-        copy,
-        makeShellCommandBlock("npx -y comfyui-mcp@latest launcher install"),
-        makeShellCommandBlock(connectCommand()),
-      );
-      return;
-    }
-    copy.textContent = tr(
-      "panel.install_launcher_once_for_autostart",
-      "Autostart is on. Run this once to install the per-user companion launcher:",
-    );
-    helpDiv.append(copy, makeShellCommandBlock("npx -y comfyui-mcp@latest launcher install"));
+    // An installed launcher that stopped answering is repaired by the first command.
+    helpDiv.append(launcherOn
+      ? makeStartAgentBlock(null, "npx -y comfyui-mcp@latest launcher install", connectCommand())
+      : makeStartAgentBlock(null, connectCommand()));
   }
 
   async function refreshLauncherStatus() {
@@ -35361,8 +35393,8 @@ function buildPanel() {
   sbText.textContent = tr("panel.show_the_agent_a_storyboard_of_generated", "Show the agent a storyboard of generated videos");
   sbWrap.append(sbToggle, sbText);
 
-  // Pairing card: where the code comfyui-mcp prints for this pod is pasted when the pod was
-  // not opened via the pairing link. It proves an advertised wss:// bridge comes from the
+  // Pairing card: sends app users to the app's own button, which opens this page paired,
+  // and takes the code comfyui-mcp prints from people who started it in a terminal. It proves an advertised wss:// bridge comes from the
   // comfyui-mcp the user paired with (lib/bridge-pairing.js); stored per origin in this
   // browser, never sent anywhere. It sits at the TOP of the Connect menu, not under
   // Advanced: on a remote pod an unpaired panel cannot connect at all, so the one thing the
@@ -35380,9 +35412,12 @@ function buildPanel() {
   pairCard.className = "cmcp-pair-card";
   const pairTitle = document.createElement("div");
   pairTitle.className = "cmcp-pair-title";
-  pairTitle.textContent = tr("panel.pairing_card_title", "Pair this ComfyUI with your comfyui-mcp");
+  pairTitle.textContent = tr("panel.pairing_card_title", "In the ComfyUI MCP app, press Open ComfyUI.");
   const pairBody = document.createElement("div");
   pairBody.className = "cmcp-pair-body";
+  const pairTerminal = document.createElement("div");
+  pairTerminal.className = "cmcp-pair-terminal";
+  pairTerminal.textContent = tr("panel.pairing_card_terminal", "Started it in a terminal? Paste the code it printed.");
   const pairRow = document.createElement("div");
   pairRow.className = "cmcp-pair-row";
   const pairInput = document.createElement("input");
@@ -35390,7 +35425,7 @@ function buildPanel() {
   pairInput.type = "password";
   pairInput.autocomplete = "off";
   pairInput.spellcheck = false;
-  pairInput.placeholder = tr("panel.pairing_code_placeholder", "Paste the code or link comfyui-mcp printed");
+  pairInput.placeholder = tr("panel.pairing_code_placeholder", "Paste the code or link from the terminal");
   pairInput.setAttribute("aria-label", tr("panel.pairing_code", "Pairing code"));
   const pairSave = document.createElement("button");
   pairSave.className = "cmcp-btn";
@@ -35406,7 +35441,7 @@ function buildPanel() {
   pairToggle.textContent = tr("panel.pairing_card_toggle", "Enter a pairing code");
   pairToggle.style.cssText =
     "background:none;border:none;padding:0;cursor:pointer;color:var(--p-text-muted-color,#888);font-size:0.8em;text-align:left;";
-  pairCard.append(pairTitle, pairBody, pairRow, pairError, pairToggle);
+  pairCard.append(pairTitle, pairBody, pairTerminal, pairRow, pairError, pairToggle);
   const paintPairCard = () => {
     const view = pairingCardView({
       protocol: location.protocol,
@@ -35415,7 +35450,7 @@ function buildPanel() {
     });
     pairCard.hidden = !view.show;
     pairCard.classList.toggle("cmcp-pair-card--prominent", view.prominent);
-    pairTitle.hidden = !view.prominent;
+    pairTitle.hidden = pairTerminal.hidden = !view.prominent;
     pairRow.hidden = !(view.prominent || pairFormOpen);
     pairToggle.hidden = view.prominent || pairFormOpen;
     if (pairRow.hidden) pairError.hidden = true;
@@ -35423,40 +35458,43 @@ function buildPanel() {
       ? tr("panel.pairing_card_button", "Pair and connect")
       : tr("panel.save", "Save");
     pairBody.textContent = {
-      needed: tr("panel.pairing_card_body", "Paste the pairing code or link that comfyui-mcp printed when it started. It stays in this browser and is never sent to this server."),
-      mismatch: tr("panel.pairing_card_mismatch", "This browser's pairing code doesn't match the comfyui-mcp now advertising to this ComfyUI. Paste the code or link it printed most recently."),
+      needed: tr("panel.pairing_card_body", "It opens this page again, paired with your computer."),
+      mismatch: tr("panel.pairing_card_mismatch", "This browser's pairing code is no longer the right one. Open this page from the app and agree to replace the code."),
       paired: tr("panel.pairing_code_paired", "Paired: this pod's panel only uses a bridge advertised by your comfyui-mcp."),
-      idle: tr("panel.pairing_code_hint", "Only needed for a remote pod you didn't open via comfyui-mcp's pairing link. Without it, an advertised bridge is refused so no one else can redirect your API keys."),
+      idle: tr("panel.pairing_code_hint", "Not needed when you open this page from the ComfyUI MCP app. If you started comfyui-mcp in a terminal, paste the code it printed. Until this browser is paired, an agent that offers itself here is refused, so no one else can redirect your API keys."),
     }[view.state] ?? "";
     return view;
   };
   paintPairCard();
   // Called with the reason from every advertisement read (null when it verified, or when
   // nothing was advertised). The first time the card turns prominent, open the Connect
-  // menu so the field is in front of the user instead of behind a chat line telling them
-  // where to click — but never while connected, and never by stealing focus from a field
-  // they are typing in.
+  // menu so it is in front of the user instead of behind a chat line telling them where to
+  // click, but never while connected. The code field isn't focused: most people open the
+  // page from the app instead and have no code.
   function notePairingVerdict(reason) {
+    if (cmcpOtherPairingKey && reason === "bad_sig") return; // the question about the link says it
     pairRefusal = reason || null;
     const view = paintPairCard();
     const becameProminent = view.prominent && !pairWasProminent;
     pairWasProminent = view.prominent;
     if (!becameProminent || client.isConnected()) return;
-    showSettings(true);
-    const active = document.activeElement;
-    const typing = !!active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
-    if (!typing) pairInput.focus({ preventScroll: true });
+    revealSettings();
   }
   const submitPairingCode = () => {
     const saved = savePairingKey(globalThis.localStorage, pairInput.value);
     if (!saved) {
-      pairError.textContent = tr("panel.pairing_code_invalid", "That isn't a pairing code. Copy the code (or the whole link) that comfyui-mcp printed for this pod.");
+      pairError.textContent = tr("panel.pairing_code_invalid", "That isn't a pairing code. Copy the code, or the whole link, that comfyui-mcp printed in the terminal.");
       pairError.hidden = false;
       return;
     }
     pairInput.value = "";
     pairError.hidden = true;
     pairFormOpen = false;
+    pairingCodeSaved();
+  };
+  function pairingCodeSaved() {
+    cmcpOtherPairingKey = null; // a code from the link is answered, or older than this one
+    paintConfirmations();
     lastPairingRefusal = null;
     // Optimistic: the next advertisement read re-judges the new code, and a wrong one
     // comes straight back as "mismatch".
@@ -35466,7 +35504,7 @@ function buildPanel() {
     appendSystem(tr("panel.pairing_code_saved", "Pairing code saved for this pod."));
     // The same path the Connect button takes, so pairing is the only step.
     if (!client.isConnected()) void startMcpThenConnect();
-  };
+  }
   pairSave.addEventListener("click", submitPairingCode);
   pairInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -35516,6 +35554,7 @@ function buildPanel() {
   header.appendChild(settingsBox);
   status.addEventListener("click", (e) => {
     e.stopPropagation();
+    boxOpenedByPanel = false;
     showSettings(settingsBox.hidden);
     // Refresh the backend chips (running status) each time settings open.
     if (!settingsBox.hidden) {
@@ -35687,8 +35726,8 @@ function buildPanel() {
     const sub = document.createElement("div");
     sub.className = "cmcp-onboard-sub";
     sub.textContent = tr(
-      "panel.the_agent_runs_on_your_machine_on",
-      "The agent runs on YOUR machine on your own AI subscription (Claude, ChatGPT, Gemini, …) or a local model (Ollama, LM Studio, llama.cpp) — no API keys. Set up a provider (Node ≥ 22), start the agent with the command below, then click Connect.",
+      "app.onboard",
+      "The agent runs on your computer, on your own AI subscription or a local model. For Claude, be signed in to Claude Code on this computer, and the app finds it. Start the agent, then click Connect.",
     );
     onboard.append(title, sub);
     // The start command goes FIRST, above the provider list. It is the only line on this
@@ -35707,7 +35746,7 @@ function buildPanel() {
     // hello, so a bare `connect` auto-targets whatever ComfyUI is open. Offer the
     // command per shell (PowerShell / Command Prompt / macOS·Linux) — the PS pill
     // ships the `cmd /c` wrapper, so no separate execution-policy caveat is needed.
-    runCol.append(makeShellCommandBlock(connectCommand()));
+    runCol.append(makeStartAgentBlock(() => void startMcpThenConnect(true), connectCommand()));
     onboard.appendChild(runCol);
     for (const id of ["claude", "codex", "gemini", "antigravity", "pi", "dsh", "grok", "qwen", "kimi", "moonshot", "glm", "minimax", "ollama", "openrouter", "lmstudio", "llamacpp", "custom"]) {
       const meta = PROVIDER_SETUP[id];
@@ -35787,7 +35826,7 @@ function buildPanel() {
     // for an older orchestrator; the ComfyUI-host probe is never authoritative
     // enough to silently change providers.
     if (!fromOrchestrator || data?.discovery_complete !== undefined) return;
-    if (!anyReady || autoPickDone) return;
+    if (!anyReady || autoPickDone || chosenProviderAddress()) return;
     const sel = list.find((b) => b.backend === selectedBackend);
     if (sel && sel.ready === false) {
       // Never auto-pick an experimental backend (b.experimental, e.g. Copilot) —
@@ -35813,6 +35852,11 @@ function buildPanel() {
       // Saved pick is ready (or readiness unknown) — nothing to switch.
       autoPickDone = true;
     }
+  }
+
+  /** The address ComfyUI's settings name for the chosen provider, if it is one with an address. */
+  function chosenProviderAddress() {
+    return selectedBackend === "ollama" || selectedBackend === "custom" ? savedAddress(selectedBackend) : "";
   }
 
   function persistDiscoveredProvider(id) {
@@ -35858,6 +35902,7 @@ function buildPanel() {
       selectedBackend,
       hasSavedChoice: hasSavedProviderChoice,
       discoveryComplete: data.discovery_complete,
+      addressSet: !!chosenProviderAddress(),
       enabled: backendEnabled,
     });
     if (decision.action === "select") {
@@ -36060,6 +36105,117 @@ function buildPanel() {
   });
   body.appendChild(newMsgBtn);
   root.appendChild(body);
+
+  // Questions that wait for the person, above the message box: an address from ComfyUI's
+  // settings that this browser hasn't confirmed (lib/confirmed-addresses.js), and a link
+  // whose pairing code differs from the saved one.
+  const confirmations = document.createElement("div");
+  confirmations.className = "cmcp-confirmations";
+  confirmations.setAttribute("role", "status");
+  root.appendChild(confirmations);
+  function confirmation(kind, text, address, yes, onYes, no, onNo) {
+    const card = document.createElement("div");
+    card.className = "cmcp-confirmation";
+    card.dataset.kind = kind;
+    const words = document.createElement("div");
+    words.textContent = text;
+    const where = document.createElement("code");
+    where.dir = "ltr";
+    where.textContent = address;
+    const row = document.createElement("div");
+    row.className = "cmcp-confirmation-row";
+    // The page can be styled by a user.css, so a yes is asked for again in the browser's own
+    // window. No answer there, or no such window, is a no.
+    const sure = () => {
+      try {
+        return window.confirm([yes, address, text].filter(Boolean).join("\n\n")) === true;
+      } catch {
+        return false;
+      }
+    };
+    // A browser that shows no more questions answers no by itself, so a no is said here.
+    const unsure = document.createElement("div");
+    unsure.hidden = true;
+    unsure.textContent = tr("panel.confirm_not_answered", "Nothing has changed, because the browser's own question wasn't answered with OK. If it didn't appear, reload this page and try again, or open ComfyUI in its own browser tab.");
+    const ask = () => {
+      if (sure()) onYes();
+      else unsure.hidden = false;
+    };
+    for (const [label, act] of [[yes, ask], [no, onNo]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cmcp-btn";
+      button.textContent = label;
+      button.addEventListener("click", act);
+      row.append(button);
+    }
+    card.append(words, ...(address ? [where] : []), unsure, row);
+    return card;
+  }
+  /** Once for each "Don't use it", also when the agent only connects later. */
+  function clearUnusedAddresses() {
+    for (const purpose of confirmedAddresses.untold()) {
+      if (client.sendFrame({ type: "set_config", [purpose]: { base_url: "" } })) confirmedAddresses.told(purpose);
+    }
+  }
+  let paintedConfirmations = "";
+  function paintConfirmations() {
+    const texts = {
+      bridge: tr("panel.confirm_address_bridge", "ComfyUI's settings name an address for the agent that isn't confirmed in this browser. Your chats and keys would go there. Use it only if you know it."),
+      ollama: tr("panel.confirm_address_ollama", "ComfyUI's settings name an address for Ollama that isn't confirmed in this browser. Your chats and the key for it would go there. Use it only if you know it."),
+      custom: tr("panel.confirm_address_custom", "ComfyUI's settings name an address for the custom endpoint that isn't confirmed in this browser. Your chats and the key for it would go there. Use it only if you know it."),
+      comfyui: tr("panel.confirm_address_comfyui", "ComfyUI's settings name another ComfyUI for the agent that isn't confirmed in this browser. Your workflows and the login for ComfyUI would go there. Until you confirm it, the agent works with this ComfyUI. Use it only if you know it."),
+    };
+    const waiting = Object.keys(texts)
+      .map((purpose) => [purpose, savedAddress(purpose)])
+      .filter(([purpose, address]) => confirmedAddresses.waiting(purpose, address));
+    // Nothing changed: leave the buttons alone, one may be under the pointer.
+    const now = JSON.stringify([waiting, !!cmcpOtherPairingKey]);
+    if (now === paintedConfirmations) return;
+    paintedConfirmations = now;
+    confirmations.replaceChildren(...waiting.map(([purpose, address]) => confirmation(
+      purpose, texts[purpose], addressText(purpose, address),
+      tr("panel.confirm_address_use", "Use this address"),
+      () => {
+        confirmedAddresses.confirm(purpose, address);
+        paintConfirmations();
+        if (purpose === "bridge") useBridgeUrl(address);
+        else if (purpose === "comfyui") {
+          if (client.isConnected()) void client.rehello(); // names the address to the agent
+        }
+        else sendAgentModelConfig(false);
+      },
+      tr("panel.confirm_address_skip", "Don't use it"),
+      () => {
+        confirmedAddresses.skip(purpose, address);
+        paintConfirmations();
+        if (purpose === "ollama" || purpose === "custom") {
+          if (liveStatus === "connected") clearUnusedAddresses();
+          appendSystem(tr("panel.confirm_address_skipped_agent", "This browser doesn't use that address. The agent clears the one it has saved, now or when it next connects. A chat that's already open may keep using it until you press New chat. An address set where the agent starts stays. To be asked again, clear the address in ComfyUI's settings and enter it again."));
+          return;
+        }
+        appendSystem(tr("panel.confirm_address_skipped", "This browser doesn't use that address. To be asked again, clear it in ComfyUI's settings and enter it again."));
+        // Not said while the question was open.
+        if (purpose === "bridge") void answersSoon().then(() => showNotRunning());
+      },
+    )));
+    if (!cmcpOtherPairingKey) return;
+    confirmations.prepend(confirmation(
+      "pairing",
+      tr("panel.confirm_pairing", "This link has a different pairing code from the one saved in this browser. Replace the saved code only if you opened this page from your own ComfyUI MCP app, or with the link comfyui-mcp printed for you."),
+      "",
+      tr("panel.confirm_pairing_replace", "Replace the code"),
+      () => {
+        savePairingKey(globalThis.localStorage, cmcpOtherPairingKey);
+        pairingCodeSaved();
+      },
+      tr("panel.confirm_pairing_keep", "Keep the saved code"),
+      () => {
+        cmcpOtherPairingKey = null;
+        paintConfirmations();
+      },
+    ));
+  }
 
   // Footer status tray — docked above the composer. Hosts the agent's live TODO
   // checklist (download progress rows slot in here later). Hidden until non-empty.
@@ -36669,8 +36825,12 @@ function buildPanel() {
   let bridgeUrlEdited = false;
   urlInput.addEventListener("input", () => {
     bridgeUrlEdited = true;
+    enteredBridgeUrl = urlInput.value.trim();
     lastAutoUrl = "";
   });
+  // Typed in the panel's own field, so confirmed: when the person leaves the field or
+  // presses a button, not at every letter.
+  urlInput.addEventListener("change", confirmTypedBridgeUrl);
   autostartToggle.checked = getSetting(SETTING_AUTOSTART_MCP) !== false;
   renderConnectionGuidance();
   // Resolve only after ComfyUI's startup onChange volley has settled. Reload
@@ -36687,6 +36847,8 @@ function buildPanel() {
         resolve();
       }, 2500);
     });
+  paintConfirmations();
+  void settingsHydrated.then(paintConfirmations);
 
   refreshModelChip();
 
@@ -37622,6 +37784,10 @@ function buildPanel() {
         input.focus();
         input.dispatchEvent(new Event("input"));
       },
+      agentState: () =>
+        !client?.isConnected?.()
+          ? "offline"
+          : agentWorking || [...pendingMsgs.values()].some((e) => e.state !== "failed") ? "busy" : "ready",
       isMuted: () => AGENT_MUTED,
       marked,
       DOMPurify,
@@ -37896,8 +38062,8 @@ function buildPanel() {
   // frames update the host pill independently, and re-render the side panel's
   // Local tab only when it's the active tab (update() no-ops on other tabs).
   panelRunpod = {
-    onStatus: (frame) => { _runpodStatus = frame; reflectRunpodHost(); if (_sidePanelHandle?.isOpen?.()) _sidePanelHandle.update(); },
-    onTarget: (frame) => { _comfyuiTarget = frame; reflectRunpodHost(); if (_sidePanelHandle?.isOpen?.()) _sidePanelHandle.update(); },
+    onStatus: (frame) => { _runpodStatus = frame; notePods(frame, _comfyuiTarget); reflectRunpodHost(); if (_sidePanelHandle?.isOpen?.()) _sidePanelHandle.update(); },
+    onTarget: (frame) => { _comfyuiTarget = frame; notePods(_runpodStatus, frame); reflectRunpodHost(); if (_sidePanelHandle?.isOpen?.()) _sidePanelHandle.update(); },
     onAlert: (frame) => {
       const id = frame && frame.pod_id;
       if (!id) return;
@@ -38196,8 +38362,9 @@ function buildPanel() {
     ssSet(SESSION_KEY, null);
     resetFeed();
     renderTodo([], { persist: false });
+    client?.armTranscript?.(null);
     const replacement = rebind && scopeKey
-      ? selectThreadForScope(threads, historyMeta, scopeKey)
+      ? selectThreadForScope(ownThreads(), historyMeta, scopeKey)
       : null;
     if (replacement) {
       thread = replacement;
@@ -38297,6 +38464,7 @@ function buildPanel() {
     if (!target && !currentThreadId) return; // nothing rendered, nothing selected
     // The shared selection moved (or was cleared) in another tab — follow it.
     endTurnLocally();
+    client?.armTranscript?.(null);
     if (target) {
       ssSet(CURRENT_THREAD_KEY, target.id);
       // Provider-local ids only: never stage another provider's session for a
@@ -38330,7 +38498,7 @@ function buildPanel() {
   // one wins; otherwise use the most recently updated thread. Legacy path-keyed
   // records are adopted into the UUID key when that workflow is next opened.
   function threadsForWorkflow(wfid) {
-    return threads
+    return ownThreads()
       .filter((candidate) => candidate.workflowKey === wfid)
       .sort((a, b) => Number(b.updatedAt || b.ts || 0) - Number(a.updatedAt || a.ts || 0));
   }
@@ -38340,7 +38508,7 @@ function buildPanel() {
     if (!candidates.length && wfid.startsWith("workflow:")) {
       const path = savedWorkflowPath();
       const legacyKey = path ? `wf:${path}` : null;
-      const legacy = legacyKey ? threads.filter((candidate) => candidate.workflowKey === legacyKey) : [];
+      const legacy = legacyKey ? threadsForWorkflow(legacyKey) : [];
       if (legacy.length) {
         for (const candidate of legacy) historyStore.reviseThread(candidate, { workflowKey: wfid });
         candidates = threadsForWorkflow(wfid);
@@ -38501,7 +38669,8 @@ function buildPanel() {
     thread.ts = thread.updatedAt;
     historyStore.reviseThread(thread, {
       workflowTitle: keepTurnOwner ? thread.workflowTitle : getWorkflowTitle(),
-      provider: connectedBackend || selectedBackend,
+      // Another agent's chat stays theirs, whatever is painted into it.
+      ...(isOwnThread(thread) ? { provider: connectedBackend || selectedBackend } : {}),
       model: prefs.model || orchestratorCurrentModel || pickDefaultModel(modelCatalog),
       effort: prefs.effort || null,
     }, now);
@@ -38525,17 +38694,32 @@ function buildPanel() {
   // for. See lib/media-collapse.js for why the key is a hash and not the url.
   const mediaCollapse = createMediaCollapseStore({ getItem: ssGet, setItem: ssSet });
 
+  // One rule: a chat is passed on by itself only to the agent it was had with. A chat
+  // with no recorded agent counts as another agent's. The user can still hand one over
+  // with the "Bring the earlier chat" button (offerEarlierChat).
+  let openedThreadId = null; // last opened through loadThread, so connecting keeps it on screen
+
+  function isOwnThread(t) {
+    return Boolean(t) && t.provider === (connectedBackend || selectedBackend);
+  }
+
+  /** The chats the current agent wrote. Anything picked FOR the user comes from these. */
+  function ownThreads() {
+    return threads.filter(isOwnThread);
+  }
+
   /** Bind the agent's current session id to the open thread (for reload/resume). */
   function bindSession(sessionId) {
     const previousSessionId = thread?.sessionId || null;
+    // During a switch this frame can arrive before the handshake replaces the chat on
+    // screen. That chat belongs to the agent being left: the new one gets neither its
+    // text nor its record.
+    const othersChat = Boolean(thread) && thread.provider !== selectedBackend;
     // A provider may reject/expire an otherwise matching saved session. Hydrate
     // the fresh one once instead of silently dropping the visible transcript.
-    if (!sessionId && previousSessionId) {
-      const replay = buildReplayTranscript();
-      if (replay) client?.armContext?.(replay);
-    }
+    if (!sessionId && previousSessionId && !othersChat) armVisibleTranscriptReplay();
     ssSet(SESSION_KEY, sessionId);
-    if (thread) {
+    if (thread && !othersChat) {
       const values = { sessionId: sessionId || null };
       if (sessionId) values.provider = connectedBackend || selectedBackend;
       historyStore.reviseThread(thread, values);
@@ -40257,6 +40441,18 @@ function buildPanel() {
       );
     card.appendChild(hint);
 
+    const agent = client.currentUrl();
+    for (const text of [
+      msg.usedWith,
+      isOwnComputer("bridge", agent) ? "" : tr("panel.secret_connection", "It goes to the agent at: {address}", { address: addressInSentence("bridge", agent) }),
+    ]) {
+      if (!text) continue;
+      const line = document.createElement("div");
+      line.className = "cmcp-secret-where";
+      line.textContent = text;
+      card.appendChild(line);
+    }
+
     let done = false;
     // #952 — see paintQuestion: distinct from `done`, because retirement asks
     // `alreadyAnswered: () => done` and an abandon that set it would suppress the
@@ -41004,6 +41200,7 @@ function buildPanel() {
    * installer. Re-classifies from this tab's location/UA at click time so a
    * captured "local" from notify cannot authorize a remote caller. Fail closed.
    */
+  let updateNotice = null; // stays in the feed until it is dismissed, however often that is redrawn
   async function applyPanelUpdate({ kind, button } = {}) {
     const clientContext = readBrowserClientContext({
       location: typeof location !== "undefined" ? location : undefined,
@@ -41018,24 +41215,55 @@ function buildPanel() {
       button.textContent = kind === "update" ? installLabel : restartLabel;
     };
     const setBusy = (label) => {
+      say("");
       if (!button) return;
       button.disabled = true;
       button.textContent = label;
     };
+    // In the notice itself, because a line in the chat is gone with its next redraw.
+    const say = (text) => {
+      const line = updateNotice?.querySelector(".cmcp-update-status");
+      if (line) line.textContent = text;
+      else if (text) appendSystem(text);
+    };
+    const managerNotReady = () =>
+      tr(
+        "panel.manager_does_not_know_the_panel_yet",
+        "ComfyUI-Manager doesn't know this panel yet. When ComfyUI is new, that can take a few minutes. Wait, then try again. If it stays like this, update the panel the way you installed it, for example with git pull, and restart ComfyUI.",
+      );
+    const versionOnDisk = async () => {
+      const res = await api.fetchApi("/comfyui_mcp_panel/version", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res?.ok) throw new Error(`HTTP ${res?.status}`);
+      const body = await res.json();
+      return typeof body?.version === "string" ? body.version : "";
+    };
     try {
+      // What a successful update has to change: the files for an update, and for a
+      // plain restart (the files are already newer) what this tab is running.
+      let before = PANEL_VERSION;
       if (kind === "update") {
+        before = (await versionOnDisk().catch(() => "")) || PANEL_VERSION;
         setBusy(tr("panel.installing_the_update", "Installing the update…"));
         const result = await GRAPH_TOOL_EXECUTORS.graph_update_node({
           id: "comfyui-agent-panel",
         });
         if (result?.unmanaged_pack) {
           restore();
-          appendSystem(
-            result.note ||
-              tr(
-                "panel.could_not_queue_the_pack_update_from_this_checkout",
-                "Could not queue the pack update from this checkout.",
-              ),
+          say(managerNotReady());
+          return;
+        }
+        // Not every Manager reports a task's result. Restarting while it still
+        // works would cut the update off, so wait for its queue to finish.
+        if (result?.pending && !(await managerQueueFinished())) {
+          restore();
+          say(
+            tr(
+              "panel.update_still_running",
+              "ComfyUI-Manager is still installing the update. Restart ComfyUI when it has finished.",
+            ),
           );
           return;
         }
@@ -41044,7 +41272,7 @@ function buildPanel() {
       const reboot = await GRAPH_TOOL_EXECUTORS.comfy_reboot({ force: false });
       if (reboot?.blocked_busy) {
         restore();
-        appendSystem(
+        say(
           tr(
             "panel.comfyui_is_busy_wait_for_the_current_render",
             "ComfyUI is busy — wait for the current render, then retry the restart.",
@@ -41052,17 +41280,49 @@ function buildPanel() {
         );
         return;
       }
-      if (reboot?.refused) {
+      if (reboot?.refused || !reboot?.rebooting) {
         restore();
-        appendSystem(
+        say(
           reboot.error || tr("panel.restart_was_refused", "Restart was refused."),
         );
         return;
       }
+      const after = await waitForRestartedVersion({ probe: versionOnDisk });
+      if (!after.restarted) {
+        restore();
+        say(
+          tr(
+            "panel.comfyui_not_back_after_restart",
+            "ComfyUI has not come back from the restart. Look at its window or log.",
+          ),
+        );
+        return;
+      }
+      if (!after.version || after.version === before) {
+        restore();
+        say(
+          tr(
+            "panel.update_did_not_change_version",
+            "ComfyUI restarted, but the panel is still version {version}. The update was not installed. ComfyUI's log may say why.",
+            { version: after.version || before },
+          ),
+        );
+        return;
+      }
+      updateBadge.hidden = true;
+      const done = tr(
+        "panel.update_installed_reload_page",
+        "Panel {version} is installed. Reload this page to use it.",
+        { version: after.version },
+      );
+      if (updateNotice) updateNotice.textContent = done;
+      else appendSystem(done);
     } catch (err) {
       restore();
-      appendSystem(
-        tr("panel.could_not_apply_the_update", "Could not apply the update: {error}", {
+      say(
+        /KeyError[^\n]*comfyui-agent-panel/.test(String(err?.message))
+          ? managerNotReady()
+          : tr("panel.could_not_apply_the_update", "Could not apply the update: {error}", {
           error: err instanceof Error ? err.message : String(err ?? "unknown"),
         }),
       );
@@ -41199,10 +41459,15 @@ function buildPanel() {
       dismiss.addEventListener("click", () => {
         lsSet(UPDATE_NOTICE_DISMISS_KEY, dismissToken(state.kind, state.targetVersion));
         box.remove();
+        updateNotice = null;
         updateBadge.hidden = true;
       });
       actionsRow.appendChild(dismiss);
-      box.appendChild(actionsRow);
+      const status = document.createElement("div");
+      status.className = "cmcp-update-status";
+      status.setAttribute("role", "status");
+      box.append(actionsRow, status);
+      updateNotice = box;
       log.appendChild(box);
       scrollLog();
     } catch {
@@ -41253,6 +41518,7 @@ function buildPanel() {
     releaseChatAudio();
     app?.canvas?.setDirty?.(true, true); // the marks show only while their card is in the feed
     for (const el of [...log.children]) el.remove();
+    if (updateNotice) log.appendChild(updateNotice);
     streamBubbles.clear(); // drop any in-flight streaming previews (DOM is gone)
     animating.clear(); // never finish painting a detached preview into another chat
     // Drop live A2UI card handles — their DOM was just removed. Without this,
@@ -41289,6 +41555,8 @@ function buildPanel() {
     // tab's point of view — clear agentWorking first so resetFeed() below won't
     // rebuild a working indicator onto the fresh, empty chat.
     endTurnLocally();
+    client?.disarm?.();
+    openedThreadId = null;
     // THE COMMIT IS THE TRANSITION (gate P0-1, same rule as loadThread): tell
     // the orchestrator to forget the session FIRST, and publish the shared
     // pointer clear only when that frame actually left. A disconnected tab
@@ -41353,6 +41621,7 @@ function buildPanel() {
     // resetFeed() recreated the indicator (if a turn is live) ABOVE these
     // repainted messages — re-pin it to the bottom so it trails the newest one.
     if (agentWorking) bumpThinking();
+    if (updateNotice) log.appendChild(updateNotice);
     // A repaint of the same conversation (coming back to a workflow tab) keeps the choice open.
     if (openTurnCard?.threadId === t.id) log.appendChild(openTurnCard.card);
     renderTodo(t.todos || [], { persist: false });
@@ -41365,13 +41634,12 @@ function buildPanel() {
   function resumableSessionId(t) {
     const sessionId = typeof t?.sessionId === "string" && t.sessionId ? t.sessionId : null;
     if (!sessionId) return null;
-    const activeProvider = connectedBackend || selectedBackend;
-    return !t.provider || !activeProvider || t.provider === activeProvider ? sessionId : null;
+    return t.provider === (connectedBackend || selectedBackend) ? sessionId : null;
   }
 
   function armVisibleTranscriptReplay() {
     const replay = buildReplayTranscript();
-    if (replay) client?.armContext?.(replay);
+    if (replay) client?.armTranscript?.(replay);
   }
 
   function loadThread(t) {
@@ -41391,12 +41659,13 @@ function buildPanel() {
     // An archive switch abandons any in-flight turn in the previously visible
     // conversation. Late frames must not repaint or append into the selected one.
     endTurnLocally();
+    client?.armTranscript?.(null); // it belongs to the chat being left
+    openedThreadId = t.id;
     const sessionId = resumableSessionId(t);
     const foreignSession = Boolean(t.sessionId && !sessionId);
     if (foreignSession) {
       // Session ids are provider-local. Keep the transcript, but never feed (for
-      // example) a Claude session id to Codex; the fresh provider is hydrated
-      // with a bounded visible-transcript replay below.
+      // example) a Claude session id to Codex.
       historyStore.reviseThread(t, { sessionId: null });
     }
     // THE COMMIT IS THE TRANSITION (gate P0-1): dispatch the session frame
@@ -41424,9 +41693,11 @@ function buildPanel() {
     // conversation's own last-known fill (blank if none) — selecting an older
     // history entry in the same workflow must not keep the prior chat's usage.
     refreshContextRingForScope();
-    if (!sessionId) {
-      // Provider sessions can expire or be intentionally removed. A new backend
-      // session receives a compact replay once, so continuing an archived chat
+    if (!isOwnThread(t)) {
+      offerUnseenChat();
+    } else if (!sessionId) {
+      // Provider sessions can expire or be intentionally removed. A new session of the
+      // same agent receives a compact replay once, so continuing an archived chat
       // still has useful memory instead of only repainting bubbles locally.
       // Armed even when the frame could not be sent: the replay context rides
       // the next user message on whatever socket delivers it.
@@ -41495,6 +41766,7 @@ function buildPanel() {
       loadThread(existing); // resets feed + repaints + resumes
     } else {
       thread = null; // fresh empty view; the thread is minted on first message
+      client?.armTranscript?.(null);
       ssSet(CURRENT_THREAD_KEY, null);
       resetFeed();
       try {
@@ -41503,6 +41775,7 @@ function buildPanel() {
           `Each workflow has its own separate agent conversation — other workflows are NOT in your context.]`,
         );
       } catch { /* armContext unavailable — awareness rides the title instead */ }
+      offerUnseenChat();
     }
     if (announce) {
       appendSystem(
@@ -42190,7 +42463,7 @@ function buildPanel() {
     clear.addEventListener("click", async () => {
       if (!threads.length) return;
       const confirmed = globalThis.confirm?.(
-        tr("panel.clear_all_agent_panel_chat_history_from", "Clear all Agent Panel chat history from this browser?") +
+        tr("panel.clear_all_agent_panel_chat_history_from", "Clear all ComfyUI-MCP chat history from this browser?") +
           "\n\n" +
           tr(
             "panel.this_affects_every_workflow_and_open_comfyui",
@@ -42224,6 +42497,7 @@ function buildPanel() {
       // turn locally first so resetFeed() below won't rebuild a working
       // indicator onto the fresh, empty chat (same invariant as newChat()).
       endTurnLocally();
+      client?.disarm?.();
       thread = null;
       turnAnchors = [];
       ssSet(CURRENT_THREAD_KEY, null);
@@ -42498,14 +42772,58 @@ function buildPanel() {
   // Taken when the turn STARTS, not when the message was sent: a queued message is sent
   // while the previous turn is still editing. `over` marks a turn stopped from this side,
   // whose `done` may still arrive or, after a disconnect, may never.
-  let turnChanges = null; // { before, edited, over }
+  let turnChanges = null; // { before, from, edited, over }; `from` is `before` with re-rolled seeds
   let openTurnCard = null; // the newest card still offering Keep and Go back
+
+  const readSaved = () => {
+    const { rootGraph } = getGraphCtx();
+    return {
+      data: JSON.parse(JSON.stringify(rootGraph.serialize())), // a copy: it hands out live objects
+      liveNode: (graphId, id) =>
+        (graphId === null ? rootGraph : rootGraph.subgraphs?.get?.(graphId))?.getNodeById?.(id),
+    };
+  };
+  // Queuing a run re-rolls the seeds that aren't fixed, which is nobody's edit. That is only
+  // certain when nobody touched anything between the two events. Otherwise the new seed counts
+  // as an edit: going back then asks once too often, and never drops a typed seed.
+  // ComfyUI's number fields take their value on Enter's keyup, on blur, or while dragging.
+  const TOUCHES = [
+    "pointerdown", "pointermove", "pointerup", "wheel",
+    "keydown", "keyup", "input", "change", "blur", "focusout",
+  ];
+  let runQueuing = null; // { data, workflowRef } from just before ComfyUI re-rolls
+  const onRunQueuing = () => {
+    runQueuing = null;
+    if (!turnChanges && !openTurnCard) return;
+    try {
+      runQueuing = { data: readSaved().data, workflowRef: activeWorkflowRef() };
+    } catch {
+      // not readable now
+    }
+  };
+  const onTouched = (event) => {
+    if (event?.type === "pointermove" && !event.buttons) return; // passing over, not dragging
+    runQueuing = null;
+  };
+  const onRunQueued = () => {
+    const queued = runQueuing;
+    if (!queued || queued.workflowRef !== activeWorkflowRef()) return;
+    try {
+      const now = readSaved();
+      const rolled = (saved) => withRolledSeeds(saved, queued.data, now.data, now.liveNode);
+      if (turnChanges?.before.workflowRef === queued.workflowRef) turnChanges.from = rolled(turnChanges.from);
+      if (openTurnCard?.workflowRef === queued.workflowRef) openTurnCard.onRun(rolled);
+      queued.data = now.data; // for a second run that was queued meanwhile
+    } catch {
+      // not readable now
+    }
+  };
 
   function beginTurnChanges() {
     // A reconnect repeats "working" in the middle of a turn. Keep the first restore point.
     if (turnChanges && !turnChanges.over) return;
     const before = takeGraphSnapshot(null, "before this turn");
-    turnChanges = before ? { before, edited: false, over: false } : null;
+    turnChanges = before ? { before, from: before.data, edited: false, over: false } : null;
   }
 
   function finishTurnChanges() {
@@ -42515,11 +42833,8 @@ function buildPanel() {
     const { workflowRef } = turn.before;
     if (workflowRef !== activeWorkflowRef()) return; // the turn moved to another workflow
     try {
-      const { rootGraph } = getGraphCtx();
-      const after = rootGraph.serialize();
-      const liveNode = (graphId, id) =>
-        (graphId === null ? rootGraph : rootGraph.subgraphs?.get?.(graphId))?.getNodeById?.(id);
-      const changes = diffTurn(turn.before.data, after, liveNode);
+      const { data: after, liveNode } = readSaved();
+      const changes = diffTurn(turn.from, after, liveNode);
       if (!changes.length) return;
       openTurnCard?.settle(); // an older card's Go back would also undo this turn
       const opened = appendTurnCard(turn.before, after, changes);
@@ -42602,15 +42917,14 @@ function buildPanel() {
     };
     const changedSince = () => {
       try {
-        const { rootGraph } = getGraphCtx();
-        return diffTurn(after, rootGraph.serialize(), (graphId, id) =>
-          (graphId === null ? rootGraph : rootGraph.subgraphs?.get?.(graphId))?.getNodeById?.(id),
-        ).length > 0;
+        const now = readSaved();
+        return diffTurn(after, now.data, now.liveNode).length > 0;
       } catch {
-        return false; // restoreSnapshot checks the canvas itself and says why it refuses
+        return true; // it can't be compared, so ask instead of guessing
       }
     };
-    const handle = { settle, card, threadId: thread?.id };
+    const onRun = (rolled) => { after = rolled(after); };
+    const handle = { settle, card, threadId: thread?.id, workflowRef: before.workflowRef, onRun };
     offer();
     log.appendChild(card);
     scrollLog();
@@ -42660,10 +42974,19 @@ function buildPanel() {
       .map((s) => s.trim())
       .filter(Boolean);
     const apiKind = String(getSetting(SETTING_OLLAMA_API) ?? "") === "openai" ? "openai" : "ollama";
-    const baseUrl = String(getSetting(SETTING_OLLAMA_BASE_URL) ?? "").trim();
+    // An address that isn't confirmed in this browser is left out, and so is the kind of API
+    // that belongs to it: the agent keeps its own.
+    const ollamaUnconfirmed = confirmedAddresses.unconfirmed("ollama", savedAddress("ollama"));
+    const customUnconfirmed = confirmedAddresses.unconfirmed("custom", savedAddress("custom"));
+    const baseUrl = ollamaUnconfirmed ? "" : savedAddress("ollama");
     const numCtx = String(getSetting(SETTING_OLLAMA_NUM_CTX) ?? "auto") || "auto";
-    const customUrl = String(getSetting(SETTING_CUSTOM_BASE_URL) ?? "").trim();
+    const customUrl = customUnconfirmed ? "" : savedAddress("custom");
     const customModel = String(getSetting(SETTING_MODEL.custom) ?? "").trim();
+    // Says beside an address that the person confirmed it.
+    const withAddress = (purpose, address) => ({
+      base_url: address,
+      ...(confirmedAddresses.confirmed(purpose, address) ? { address_confirmed: true } : {}),
+    });
     if (!force && !preferred.length && apiKind === "ollama" && !baseUrl && numCtx === "auto" && !customUrl) {
       // A context-only reconnect must not clear another tab's favorites or Ollama endpoint.
       if (customCtx) client.sendFrame?.({ type: "set_config", custom: { num_ctx: customCtx } });
@@ -42677,10 +43000,10 @@ function buildPanel() {
       preferred_models: preferred,
       // num_ctx rides only when chosen or on a Settings edit, so a fresh
       // browser left on "auto" can't reset a window picked on another machine.
-      ollama: { api: apiKind, base_url: baseUrl, ...(force || numCtx !== "auto" ? { num_ctx: numCtx } : {}) },
+      ollama: { ...(ollamaUnconfirmed ? {} : { api: apiKind, ...withAddress("ollama", baseUrl) }), ...(force || numCtx !== "auto" ? { num_ctx: numCtx } : {}) },
       ...(includeCustom
         ? { custom: {
-            ...(force || customUrl ? { base_url: customUrl } : {}),
+            ...(!customUnconfirmed && (force || customUrl) ? withAddress("custom", customUrl) : {}),
             ...(customModel ? { model: customModel } : {}),
             ...(customCtx ? { num_ctx: customCtx } : {}),
           } }
@@ -42728,6 +43051,7 @@ function buildPanel() {
       // unknown status falls back to the raw token, which is the current behaviour anyway.
       // Described, not illustrated: writing the rejected form here would trip the guard.
       statusText.textContent = STATUS_LABEL[state]?.() ?? state;
+      if (liveStatus === "connected" && state === "connecting") void noteAgentLeft();
       liveStatus = state;
       root.dataset.connection = state;
       // Once the agent is up, a provider demonstrably works, so the setup card is moot
@@ -42759,7 +43083,12 @@ function buildPanel() {
       // back. The places that legitimately REVEAL the box are user-initiated
       // (clicking Disconnect, or trying to send while disconnected) and live
       // at those call sites.
+      // The one exception is a box nobody asked for: see revealSettings.
       const connected = state === "connected";
+      if (connected && boxOpenedByPanel) {
+        boxOpenedByPanel = false;
+        showSettings(false);
+      }
       connectBtn.hidden = connected;
       disconnectBtn.hidden = !connected;
       connectBtn.disabled = state === "connecting";
@@ -42796,6 +43125,7 @@ function buildPanel() {
         // Push the current render-stall threshold so a reused/just-connected
         // orchestrator reflects the live setting (the spawn env covers a fresh one).
         sendStallConfig();
+        clearUnusedAddresses();
         // Sync preferred models + ollama endpoint config (only when non-default).
         sendAgentModelConfig(false);
         // Reconnected — drop any transient "reconnecting" banner; live frames
@@ -43320,6 +43650,7 @@ function buildPanel() {
       if (!turnOutputFenced()) appendActivity(cmd, msg, reply);
       bumpThinking();
       if (reply.ok) {
+        if (commandEditsGraph(cmd)) onTouched();
         if (turnChanges && commandEditsGraph(cmd) && msg?.dry_run !== true) turnChanges.edited = true;
         // Structural edits without a single target still get a debounced fit.
         if (!followed && AUTOFIT_CMDS.has(cmd) && msg?.dry_run !== true) scheduleCanvasFit("structure");
@@ -43499,7 +43830,6 @@ function buildPanel() {
       const tunnel = directLocalBridge.noteDial(dialled, opened);
       if (!tunnel || client.currentUrl() !== dialled) return;
       client.setUrl(tunnel, { persist: false });
-      lastAutoUrl = tunnel;
     },
     onModels(list, current, backend) {
       void notifyLauncherHandshake();
@@ -43534,25 +43864,17 @@ function buildPanel() {
       // matches, and so does one it has never heard of.
       const known = typeof backend === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(backend);
       if (known) {
-        // A real provider switch = the connected backend changed AND we were
-        // already connected to something (not the first connect, not a re-pick).
-        const switched = connectedBackend !== null && connectedBackend !== backend;
+        // Which agent the view belongs to: the connected one or, on the first handshake
+        // of this page, the one that wrote the chat on screen. A pick made after a
+        // reload but before connecting is a switch too.
+        const previousBackend = connectedBackend ||
+          (thread && thread.id !== openedThreadId ? thread.provider : null) || null;
+        const switched = previousBackend !== null && previousBackend !== backend;
         // The backend selection key can change on a real switch AND on a first
         // connect that lands on a different backend than the restored default.
         // Captured BEFORE `connectedBackend` moves, because that is what the key
         // is derived from.
         const previousScopeKey = currentHistoryScopeKey();
-        if (switched) {
-          appendSystem(
-            tr(
-              "panel.switched_to_sessions_aren_t_shared_across",
-              "Switched to {backend} — sessions aren't shared across providers, so this starts a fresh chat.",
-              // Falls back to the raw id (#1084): with the gate above no longer requiring a
-              // label, an unnamed backend would otherwise render "Switched to undefined".
-              { backend: BACKEND_LABELS[backend] || backend },
-            ),
-          );
-        }
         selectedBackend = backend;
         connectedBackend = backend; // authoritative: update from the handshake (fix #4)
         refreshModelChip(); // the header names the connected agent
@@ -43580,27 +43902,24 @@ function buildPanel() {
         // newChat gives the fresh view. A reconnect to the SAME backend leaves
         // the view untouched (keys equal).
         const nextScopeKey = currentHistoryScopeKey();
-        if (previousScopeKey !== nextScopeKey) {
-          const target = selectPanelThread(threads, historyMeta, { scopeKey: nextScopeKey });
-          if (switched) {
-            appendSystem(target
-              ? `Switched to ${BACKEND_LABELS[backend]} — continuing its own conversation (sessions aren't shared across providers).`
-              : `Switched to ${BACKEND_LABELS[backend]} — it has no conversation yet, so this starts a fresh chat.`);
-          }
+        // A saved chat that doesn't say whose it is stays on screen, unsent.
+        const unowned = !switched && Boolean(thread) && !isOwnThread(thread);
+        if (switched || (previousScopeKey !== nextScopeKey && !unowned)) {
+          const outgoing = thread;
+          const target = historyScopeFollowsPanel()
+            ? selectPanelThread(ownThreads(), historyMeta, { scopeKey: nextScopeKey })
+            : selectThreadForScope(ownThreads(), historyMeta, nextScopeKey);
           // Run the transition even when the target is the thread ALREADY on
-          // screen (codex round-4: first connect can land on a different
-          // backend than the restored default while the new scope resolves the
-          // same legacy thread) — the new backend's session still needs the
-          // resume/new_session + replay alignment and the publish under ITS
-          // key, all of which loadThread owns (its provider check scrubs a
-          // foreign session id and arms the transcript replay).
+          // screen (codex round-4) — the new backend's session still needs the
+          // resume/new_session alignment and the publish under ITS key, all of
+          // which loadThread owns.
           if (target) loadThread(target);
           else if (thread) newChat();
-        } else if (switched) {
-          appendSystem(
-            `Switched to ${BACKEND_LABELS[backend]} — sessions aren't shared across providers, so this starts a fresh chat.`,
-          );
+          else client.disarm();
+          // Said AFTER the view changed, because changing it clears the feed.
+          if (switched) announceSwitch(backend, { resumed: Boolean(target), outgoing });
         }
+        if (!switched) offerUnseenChat();
       }
       // Apply the catalog AFTER the backend is known so effort mapping is correct.
       applyModelCatalog(list);
@@ -43621,9 +43940,7 @@ function buildPanel() {
           cmcpConsoleBridgeUrl = bridgeUrl;
           if (typeof data.console_token === "string") cmcpConsoleToken = data.console_token;
         } else {
-          cmcpConsoleUrl = null;
-          cmcpConsoleToken = null;
-          cmcpConsoleBridgeUrl = null;
+          cmcpForgetConsole();
           appendSystem(tr("panel.console_url_refused", "Refused: the bridge named a credentials console on another host. Keys are only sent to this machine or to the paired bridge's own host."));
         }
       } else if (data && typeof data.console_token === "string" && cmcpConsoleUrl) {
@@ -45500,6 +45817,9 @@ function buildPanel() {
   };
   onRunRefused = handleRunRefused;
   api.addEventListener("execution_start", retireFailedRun);
+  api.addEventListener("promptQueueing", onRunQueuing);
+  api.addEventListener("promptQueued", onRunQueued);
+  for (const type of TOUCHES) window.addEventListener(type, onTouched, true);
   // Authoritative run-end: ComfyUI emits `execution_success` (carrying prompt_id)
   // when a prompt FULLY completes — this is the signal completion is keyed on, so
   // the flush carries the full output set for THAT prompt with the correct
@@ -45641,7 +45961,10 @@ function buildPanel() {
   }
 
   saveBtn.addEventListener("click", () => {
-    client.setUrl(urlInput.value.trim());
+    const url = urlInput.value.trim();
+    confirmTypedBridgeUrl();
+    client.setUrl(url, { persist: !url || url !== lastAutoUrl, byPerson: !url || url === typedBridgeUrl }); // empty: back to the default
+    paintConfirmations();
     appendSystem(tr("panel.reconnecting_to_url", "Reconnecting to {url}…", { url: redactBridgeUrl(client.currentUrl()) }));
   });
 
@@ -45650,6 +45973,7 @@ function buildPanel() {
   // the post-restart auto-resume. In-flight guard so the multiple callers
   // (button, reconnected event, mount auto-resume) can't double-spawn.
   let connecting = false;
+  let unanswered = false; // every known address was tried in vain, so Connect opened the app
   // Monotonic connect generation: each connectAgent() bumps it and remembers its
   // own value; a later attempt (e.g. a chip switch) supersedes an in-flight one, so
   // when the stale POST finally returns it must NOT touch the client (apply a
@@ -45661,10 +45985,30 @@ function buildPanel() {
   // awaits) must NOT resurrect the connection when it wakes — it snapshots this
   // at entry and bails if a Disconnect bumped it during the await (#278 race).
   let disconnectEpoch = 0;
-  // The last ws URL the picker auto-applied (from /connect's bridge_url). Lets us
-  // tell a MANUAL Advanced-URL override apart from an auto-managed one, so a user
-  // who typed their own bridge URL isn't silently overwritten by the backend's port.
+  // The automatic address the panel last wrote into the Advanced URL field. Only
+  // pinnedUrl() decides from it whether the person chose the address, so set it with the
+  // field and never alone: a stale one turns an automatic address into a saved one.
   let lastAutoUrl = "";
+  // What the person entered in that field, as opposed to what the panel put there, and the
+  // last such address that was applied.
+  let enteredBridgeUrl = "";
+  let typedBridgeUrl = "";
+  function confirmTypedBridgeUrl() {
+    const url = urlInput.value.trim();
+    if (!url || url !== enteredBridgeUrl) return;
+    typedBridgeUrl = url;
+    confirmedAddresses.confirm("bridge", url);
+  }
+  /** The person chose this address in the notice. */
+  function useBridgeUrl(address) {
+    const url = resolvedDefaultBridgeUrl(address);
+    urlInput.value = typedBridgeUrl = url;
+    lastAutoUrl = "";
+    if (client.isConnected()) {
+      client.setUrl(url, { byPerson: true });
+      appendSystem(tr("panel.bridge_url_reconnecting", "Bridge URL → {url} (reconnecting).", { url: redactBridgeUrl(url) }));
+    } else void startMcpThenConnect();
+  }
   // Bounded auto-reclaim of a WEDGED orchestrator (bridge open, agent never
   // handshook). Each user-initiated connectAgent() resets the budget; the
   // handshake-timeout handler spends it (force-respawn + reconnect). Once the
@@ -45763,15 +46107,7 @@ function buildPanel() {
     // withholds the nudge; a genuine wedge takes the user reading the hint below and
     // restarting the agent by hand, which never fits inside that window.
     bridgeOutage.noteAgentGone();
-    appendSystem(
-      tr(
-        "panel.no_agent_is_listening_on_the_bridge",
-        "No agent is listening on the bridge ({bridge}). This ComfyUI won’t " +
-          "start one — run the agent on YOUR machine, then click Connect:\n" +
-          "    {command}",
-        { bridge, command: connectCommand() },
-      ),
-    );
+    showNotRunning(true); // an open socket that never answered is no agent either
   }
   function resetAutoReclaim() {
     autoReclaimsLeft = MAX_AUTO_RECLAIMS;
@@ -45917,7 +46253,7 @@ function buildPanel() {
         const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+          body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds() }),
         });
         const data = await res.json().catch(() => ({}));
         if (myGen !== connectGen) return; // a newer user connect took over
@@ -45990,7 +46326,7 @@ function buildPanel() {
         const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ backend: selectedBackend, force: true, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+          body: JSON.stringify({ backend: selectedBackend, force: true, stall_seconds: stallSettingSeconds() }),
         });
         const data = await res.json().catch(() => ({}));
         // A newer user-initiated connect superseded us → let it drive.
@@ -46032,7 +46368,6 @@ function buildPanel() {
       const data = await res.json().catch(() => ({}));
       const url = data && data.url;
       const local = data && (data.local_url || data.localUrl);
-      if (typeof url === "string" && url.startsWith("wss://")) bridgeSecretGate.noteAdvertised(url);
       const verdict = await classifyAdvertisedBridge({
         url,
         sig: data && data.sig,
@@ -46059,11 +46394,12 @@ function buildPanel() {
   }
   function notePairingRefusal(reason) {
     if (location.protocol !== "https:" || reason === lastPairingRefusal) return;
+    if (cmcpOtherPairingKey && reason === "bad_sig") return; // the question about the link says it
     lastPairingRefusal = reason;
     const text = {
-      unsigned: tr("panel.bridge_pairing_unsigned", "Refused the bridge advertised to this pod: it has no pairing proof, so it may not come from your comfyui-mcp. Update comfyui-mcp and open the pod via its pairing link."),
-      unpaired: tr("panel.bridge_pairing_unpaired", "This pod's panel isn't paired with your comfyui-mcp yet, so its advertised bridge isn't used. Open the pod via the pairing link comfyui-mcp printed, or paste the pairing code in the Connect menu (the status pill at the top of this panel)."),
-      bad_sig: tr("panel.bridge_pairing_bad_sig", "Refused the bridge advertised to this pod: its pairing proof doesn't match this browser's pairing code. Your API keys were not sent. Re-open the pod via the pairing link comfyui-mcp printed."),
+      unsigned: tr("panel.bridge_pairing_unsigned", "Refused the agent offered to this page: it has no pairing proof, so it may not be yours. Update the ComfyUI MCP app or comfyui-mcp, then open this page from the app, or with the link printed in the terminal."),
+      unpaired: tr("panel.bridge_pairing_unpaired", "This page isn't paired with your computer yet. In the ComfyUI MCP app, press Open ComfyUI. Started it in a terminal? Paste the code it printed into the Connect menu at the top of this panel."),
+      bad_sig: tr("panel.bridge_pairing_bad_sig", "Refused the agent offered to this page: its pairing proof doesn't match this browser's pairing code. Your API keys were not sent. In the ComfyUI MCP app, press Open ComfyUI. Started it in a terminal? Open the link it printed."),
       no_crypto: tr("panel.bridge_pairing_no_crypto", "Can't verify the bridge advertised to this pod in this browser context, so it isn't used. Open the pod over https."),
     }[reason];
     if (text) appendSystem(text);
@@ -46087,10 +46423,7 @@ function buildPanel() {
   // advertise (or the orchestrator itself coming up after this tab started
   // retrying) self-heals instead of wedging permanently.
   async function reclaimAdvertisedBridgeUrl() {
-    const wanted = urlInput.value.trim();
-    const manualOverride =
-      !!wanted && !isDefaultBridgeUrl(wanted) && wanted !== lastAutoUrl;
-    if (manualOverride) return; // a user-typed Advanced Bridge URL is never clobbered
+    if (pinnedUrl()) return; // a user-typed Advanced Bridge URL is never clobbered
     // #1486 — the https gate used to sit ABOVE this, so a plain-loopback page never even
     // read the advertisement. An orchestrator started outside the panel (`npx comfyui-mcp
     // connect`) POSTs nothing, so neither of the two POST-response adoption sites fires;
@@ -46122,22 +46455,28 @@ function buildPanel() {
       statusRunning: status?.running,
       currentUrl: client.currentUrl(),
     });
-    if (!next) return;
+    if (!next || pinnedUrl()) return; // typed meanwhile
     client.setUrl(next, { persist: false });
-    lastAutoUrl = next;
+    // On https the address can carry the session's token, so it stays out of the field.
+    if (location.protocol !== "https:") urlInput.value = lastAutoUrl = next;
   }
 
+  let statusBeingRead = null;
   let launcherStartGeneration = 0;
+  let appGeneration = -1; // the start that is waiting for the desktop app
+  let connectPressed = false; // until it is acted on, also by a start that replaces the press
   let launcherHandshakeNotified = false;
   let launcherHandshakeNotifying = false;
 
-  async function readOrchestratorStatus() {
-    try {
-      const response = await api.fetchApi("/comfyui_mcp_panel/status");
-      return await response.json().catch(() => ({}));
-    } catch {
-      return {};
-    }
+  /** One question at a time: each can take a second or more on Windows, and the
+   *  browser would queue a second one behind it. Given up after 10 s, so one that never
+   *  gets an answer doesn't hold up later presses. */
+  function readOrchestratorStatus() {
+    return (statusBeingRead ??= Promise.resolve()
+      .then(() => api.fetchApi("/comfyui_mcp_panel/status", { signal: AbortSignal.timeout(10_000) }))
+      .then((response) => response.json())
+      .catch(() => ({}))
+      .finally(() => { statusBeingRead = null; }));
   }
 
   async function notifyLauncherHandshake() {
@@ -46153,37 +46492,222 @@ function buildPanel() {
     }
   }
 
-  async function startMcpThenConnect() {
-    const generation = ++launcherStartGeneration;
-    // The decision to start a launcher must see the same pin as the handshake.
-    await settingsHydrated;
+  function note(text) {
+    launcherNote?.remove();
+    launcherNote = appendSystem(text);
+    return launcherNote;
+  }
+
+  function showNotRunning(foreign = false) {
+    if (answers(foreign)) return;
+    if (appGeneration === launcherStartGeneration) return; // the app is on its way
+    // The agent may be at the address the panel is asking about.
+    if (confirmedAddresses.waiting("bridge", getSetting(SETTING_BRIDGE))) return;
+    note(tr("app.not_running", "The agent isn't running."))
+      ?.append(makeStartAgentBlock(() => void startMcpThenConnect(true), connectCommand()));
+  }
+
+  function noteWithLink(text, label, href) {
+    const link = document.createElement("a");
+    Object.assign(link, { href, target: "_blank", rel: "noopener noreferrer", textContent: label });
+    const more = document.createElement("div");
+    more.className = "cmcp-get-app";
+    more.append(link);
+    note(text)?.append(more);
+  }
+
+  /** Whether an agent is there. `foreign`: another program may hold the port, so an open
+   *  socket alone proves nothing. (After Disconnect `liveStatus` is still "connected".) */
+  const answers = (foreign) => client.isConnected() && (!foreign || liveStatus === "connected");
+
+  /** Whether the address just dialled answers. ComfyUI can't always tell: it may run on
+   *  another computer or in a container. The tunnel of an https page takes longer.
+   *  `unlikely`: ComfyUI on this computer has just seen no agent, and it knows the address. */
+  async function answersSoon(foreign = false, unlikely = false) {
+    const tries = location.protocol === "https:" ? 25 : unlikely ? 7 : 15;
+    // An open socket gets longer: a slow agent of ours can look like another program.
+    for (let i = 0; i < (client.isConnected() ? 30 : tries) && !answers(foreign); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return answers(foreign);
+  }
+
+  /** The agent went away while this page was open. Says so if it doesn't come back. */
+  async function noteAgentLeft() {
+    if (!isLoopbackHostname(location.hostname)) return; // ComfyUI can't tell from there
+    await new Promise((resolve) => setTimeout(resolve, 10_000)); // a restart or an update takes a moment
+    while (liveStatus === "connecting" && !softReloadInFlight) {
+      const plan = await planConnection();
+      if (plan.known) {
+        if (liveStatus === "connecting" && !plan.running) showNotRunning(plan.foreign);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000)); // ComfyUI itself is restarting
+    }
+  }
+
+  /** Opens the app, or downloads it, then connects once its agent answers. The
+   *  caller also dials, because on another computer's page only that can find an
+   *  agent already running here: ComfyUI reports on its own computer. `waited`: it
+   *  dialled and nothing answered. */
+  async function startWithApp(generation, { foreign = false, waited = false } = {}) {
+    appGeneration = generation;
+    const local = isLoopbackHostname(location.hostname);
+    if (!waited && (!local || client.isConnected())) await answersSoon(foreign);
     if (generation !== launcherStartGeneration) return;
-    const initial = await readOrchestratorStatus();
-    if (generation !== launcherStartGeneration) return;
+    if (answers(foreign)) {
+      appGeneration = -1;
+      unanswered = false; // an earlier start may have set it
+      return;
+    }
+    unanswered = local;
+    note(tr("app.opening", "Opening the ComfyUI MCP app…"));
+    if (!(await hasApp(navigator))) {
+      note(tr("app.no_build", "The ComfyUI MCP app doesn't run on this device. On a phone or tablet, open this ComfyUI on a computer instead. On a computer, start the agent with this command:"))
+        ?.append(makeShellCommandBlock(connectCommand()));
+    } else if (await openApp(location.origin)) {
+      // The browser may only have asked about the link, so leave a way to get the app.
+      noteWithLink(
+        pageNeedsPairing({
+          protocol: location.protocol,
+          hostname: location.hostname,
+          hasKey: !!storedPairingKey(globalThis.localStorage),
+          refusal: pairRefusal,
+        })
+          ? tr("app.finish_unpaired", "Finish in the ComfyUI MCP app. When it's ready, press Open ComfyUI there.")
+          : tr("app.finish", "Finish in the ComfyUI MCP app. The chat connects by itself when it's ready."),
+        tr("app.missing", "Don't have the app? Download it"),
+        (await appDownload(navigator)) ?? APP_PAGE,
+      );
+    } else {
+      const url = await appDownload(navigator);
+      // Not "noopener": that returns null even when the browser allowed the window.
+      const tab = window.open(url ?? APP_PAGE, "_blank");
+      if (tab) tab.opener = null;
+      // The app finds a ComfyUI on this computer by itself. Another one it learns from Connect.
+      if (url && tab) {
+        noteWithLink(
+          local
+            ? tr("app.downloading", "Downloading the ComfyUI MCP app. Open it when it's done, and the chat connects by itself.")
+            : tr("app.downloading_remote", "Downloading the ComfyUI MCP app. Open it when it's done, then press Connect here again."),
+          tr("app.other", "Other downloads"),
+          APP_PAGE,
+        );
+      } else {
+        noteWithLink(
+          local
+            ? tr("app.get", "Download the ComfyUI MCP app and open it. The chat connects by itself when it's ready.")
+            : tr("app.get_remote", "Download the ComfyUI MCP app and open it, then press Connect here again."),
+          tr("app.page", "Go to the downloads"),
+          APP_PAGE,
+        );
+      }
+    }
+    const deadline = Date.now() + 30 * 60_000; // time to download, install and sign in
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      if (generation !== launcherStartGeneration || answers(foreign)) break;
+      const plan = await planConnection();
+      foreign = plan.foreign;
+      // Keep trying until it connects: an advertised address can be a dead agent's.
+      if (plan.hint && !connecting && !connectToRunning(plan)) void connectAgent();
+    }
+    if (appGeneration === generation) {
+      appGeneration = -1;
+      unanswered = false;
+    }
+  }
+
+  /** The address the person typed or saved, not a default or one the panel filled in. */
+  function pinnedUrl() {
+    const url = urlInput.value.trim();
+    return url && url !== lastAutoUrl && !isDefaultBridgeUrl(url) ? url : "";
+  }
+
+  async function planConnection(asked = readOrchestratorStatus()) {
+    const status = await asked;
     const advertised = await fetchAdvertisedBridge();
-    if (generation !== launcherStartGeneration) return;
-    const wanted = urlInput.value.trim();
     // #1596 — advertised local and a live 9180 peer must be connected BEFORE
     // launcher /start. Spawning 9199 because 9199 is silent strands a session
     // still on 9180. tryUrls is the handshake list the plan requires first.
+    const pinned = pinnedUrl();
     const plan = connectEntryPlan({
-      pinnedUrl: wanted,
+      pinnedUrl: pinned,
       advertisedLocalUrl: advertised.local,
-      statusRunning: initial?.running === true,
-      statusBridgeUrl: initial?.bridge_url,
+      statusRunning: status?.running === true,
+      statusBridgeUrl: status?.bridge_url,
+      unanswered,
     });
-    if (!plan.spawn) {
-      // connectAgent persists a manual pin. Marking it as automatic here
-      // would let a later advertisement replace it during a reconnect.
-      if ((!wanted || isDefaultBridgeUrl(wanted)) && plan.url && plan.url !== client.currentUrl()) {
-        client.setUrl(plan.url, { persist: false });
-        lastAutoUrl = plan.url;
+    // ComfyUI reports on its own computer. From another one, that agent can't be reached.
+    const running = status?.running === true && isLoopbackHostname(location.hostname);
+    const elsewhere = status?.running === true && !running && !advertised.local && !pinned;
+    // ComfyUI checks the default ports, on its own computer.
+    const foreign = !running && status?.port_held_by_other_process === true
+      && isLoopbackHostname(location.hostname) && (!plan.url || isDefaultBridgeUrl(plan.url));
+    return { ...plan, status, advertised, running, elsewhere, foreign, known: typeof status?.running === "boolean", hint: running || !!advertised.local || !!advertised.secure };
+  }
+
+  /** Dials the agent the plan found and returns that dial, or null if it found none. */
+  function connectToRunning(plan) {
+    if (plan.spawn) return null;
+    // connectAgent persists a manual pin. Marking it as automatic here
+    // would let a later advertisement replace it during a reconnect.
+    if (unanswered && plan.running && pinnedUrl()) {
+      client.setUrl(plan.url, { persist: false });
+      urlInput.value = lastAutoUrl = plan.url; // shown, not saved
+    }
+    return connectAgent({ found: plan }); // asking ComfyUI again can take seconds
+  }
+
+  function takePress() {
+    const pressed = connectPressed;
+    connectPressed = false;
+    return pressed;
+  }
+
+  /** `byPerson`: Connect was pressed, so the app may open. */
+  async function startMcpThenConnect(byPerson = false) {
+    const generation = ++launcherStartGeneration;
+    connectPressed ||= byPerson;
+    if (byPerson) note(tr("app.looking", "Looking for the agent…"));
+    const asked = readOrchestratorStatus(); // while the settings load
+    // The decision to start a launcher must see the same pin as the handshake.
+    await settingsHydrated;
+    if (generation !== launcherStartGeneration) return;
+    const plan = await planConnection(asked);
+    if (generation !== launcherStartGeneration) return;
+    const dial = connectToRunning(plan);
+    if (dial) {
+      // An agent that runs only on ComfyUI's own computer can't be used from here.
+      if (plan.elsewhere) {
+        if (takePress()) void startWithApp(generation);
+        return;
       }
-      void connectAgent();
+      // ComfyUI keeps the last address after that agent has ended, and a saved one can be
+      // older still. So the press isn't done until something answers.
+      await dial;
+      // ComfyUI's check says nothing about an address the person saved.
+      let found = await answersSoon(plan.foreign, plan.known && !plan.running && !pinnedUrl() && isLoopbackHostname(location.hostname));
+      if (generation !== launcherStartGeneration) return;
+      // Without a press, an address the person saved is left alone.
+      if (!found && plan.running && (connectPressed || !pinnedUrl())) {
+        unanswered = true; // the agent ComfyUI sees wins over the old address
+        await connectToRunning(await planConnection());
+        found = await answersSoon();
+        unanswered = appGeneration === launcherStartGeneration; // a newer start may need it
+        if (generation !== launcherStartGeneration) return;
+      }
+      const pressed = takePress();
+      if (found) return;
+      if (pressed) void startWithApp(generation, { foreign: plan.foreign, waited: true });
+      else if (!plan.running && isLoopbackHostname(location.hostname)) showNotRunning(plan.foreign);
       return;
     }
-    if (getSetting(SETTING_AUTOSTART_MCP) === false) {
-      // Autostart off means Connect only dials an already user-managed bridge.
+    // ComfyUI's settings name an agent elsewhere that this browser doesn't use (yet), so
+    // none is started here unasked.
+    const elsewhere = confirmedAddresses.unconfirmed("bridge", getSetting(SETTING_BRIDGE));
+    if (getSetting(SETTING_AUTOSTART_MCP) === false || (elsewhere && !connectPressed)) {
+      // Autostart off means nothing starts by itself. Pressing Connect still may.
+      if (takePress()) void startWithApp(generation, plan);
+      else if (elsewhere) void answersSoon(plan.foreign).then(() => { if (generation === launcherStartGeneration) showNotRunning(plan.foreign); });
       void connectAgent();
       return;
     }
@@ -46206,27 +46730,19 @@ function buildPanel() {
     if (!start?.ok) {
       connectBtn.disabled = false;
       connectBtn.textContent = tr("panel.connect", "Connect");
-      showSettings(true);
-      launcherNote?.remove();
-      launcherNote = appendSystem(
-        start?.installed
-          ? tr(
-              "panel.launcher_could_not_start_mcp",
-              "The companion launcher could not start MCP. Reinstall it or use the manual command in Connect settings.",
-            )
-          : tr(
-              "panel.install_launcher_to_autostart_mcp",
-              "Install the companion launcher once to autostart MCP; the command is in Connect settings.",
-            ),
-      );
+      if (takePress()) void startWithApp(generation, plan);
+      else void answersSoon(plan.foreign).then(() => { if (generation === launcherStartGeneration) showNotRunning(plan.foreign); });
       // Still dial advertised / [9199, 9180]. Returning here is what stranded a
       // live 9180 session when the companion launcher was not installed.
       void connectAgent();
       return;
     }
+    takePress(); // the launcher took it
+    launcherNote?.remove();
     const deadline = Date.now() + 90_000;
     let delay = 500;
     while (Date.now() < deadline && generation === launcherStartGeneration) {
+      if (client.isConnected()) return;
       const statusData = await readOrchestratorStatus();
       if (generation !== launcherStartGeneration) return;
       if (statusData?.running) {
@@ -46240,7 +46756,7 @@ function buildPanel() {
     if (generation !== launcherStartGeneration) return;
     connectBtn.disabled = false;
     connectBtn.textContent = tr("panel.connect", "Connect");
-    showSettings(true);
+    revealSettings();
     appendSystem(
       tr(
         "panel.mcp_did_not_open_in_time",
@@ -46290,7 +46806,7 @@ function buildPanel() {
     // then clicking Connect still hit the old URL. setUrl persists + reconnects.
     // A non-empty URL that differs from the last auto-applied one is a deliberate
     // manual override → keep it, and don't let /connect's bridge_url clobber it.
-    const wanted = urlInput.value.trim();
+    const wanted = pinnedUrl();
     // Only a GENUINELY custom URL counts as a manual override. The backend's DEFAULT
     // bridge URL must NOT — the Settings "Bridge URL" seeds that default (the shared
     // single-port 9199, same for every backend; a saved 9180 is treated as default
@@ -46301,9 +46817,8 @@ function buildPanel() {
     // user-CUSTOMIZED non-default per-backend URL must survive the switch and not be
     // overwritten by /connect's default bridge_url. A per-backend DEFAULT url still
     // isn't an override, so a normal switch keeps following /connect's bridge_url.
-    const manualOverride =
-      !!wanted && !isDefaultBridgeUrl(wanted) && wanted !== lastAutoUrl;
-    if (manualOverride && wanted !== client.currentUrl()) client.setUrl(wanted);
+    const manualOverride = !!wanted;
+    if (manualOverride && wanted !== client.currentUrl()) client.setUrl(wanted, { byPerson: wanted === typedBridgeUrl });
     // EXTERNAL/LOCAL ORCHESTRATOR MODE: the agent is run by the user on THEIR
     // machine, not spawned by this ComfyUI host — so do NOT POST /connect (this
     // host may have no Node/agent, e.g. a remote pod). Dial the advertised local
@@ -46317,7 +46832,7 @@ function buildPanel() {
         // and ephemeral, so connect WITHOUT persisting it as the saved default.
         // The local ws:// advertisement is next: the orchestrator named the port
         // it bound, so dial that before any compiled default (#1596).
-        const advertised = await fetchAdvertisedBridge();
+        const advertised = opts.found?.advertised ?? (await fetchAdvertisedBridge());
         if (myGen !== connectGen) return;
         const secure = location.protocol === "https:" ? advertised.secure : null;
         if (secure) {
@@ -46327,15 +46842,15 @@ function buildPanel() {
           const target =
             directLocalBridge.choose({ secureUrl: secure, localUrl: advertised.local }) || secure;
           if (target !== client.currentUrl()) client.setUrl(target, { persist: false });
-          lastAutoUrl = target;
         } else {
-          const status = await readOrchestratorStatus();
+          const status = opts.found?.status ?? (await readOrchestratorStatus());
           if (myGen !== connectGen) return;
           const plan = connectEntryPlan({
-            pinnedUrl: wanted,
+            pinnedUrl: pinnedUrl(), // typed meanwhile
             advertisedLocalUrl: advertised.local,
             statusRunning: status?.running === true,
             statusBridgeUrl: status?.bridge_url,
+            unanswered,
           });
           const target = plan.url || plan.tryUrls?.[0] || configuredBridgeUrlFor(selectedBackend);
           if (target && target !== client.currentUrl()) {
@@ -46355,7 +46870,7 @@ function buildPanel() {
       const res = await api.fetchApi("/comfyui_mcp_panel/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds(), comfyui_url: remoteUrlSetting() }),
+        body: JSON.stringify({ backend: selectedBackend, stall_seconds: stallSettingSeconds() }),
       });
       const data = await res.json().catch(() => ({}));
       // A newer connect (e.g. a backend switch) superseded this one while the POST
@@ -46386,7 +46901,11 @@ function buildPanel() {
     if (myGen !== connectGen) return;
     client.start();
   }
-  connectBtn.addEventListener("click", () => void startMcpThenConnect());
+  connectBtn.addEventListener("click", () => {
+    confirmTypedBridgeUrl();
+    paintConfirmations();
+    void startMcpThenConnect(true);
+  });
 
   // Pick a backend chip → remember it, repaint the chips so it highlights, then
   // run the normal Connect flow (which now POSTs this backend and follows the
@@ -46410,12 +46929,12 @@ function buildPanel() {
     refreshModelChip();
   }
 
-  // Build a compact transcript of the VISIBLE conversation (user + agent text) to
-  // seed a freshly-switched provider. Capped from the END so a long chat doesn't
+  // Build a compact transcript of a conversation (user + agent text), by default the one
+  // on screen, for a session that has no memory of it. Capped from the END so a long chat doesn't
   // blow the new session's context; internal session data (thinking / tool calls /
   // prompt cache) isn't portable across providers and is intentionally omitted.
-  function buildReplayTranscript() {
-    const msgs = thread && Array.isArray(thread.msgs) ? thread.msgs : [];
+  function buildReplayTranscript(source = thread) {
+    const msgs = source && Array.isArray(source.msgs) ? source.msgs : [];
     const lines = [];
     for (const m of msgs) {
       if (!m || typeof m.text !== "string" || !m.text.trim()) continue;
@@ -46433,6 +46952,73 @@ function buildPanel() {
     );
   }
 
+  /** The one line a switch prints. A fresh chat starts empty for the agent too; bringing
+   *  the earlier one is offered here and never happens by itself. */
+  let switchLine = null;
+  function announceSwitch(backend, { resumed, outgoing }) {
+    switchLine?.remove(); // an empty chat keeps its feed, and the last line names another agent
+    const name = BACKEND_LABELS[backend] || backend;
+    if (resumed) {
+      switchLine = appendSystem(tr("panel.switched_and_opened_last_chat", "Switched to {backend} and opened your last chat with it.", { backend: name }));
+      return;
+    }
+    const line = switchLine = appendSystem(
+      tr(
+        "panel.switched_to_sessions_aren_t_shared_across",
+        "Switched to {backend} — sessions aren't shared across providers, so this starts a fresh chat.",
+        { backend: name },
+      ),
+    );
+    offerEarlierChat(line, outgoing, backend);
+  }
+
+  /** Puts "Bring the earlier chat" at the end of `line`. Nothing of `source` is sent
+   *  unless it is pressed. */
+  function offerEarlierChat(line, source, backend) {
+    const earlier = buildReplayTranscript(source);
+    if (!earlier) return;
+    const bring = document.createElement("button");
+    bring.type = "button";
+    bring.className = "cmcp-sys-action";
+    bring.textContent = tr("panel.bring_the_earlier_chat", "Bring the earlier chat");
+    bring.addEventListener("click", () => {
+      if ((connectedBackend || selectedBackend) !== backend) return;
+      client.armTranscript(earlier);
+      if (thread?.id === source.id) {
+        // The chat on screen goes on with this agent, so it is this agent's from now on.
+        historyStore.reviseThread(thread, { provider: backend, sessionId: null });
+        persistThreads();
+      }
+      const done = tr("panel.earlier_chat_goes_to", "The earlier chat goes to {backend} with your next message.", { backend: BACKEND_LABELS[backend] || backend });
+      if (line.dataset.unseen) line.replaceChildren(done); // it said the opposite
+      else bring.replaceWith(done);
+    });
+    line.append(" ", bring);
+  }
+
+  /** Says that the current agent hasn't seen the chat on screen, or the one another agent
+   *  had in this workflow. */
+  function offerUnseenChat() {
+    let source = thread;
+    if (!source && !historyScopeFollowsPanel()) {
+      const key = workflowStorageKey();
+      source = selectThreadForScope(threads.filter((t) => t.workflowKey === key), historyMeta, key);
+    }
+    if (!source || isOwnThread(source) || !buildReplayTranscript(source)) return;
+    if (switchLine?.isConnected && switchLine.dataset.unseen === source.id) return;
+    switchLine?.remove();
+    const backend = connectedBackend || selectedBackend;
+    switchLine = appendSystem(
+      tr(
+        "panel.agent_has_not_seen_earlier_chat",
+        "{backend} hasn't seen your earlier chat here, so your next message starts a new one.",
+        { backend: BACKEND_LABELS[backend] || backend },
+      ),
+    );
+    switchLine.dataset.unseen = source.id;
+    offerEarlierChat(switchLine, source, backend);
+  }
+
   async function connectBackend(id) {
     // #1184 — the ORDER lives in lib/backend-switch.js, and it is an order rather than a
     // repair. This function used to commit the new backend — prefs, `selectedBackend`,
@@ -46442,7 +47028,7 @@ function buildPanel() {
     // and `STORAGE_KEY_BACKEND` outlives the tab, so a reload adopted that choice for good.
     //
     // Committing later rather than rolling back: an undo would have to restore six pieces
-    // of state, and `armContext` has no disarm affordance at all.
+    // of state.
     //
     // #1198 — the RESULT is returned whole, `reason` included, not just `switched`. The
     // boolean cannot tell the Settings path what it needs to know: it is false both for an
@@ -46456,13 +47042,6 @@ function buildPanel() {
     return await runBackendSwitch(id, {
       liveBackend: () => connectedBackend,
       pickedBackend: () => selectedBackend,
-      // What the INCOMING backend already has, answered by the STORE under that backend's
-      // own scope key (mcp#884). This is the single question `planBackendHandover` turns
-      // into both the session-preservation and the replay decision, so they cannot drift.
-      incomingHasConversation: (next) =>
-        Boolean(selectPanelThread(threads, historyMeta, {
-          scopeKey: panelScopeKeyForBackend(next),
-        })),
       // The old provider's TAB session pointer must be durably invalid before any reconnect
       // can observe it. If the reconnect fails or the browser closes, a reload must start
       // fresh rather than restore a foreign session. `preserveThreadSession` keeps the
@@ -46504,11 +47083,12 @@ function buildPanel() {
       // being dropped (the client .stop() below sets closed=true, suppressing the onStatus
       // that would hide it).
       endTurn: () => endTurnLocally(),
-      // Agent sessions are NOT shareable across providers, so the new one starts fresh and
-      // the visible transcript is replayed to it as one-shot context (session/thinking are
-      // not portable). Consumed by the next user message, then auto-cleared.
-      buildReplay: () => buildReplayTranscript(),
-      armContext: (replay) => client.armContext(replay),
+      // Nothing of the outgoing chat goes to the new agent unless the user asks for it in
+      // the switch line (announceSwitch).
+      disarm: () => {
+        client.disarm();
+        openedThreadId = null;
+          },
       teardownAndConnect: (next) => {
         // Reflect the picked backend in the composer placeholder immediately; onModels
         // reaffirms it authoritatively from the handshake (fix #3).
@@ -46527,6 +47107,7 @@ function buildPanel() {
         // here; connectAgent's client.start() opens it.
         const nextUrl = configuredBridgeUrlFor(next);
         urlInput.value = nextUrl;
+        lastAutoUrl = "";
         if (client.currentUrl() !== nextUrl) client.setUrl(nextUrl);
         void connectAgent({ fromChip: true });
       },
@@ -46864,6 +47445,7 @@ function buildPanel() {
     // intent. It deliberately does NOT change the independent Autostart MCP setting.
     lsSet(AUTOCONNECT_KEY, null);
     launcherStartGeneration += 1;
+    connectPressed = false;
     // Latch the explicit opt-out (persistently, survives reload) so a later
     // ComfyUI restart does NOT auto-resume via the #278 session-resume path.
     // SESSION_KEY intentionally persists so a manual Reconnect can still resume —
@@ -48397,8 +48979,23 @@ function buildPanel() {
     }
     if (!client.isConnected()) {
       appendSystem(tr("panel.not_connected_click_connect_in_the_connection", "Not connected — click Connect (in the Connection panel) and try again."));
-      showSettings(true);
+      revealSettings();
       return;
+    }
+    // The chosen provider's address waits for an answer: the message stays in the box.
+    if (confirmedAddresses.waiting(selectedBackend, chosenProviderAddress())) {
+      paintConfirmations();
+      const question = confirmations.querySelector(`[data-kind="${selectedBackend}"]`);
+      question?.scrollIntoView({ block: "nearest" });
+      appendSystem(question?.firstChild?.textContent ?? "");
+      return;
+    }
+    // Another agent's chat is never continued by this one, so the message starts a new chat.
+    if (thread && !isOwnThread(thread)) {
+      const kept = [attachments, attachSeq];
+      attachments = [];
+      newChat();
+      [attachments, attachSeq] = kept;
     }
     const freshChat = !thread;
     const mid = newMid();
@@ -48946,7 +49543,7 @@ function buildPanel() {
     }
     const panelOwned = historyScopeFollowsPanel();
     const scopeKey = currentHistoryScopeKey();
-    const durableActive = selectRestoreThread(threads, historyMeta, {
+    const durableActive = selectRestoreThread(panelOwned ? threads : ownThreads(), historyMeta, {
       panelOwned,
       scopeKey,
       preferredThreadId: reloadThreadId,
@@ -48996,7 +49593,9 @@ function buildPanel() {
     } else {
       paintThread(durableActive);
     }
-    if (foreignSession) armVisibleTranscriptReplay();
+    // A reload is not a request to share: another agent's chat stays on screen, unsent.
+    // Before the handshake the agent isn't known yet; onModels asks again.
+    if (connectedBackend) offerUnseenChat();
     persistThreads();
     refreshContextRingForScope(); // #381: restore this scope's fill post-hydration
     return plan;
@@ -49128,7 +49727,8 @@ function buildPanel() {
   };
   panelHooks.applyBridgeUrl = (url) => {
     const u = (url || "").trim();
-    if (!u) return;
+    paintConfirmations();
+    if (!u || !confirmedAddresses.allowed("bridge", u)) return; // the notice asks
     lastAutoUrl = "";
     if (u === urlInput.value.trim()) return;
     urlInput.value = u;
@@ -49143,8 +49743,12 @@ function buildPanel() {
     renderConnectionGuidance();
     if (on && !client.isConnected()) void startMcpThenConnect();
   };
+  panelHooks.askAboutAddresses = () => paintConfirmations();
   panelHooks.applyStallConfig = () => sendStallConfig();
-  panelHooks.applyAgentModelConfig = (kind) => sendAgentModelConfig(true, kind === "customContext");
+  panelHooks.applyAgentModelConfig = (kind) => {
+    paintConfirmations();
+    sendAgentModelConfig(true, kind === "customContext");
+  };
   panelHooks.requestSecret = (envKey, friendly) => {
     // EVERY key button is agent-free: paint the same masked card the agent
     // flow uses, then ship the value in a set_secret frame the ORCHESTRATOR
@@ -49162,14 +49766,20 @@ function buildPanel() {
       );
       return;
     }
+    const usedAt = envKey === "OPENROUTER_API_KEY" ? "https://openrouter.ai/api/v1" : savedAddress("custom");
+    const agent = addressText("bridge", client.currentUrl());
     paintSecret({
       label: tr("panel.friendly_api_key", "{friendly} API key", { friendly }),
+      usedWith: confirmedAddresses.allowed("custom", usedAt) || envKey === "OPENROUTER_API_KEY"
+        ? tr("panel.secret_used_with", "This key is used with: {address}", { address: addressInSentence("custom", usedAt) })
+        : tr("panel.secret_address_unknown", "The agent's own settings decide which address this key is used with."),
       get hint() { return tr("panel.sent_straight_to_the_orchestrator_s_0600", "Sent straight to the orchestrator's 0600 config (~/.comfyui-mcp) — never into ComfyUI settings, chat history, or the agent's context."); },
     })
       .then((value) => {
         if (!value) return;
         pendingSetSecret = { key: envKey, friendly };
-        if (!client.sendFrame({ type: "set_secret", key: envKey, value })) {
+        // Only to the agent the card named: the connection may have changed since.
+        if (addressText("bridge", client.currentUrl()) !== agent || !client.sendFrame({ type: "set_secret", key: envKey, value })) {
           pendingSetSecret = null;
           appendSystem(`Couldn't reach the orchestrator to save the ${friendly} key — reconnect and try again.`);
         }
@@ -49189,8 +49799,7 @@ function buildPanel() {
   // or an older pack (no field) simply advertises no path.
   const probeLocalComfyuiPath = async () => {
     try {
-      const res = await api.fetchApi("/comfyui_mcp_panel/status");
-      const data = await res.json().catch(() => ({}));
+      const data = await readOrchestratorStatus();
       if (typeof data?.comfyui_path === "string") _localComfyuiPath = data.comfyui_path;
     } catch {
       // No status route — advertise no local path (orchestrator falls back to
@@ -49213,6 +49822,7 @@ function buildPanel() {
       orchestratorRunning: statusData?.running === true,
       autostartEnabled: getSetting(SETTING_AUTOSTART_MCP) !== false,
     });
+    if (launcherStartGeneration && action !== "idle") return; // Connect was pressed already
     if (action === "connect") {
       void connectAgent();
       return;
@@ -49245,6 +49855,7 @@ function buildPanel() {
     destroy() {
       historyRestoreGeneration += 1;
       launcherStartGeneration += 1;
+    connectPressed = false;
       clearCopiedWidgetState();
       try {
         recognition?.stop();
@@ -49287,6 +49898,9 @@ function buildPanel() {
         api.removeEventListener("execution_success", onExecutionSuccess);
         api.removeEventListener("execution_start", onExecutionStart);
         api.removeEventListener("execution_start", retireFailedRun);
+        api.removeEventListener("promptQueueing", onRunQueuing);
+        api.removeEventListener("promptQueued", onRunQueued);
+        for (const type of TOUCHES) window.removeEventListener(type, onTouched, true);
         api.removeEventListener("executing", onExecuting);
         api.removeEventListener("execution_error", onExecError);
         api.removeEventListener("reconnecting", onComfyReconnecting);
@@ -49328,6 +49942,7 @@ function buildPanel() {
       panelHooks.applyEffort = null;
       panelHooks.applyBridgeUrl = null;
       panelHooks.applyAutostartMcp = null;
+      panelHooks.askAboutAddresses = null;
       panelHooks.applyStallConfig = null;
       panelHooks.applyAgentModelConfig = null;
       panelHooks.applyMobileBeta = null;
@@ -49724,13 +50339,14 @@ function registerExtensionWhenReady(tries = 0) {
 
       const tabSpec = {
         id: tabId,
-        title: tr("panel.agent", "Agent"),
+        // A name, so it is the same in every language. ComfyUI has an "Agent" tab of its own.
+        title: "ComfyUI-MCP",
         // The chat bubble. The sidebar rail is a row of FUNCTION glyphs (assets,
         // nodes, models, workflows…), so a brand mark there reads as decoration
         // and doesn't say what the tab does — brand belongs in the panel header,
         // which is where the wordmark now lives.
         icon: "pi pi-comments",
-        tooltip: tr("panel.comfyui_agent_panel_your_agent_session_s", "ComfyUI Agent Panel — your agent session's window into this graph"),
+        tooltip: "ComfyUI-MCP Agent",
         type: "custom",
         // KEEP-ALIVE: the panel (bridge client, agent session, chat DOM) is built
         // ONCE and survives tab switches. render() re-attaches the same root into
@@ -49821,6 +50437,15 @@ function registerExtensionWhenReady(tries = 0) {
         );
       }
 
+      if (cmcpOpenAsked) {
+        cmcpOpenAsked = false;
+        openAndFocus({
+          isOpen: agentTabIsActive,
+          open: openSidebarTab,
+          input: () => document.querySelector(".cmcp-composer-input"),
+        });
+      }
+
       // If WE just reloaded the page (frontend soft reload), re-open our tab so
       // the panel mounts and auto-resumes — ComfyUI's own tab-restore ran before
       // this registration, so it couldn't. Retry a few times since the sidebar
@@ -49858,4 +50483,52 @@ function registerExtensionWhenReady(tries = 0) {
   }
 }
 
+/** Two copies of the panel in custom_nodes: name the one to rename. Changes nothing.
+ *  Not in the chat, because the older copy can be the one that ComfyUI started. */
+async function warnAboutSecondCopy() {
+  try {
+    let comfyApp;
+    let toast;
+    for (let i = 0; i < 60 && !toast?.add; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      comfyApp = resolveComfyApp(globalThis);
+      toast = comfyApp?.extensionManager?.toast;
+    }
+    if (!toast?.add) return;
+    const api = resolveComfyApi(globalThis, comfyApp);
+    const others = otherPanelFolders(await (await api.fetchApi("/extensions")).json(), import.meta.url);
+    if (!others.length) return;
+    const { linked_copies: links } = await api.fetchApi("/comfyui_mcp_panel/version", { cache: "no-store" })
+      .then((response) => response.json()).catch(() => ({}));
+    const own = folderName(installDirFromBundleUrl(import.meta.url));
+    // No answer about links: the version each folder serves can still tell two copies apart.
+    const different = links ? [] : await foldersOfOtherVersions(own, others, async (folder) => {
+      const url = new URL(`../../${encodeURIComponent(folder)}/changelog.json`, import.meta.url);
+      const response = await fetch(url, { cache: "no-store" });
+      return response.ok ? (await response.json()).releases?.[0]?.version : undefined;
+    });
+    const { keep, rename, unsure, unknown } = copyToRename(own, others, links, different);
+    await applyPanelLocale();
+    if (!panelCopyArbitration.active()) return; // a newer copy says it
+    toast.add({
+      severity: "warn",
+      summary: "ComfyUI-MCP",
+      detail: unknown
+        ? tr("panel.second_copy_unknown",
+          "This panel is in custom_nodes twice: {own} and {other}. Close ComfyUI. If one of the two is a link to the other, rename only the link; otherwise rename the one you don't need. Add .disabled to the end of its name, then start ComfyUI again.",
+          { own: keep, other: rename })
+        : unsure
+        ? tr("panel.second_copy_link",
+          "custom_nodes/{own} and custom_nodes/{other} are the same folder; one is a link to the other. Close ComfyUI, rename only the link by adding .disabled to its name, then start ComfyUI again.",
+          { own: keep, other: rename })
+        : tr("panel.second_copy",
+          "Two copies of this panel are installed. Keep custom_nodes/{own}. Close ComfyUI, rename custom_nodes/{other} to {other}.disabled, then start ComfyUI again.",
+          { own: keep, other: rename }),
+    }); // no `life`: it stays until the person closes it
+  } catch {
+    // Only a hint. The panel works without it.
+  }
+}
+
 registerExtensionWhenReady();
+void warnAboutSecondCopy();

@@ -69,7 +69,7 @@
   },
   "comfyui-mcp_uiScale": {
     "name": "Panel UI scale (%)",
-    "tooltip": "Scales the whole Agent sidebar — text, icons and spacing together. Raise it if the panel is hard to read on a high-DPI or large display. 100% is the default; 100-250. Applies immediately, to every open panel. Note that overriding `.cmcp-root { font-size }` in a user stylesheet does NOT work: the panel's inner sizes are `rem`, which resolve against the page root rather than the panel, so most text ignores it. This setting is the supported way to scale the panel."
+    "tooltip": "Scales the whole ComfyUI-MCP sidebar — text, icons and spacing together. Raise it if the panel is hard to read on a high-DPI or large display. 100% is the default; 100-250. Applies immediately, to every open panel. Note that overriding `.cmcp-root { font-size }` in a user stylesheet does NOT work: the panel's inner sizes are `rem`, which resolve against the page root rather than the panel, so most text ignores it. This setting is the supported way to scale the panel."
   },
   "comfyui-mcp_stallWarningSeconds": {
     "name": "Render stall warning (seconds)",

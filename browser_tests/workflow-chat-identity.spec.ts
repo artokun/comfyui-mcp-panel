@@ -161,6 +161,8 @@ async function seedCrossWorkflowThread(page: import('@playwright/test').Page) {
         ts: at,
         workflowKey: 'workflow:definitely-another-workflow',
         workflowTitle: 'Workflow B',
+        // Had with this agent: a chat with no known agent is not continued.
+        provider: 'claude',
         msgs: [{
           id: 'cross-msg-1',
           role: 'user',

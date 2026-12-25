@@ -14,13 +14,16 @@ Run from the repo root:
 """
 
 import base64
+import errno
 import hashlib
 import importlib.util
 import json
 import os
 import socket
 import threading
+import time
 import unittest
+from unittest import mock
 
 _REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
@@ -165,6 +168,33 @@ class ProbeIdentity(unittest.TestCase):
         result = mod._probe_bridge("127.0.0.1", port, timeout=0.4)
         self.assertEqual(result["running"], False)
         self.assertEqual(result["port_held_by_other_process"], False)
+
+    def test_a_slow_refusal_does_not_hold_up_the_status(self):
+        # Windows reports a closed port on this computer only after about 2 s. Connect
+        # waits for this check, and the person sees nothing until it is done.
+        waited = []
+
+        class SlowRefusal(socket.socket):
+            def connect_ex(self, address):
+                waited.append(min(self.gettimeout(), 2.0))
+                return errno.ETIMEDOUT
+
+        with mock.patch.object(mod.socket, "socket", SlowRefusal), mock.patch.object(
+            mod, "_PROBE_PORT", 47620
+        ):
+            probe, _port = mod._live_bridge_probe()
+        self.assertFalse(probe["running"])
+        self.assertEqual(len(waited), 3)
+        self.assertLess(sum(waited), 1.0)
+
+    def test_an_agent_slow_to_answer_still_counts(self):
+        def answer_late(conn):
+            time.sleep(mod._PROBE_CONNECT_TIMEOUT_S + 0.3)
+            _protocol_handler("models")(conn)
+
+        listener = _TcpListener(answer_late).start()
+        self.addCleanup(listener.close)
+        self.assertTrue(mod._probe_bridge("127.0.0.1", listener.port)["running"])
 
     def test_silent_tcp_listener_is_not_an_orchestrator(self):
         server = _TcpListener(_silent_handler).start()

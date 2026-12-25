@@ -22,7 +22,6 @@
  * native function and never calls through with the third argument.
  */
 
-const rawApply = Reflect.apply;
 const hasOwn = Object.prototype.hasOwnProperty;
 const getPrototypeOf = Object.getPrototypeOf;
 const QUEUE_ITEMS_ADAPTER = Symbol("cmcp-queue-prompt-scope-adapter");
@@ -155,7 +154,7 @@ function wrapQueueItemsPop(app, targets, opts, restores, seen) {
   // Native 1.41.21 reads queueNodeIds from the popped item. Wrapping pop — not
   // push — keeps a deferred item untouched until the processor actually runs it.
   const restore = wrapOwnOrProto(items, "pop", (original, thisArg, args) => {
-    const item = rawApply(original, thisArg ?? items, args);
+    const item = original.call(thisArg ?? items, ...args);
     restoreQueueNodeIds(item, targets, opts);
     return item;
   });
@@ -189,18 +188,18 @@ function wrapQueuePrompt(obj, targets, opts, restores, seen, itemSeen, kind) {
     if (kind === "app") {
       wrapQueueItemsPop(recv, targets, opts, restores, itemSeen);
       if (sameMark(args[0], opts) && args[2] == null) {
-        return rawApply(original, recv, [args[0], args[1], targets, ...args.slice(3)]);
+        return original.call(recv, args[0], args[1], targets, ...args.slice(3));
       }
-      return rawApply(original, recv, args);
+      return original.call(recv, ...args);
     }
     if (sameMark(args[0], opts)) {
       // Capture the full prompt before a selective queue wrapper (rgthree)
       // can replace data.output with the selected branch in place.
       opts.observePrompt?.(args[1]);
       const merged = mergeQueuePromptScopeOptions(args[2], targets);
-      return rawApply(original, recv, [args[0], args[1], merged, ...args.slice(3)]);
+      return original.call(recv, args[0], args[1], merged, ...args.slice(3));
     }
-    return rawApply(original, recv, args);
+    return original.call(recv, ...args);
   });
   if (restore) restores.push(restore);
   try {

@@ -189,7 +189,6 @@ export function virtualSourceTag(src) {
 // ---------------------------------------------------------------------------
 
 const GRAPH_TO_PROMPT_VIRTUAL_APPLY = Symbol.for("comfyui-mcp.graphToPromptVirtualSourceApply");
-const rawApply = Reflect.apply;
 
 const SUBGRAPH_INPUT_RAIL_ID = -10;
 const PRIMITIVE_OUTPUT_TYPES = new Set(["STRING", "INT", "FLOAT", "BOOLEAN", "COMBO", "*"]);
@@ -501,7 +500,7 @@ export function installGraphToPromptVirtualSourceApply(app) {
   if (!app || typeof app.graphToPrompt !== "function") return false;
   if (app[GRAPH_TO_PROMPT_VIRTUAL_APPLY]) return true;
   const graphToPromptFn = app.graphToPrompt;
-  const orig = (...a) => rawApply(graphToPromptFn, app, a);
+  const orig = (...a) => graphToPromptFn.call(app, ...a);
   app.graphToPrompt = function applyVirtualSourcesThenGraphToPrompt(graph, ...rest) {
     const target = graph ?? app.rootGraph ?? app.graph ?? null;
     const finish = (value) => {

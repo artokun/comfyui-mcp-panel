@@ -218,7 +218,6 @@ test("secrets may travel over the direct URL: it is a loopback ws:// bridge", ()
   // tunnel is untouched.
   assert.equal(bridgeSecretGate.allows(DIRECT), true);
   const planted = "wss://planted.example/?token=x";
-  bridgeSecretGate.noteAdvertised(planted);
   assert.equal(bridgeSecretGate.allows(planted), false);
 });
 
@@ -539,7 +538,8 @@ test("wiring: Connect on an https page dials the planner's choice, unpersisted",
   );
   assert.match(block, /directLocalBridge\.choose\(\{ secureUrl: secure, localUrl: advertised\.local \}\) \|\| secure/);
   assert.match(block, /client\.setUrl\(target, \{ persist: false \}\)/);
-  assert.match(block, /lastAutoUrl = target/);
+  // Its token must not reach the address field, nor may the panel think it is there.
+  assert.doesNotMatch(block, /lastAutoUrl|urlInput/);
 });
 
 test("wiring: the reconnect-time re-read offers the direct URL to the picker", () => {
@@ -688,6 +688,7 @@ function realBridgeClient({ planner, tunnelStandIn, dialAllowanceMs }) {
       openReceipts: [],
       trackerStillOwnsCanvas: () => true,
       getWorkflowTitle: () => "Untitled",
+      confirmedAddresses: { confirmed: () => false },
       comfyuiUrlForAgent: () => "https://pod.test",
       localComfyuiPathForAgent: () => null,
       workflowStableUuid: () => "workflow-direct-local",

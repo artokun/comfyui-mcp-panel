@@ -215,7 +215,9 @@ export function createMediaContent(ctx, shell, opts = {}) {
       );
     }
     if (!res.ok || !body || body.ok === false) {
-      throw new Error((body && body.error) || `HTTP ${res.status}`);
+      const error = new Error((body && body.error) || `HTTP ${res.status}`);
+      error.code = body?.code;
+      throw error;
     }
     return body;
   }
@@ -894,7 +896,10 @@ export function createMediaContent(ctx, shell, opts = {}) {
       toast(tr("media_ui.deleted", "Deleted permanently: {n}", { n: deleted }));
       reportProblems(r.results || []);
     } catch (e) {
-      toast(tr("media_ui.action_failed", "That did not work: {reason}", { reason: e?.message || String(e) }), { ms: 6000 });
+      // The owner's setting takes a few sentences to explain.
+      toast(tr("media_ui.action_failed", "That did not work: {reason}", { reason: e?.message || String(e) }), {
+        ms: e?.code === "opt_in_required" ? 30000 : 6000,
+      });
     }
     await reload();
   }

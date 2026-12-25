@@ -111,6 +111,7 @@ function buildDedicatedSwap({ pending = true, working = false, existing = true }
     "appendSystem",
     "tr",
     "refreshContextRingForScope",
+    "offerUnseenChat",
     `${COMPLETE_DEDICATED_SWAP}\n${SETTLE_CANCELLED_SWAP}\nreturn { completeDedicatedWorkflowSessionSwap, settlePendingDedicatedWorkflowSwapAfterCancellation, state: () => ({ pendingDedicatedWorkflowSwap, dedicatedWorkflowSwapAckPending, thread }) };`,
   )(
     () => false,
@@ -131,6 +132,7 @@ function buildDedicatedSwap({ pending = true, working = false, existing = true }
     (text) => events.push(["system", text]),
     (_key, fallback) => fallback,
     () => events.push(["refresh"]),
+    () => {},
   );
   return { complete: complete.completeDedicatedWorkflowSessionSwap, settle: complete.settlePendingDedicatedWorkflowSwapAfterCancellation, state: complete.state, events };
 }

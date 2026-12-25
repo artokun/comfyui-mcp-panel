@@ -42,6 +42,11 @@ import tempfile
 import time
 from urllib.parse import parse_qs, urlencode, urlparse
 
+try:
+    from . import media_bytes as _media_bytes
+except ImportError:  # loaded by file path in the unit tests
+    import media_bytes as _media_bytes
+
 _log = logging.getLogger("comfyui_mcp_panel.civitai")
 
 # --- CivitAI contract (mirrors comfyui-mcp-mobile/lib/features/civitai) ---------
@@ -105,6 +110,24 @@ _SEARCH_PATH = "/api/trpc/semanticImageSearch.search"
 _REACTION_PATH = "/api/trpc/reaction.toggle"
 _COLLECTION_WRITES = {"/api/trpc/collection.saveItem", "/api/trpc/collection.upsert"}
 _GENERATION_PATH = "/api/trpc/image.getGenerationData"
+# The only calls the signed-in user's session is ever attached to: exactly what
+# the panel's CivitAI view does for them. Everything else goes out signed out.
+_SESSION_READS = {
+    _SEARCH_PATH,
+    _GENERATION_PATH,
+    "/api/trpc/collection.getAllUser",
+    "/api/trpc/image.getInfinite",
+}
+_SESSION_WRITES = _COLLECTION_WRITES | {_REACTION_PATH}
+# Everything the panel's CivitAI view asks for. A request for any other path is
+# refused, so the caller's address only chooses among these.
+_API_PATHS = _SESSION_READS | _SESSION_WRITES | {
+    "/api/trpc/leaderboard.getLeaderboard",
+    "/api/v1/creators",
+    "/api/v1/images",
+    "/api/v1/models",
+}
+_MODEL_PATH = re.compile(r"/api/v1/models/[0-9]{1,20}")
 
 
 def _search_scope_denied(text):
@@ -243,7 +266,7 @@ def _host_ok(url):
         return (
             target.scheme == "https"
             and target.netloc.lower() == _API_ORIGIN
-            and target.path.startswith("/api/")
+            and (target.path in _API_PATHS or _MODEL_PATH.fullmatch(target.path) is not None)
         )
     except Exception:
         return False
@@ -291,17 +314,29 @@ _MEDIA_TYPES = frozenset({
 })
 
 
+# An IPv6-only network reaches an IPv4 site at this prefix plus the site's IPv4 address.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def _ip_public(ip_str):
     """True when the address is a plain public one — not private, loopback,
-    link-local, reserved, multicast, or unspecified (IPv4-mapped IPv6 is
-    unwrapped first so ::ffff:127.0.0.1 can't smuggle loopback through)."""
+    link-local, shared (100.64.0.0/10: carrier NAT, Tailscale, some cloud metadata
+    services), reserved, multicast, or unspecified. IPv4-mapped and NAT64 addresses
+    are judged by the IPv4 address inside, so ::ffff:127.0.0.1 can't smuggle
+    loopback through."""
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return not (
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip.sixtofour is not None or ip.teredo is not None or ip.is_site_local:
+            # Tunnels that carry an IPv4 address inside, and the old private range.
+            return False
+    return ip.is_global and not (
         ip.is_private
         or ip.is_loopback
         or ip.is_link_local
@@ -333,6 +368,54 @@ async def _resolves_public(host):
         return False
     ips = {info[4][0] for info in infos}
     return bool(ips) and all(_ip_public(ip) for ip in ips)
+
+
+def _public_only_resolver(is_public=None):
+    """An aiohttp resolver that refuses to hand over a non-public address.
+
+    ``_resolves_public`` checks a name before a hop, but the connection then
+    resolves the name AGAIN, and a hostile DNS server can answer the two lookups
+    differently. Filtering inside the resolver the connector itself uses closes
+    that gap: the address that was checked is the address that is dialed.
+    """
+    from aiohttp.abc import AbstractResolver
+    from aiohttp.resolver import ThreadedResolver
+
+    check = is_public or _ip_public
+
+    class _PublicOnlyResolver(AbstractResolver):
+        def __init__(self):
+            self._inner = ThreadedResolver()
+
+        async def resolve(self, host, port=0, family=socket.AF_INET):
+            infos = await self._inner.resolve(host, port, family)
+            for info in infos:
+                if not check(info["host"]):
+                    raise OSError(
+                        "refusing to reach {}: it resolves to a non-public address".format(host)
+                    )
+            return infos
+
+        async def close(self):
+            await self._inner.close()
+
+    return _PublicOnlyResolver()
+
+
+def _failure_kind(error):
+    """Why a request to CivitAI failed, in fixed words. The exception's own text
+    can name local addresses and files, so it only goes to ComfyUI's log."""
+    import aiohttp
+
+    if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
+        return "the request timed out"
+    if isinstance(error, (aiohttp.ClientConnectorCertificateError, aiohttp.ClientSSLError)):
+        return "the secure connection could not be verified"
+    if isinstance(error, aiohttp.ClientConnectorError):
+        return "the connection could not be opened (network, DNS or firewall)"
+    if isinstance(error, (aiohttp.ClientError, OSError)):
+        return "the connection was interrupted"
+    return "unexpected error"
 
 
 def _grant_marker(header):
@@ -648,17 +731,42 @@ class _LoopbackLogin:
             self._retire(flow)
 
 
-def register(routes, web, app=None):
-    """Register the CivitAI proxy routes on ``PromptServer.instance.routes``."""
+def register(routes, web, app=None, cross_origin_denial=None, private_denial=None):
+    """Register the CivitAI proxy routes on ``PromptServer.instance.routes``.
+
+    Both checks are the pack's own (callables taking the request; ``None`` lets it
+    through). ``cross_origin_denial`` refuses another site's page.
+    ``private_denial`` also refuses a caller on another computer that names no page;
+    it guards the user's CivitAI session and what only this page asks for. Neither is
+    a login."""
     import aiohttp  # ComfyUI ships aiohttp
-    # Bare-name import: the registry's network rule matches the DOTTED module
-    # spelling of the session class. ClientTimeout is not matched, so it stays
-    # dotted and obvious.
-    from aiohttp import ClientSession
     from yarl import URL  # aiohttp's own URL type (for manual redirect joins)
 
-    def _session():
-        return ClientSession(timeout=aiohttp.ClientTimeout(total=30), cookie_jar=aiohttp.DummyCookieJar())
+    def _session(timeout=30):
+        """For CivitAI's own fixed addresses. Some VPNs and proxies answer every name
+        with a non-public address, so these must not go through _public_session."""
+        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout), cookie_jar=aiohttp.DummyCookieJar())
+
+    def _public_session(timeout):
+        """For addresses a redirect names: it can only connect to public ones, checked
+        as it dials."""
+        return aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=timeout),
+            cookie_jar=aiohttp.DummyCookieJar(),
+            connector=aiohttp.TCPConnector(resolver=_public_only_resolver()),
+        )
+
+    private = private_denial or cross_origin_denial
+
+    def _refused(request, denial=cross_origin_denial):
+        if denial is not None and denial(request) is not None:
+            return _proxy_error(web, "this route only answers the ComfyUI page it was served from. "
+                                "Behind a reverse proxy, pass the Host header through "
+                                "(nginx: proxy_set_header Host $http_host;)", 403)
+        return None
+
+    def _may_use_session(request):
+        return private_denial is None or private_denial(request) is None
 
     token_lock = asyncio.Lock()
     login_flow = _LoopbackLogin(web, _session, token_lock)
@@ -699,6 +807,9 @@ def register(routes, web, app=None):
         nonlocal rejected_write
         # Body: {url, method?, headers?, body?, auth?}. `url` must be an allow-listed
         # CivitAI API URL. Only reads can be retried. A second toggle undoes the first.
+        refused = _refused(request, private)
+        if refused is not None:
+            return refused
         try:
             spec = await request.json()
         except Exception:
@@ -719,7 +830,8 @@ def register(routes, web, app=None):
             path = urlparse(url).path
             reaction = method == "POST" and path == _REACTION_PATH
             collection_write = method == "POST" and path in _COLLECTION_WRITES
-            headers = await _authed_headers(session, bool(spec.get("auth")), verify_reaction=reaction)
+            use_session = bool(spec.get("auth")) and path in (_SESSION_READS if method == "GET" else _SESSION_WRITES)
+            headers = await _authed_headers(session, use_session, verify_reaction=reaction)
             if reaction and "Authorization" not in headers:
                 return _proxy_error(web, "Sign in to CivitAI before reacting.", 401)
             if collection_write and "Authorization" not in headers:
@@ -806,7 +918,8 @@ def register(routes, web, app=None):
                     if not retry:
                         if not read:
                             return _proxy_error(web, "CivitAI did not confirm the change. Check its status before trying again.", 502)
-                        return _proxy_error(web, "could not reach CivitAI: " + str(e), 502, retryable=True)
+                        _log.warning("civitai api failed: %s (%s)", _failure_kind(e), type(e).__name__)
+                        return _proxy_error(web, "could not reach CivitAI: " + _failure_kind(e), 502, retryable=True)
         return _proxy_error(web, "could not reach CivitAI", 502, retryable=True)
 
     # Upper bound on a single proxied media body (thumbs + full images). Generous
@@ -817,13 +930,16 @@ def register(routes, web, app=None):
     async def _civitai_media(request):
         # ?uuid=&transform=&ext=  → stream the CDN bytes with bot-gate headers.
         # Each value is one plain path segment, so it cannot change the URL's path.
+        refused = _refused(request)
+        if refused is not None:
+            return refused
         uuid = request.query.get("uuid", "")
         transform = request.query.get("transform", "width=450")
         ext = request.query.get("ext", "jpeg")
         if not _MEDIA_ID.fullmatch(uuid) or not _MEDIA_TRANSFORM.fullmatch(transform) or ext not in _MEDIA_EXTS:
             return web.Response(status=400, text="uuid, transform or ext is not valid")
         url = "{}/{}/{}/x.{}".format(_CDN_BASE, uuid, transform, ext)
-        async with _session() as session:
+        async with _session() as session, _public_session(30) as redirected:
             try:
                 for _ in range(4):
                     async with session.get(url, headers=_API_HEADERS, allow_redirects=False) as resp:
@@ -838,6 +954,7 @@ def register(routes, web, app=None):
                             ):
                                 return web.Response(status=502, text="CivitAI redirected the image to a host this proxy will not follow")
                             url = target
+                            session = redirected
                             continue
                         if resp.status != 200:
                             return web.Response(status=resp.status)
@@ -857,17 +974,20 @@ def register(routes, web, app=None):
                             if total > _MEDIA_CAP:
                                 return web.Response(status=413, text="media too large")
                             chunks.append(chunk)
+                        body = b"".join(chunks)
+                        # The header above is only CivitAI's claim; the bytes decide.
+                        head = body[:_media_bytes.HEAD_BYTES]
+                        kind = _media_bytes.image_type(head) or _media_bytes.video_type(head)
+                        if kind is None:
+                            return web.Response(status=502, text="CivitAI did not return an image or video")
                         return web.Response(
-                            body=b"".join(chunks),
-                            content_type=ctype,
-                            headers={
-                                "Cache-Control": "public, max-age=86400",
-                                "X-Content-Type-Options": "nosniff",
-                            },
+                            body=body,
+                            content_type=kind,
+                            headers={"Cache-Control": "public, max-age=86400", **_media_bytes.NOSNIFF},
                         )
                 return web.Response(status=502, text="CivitAI redirected the image too many times")
             except Exception as e:
-                _log.warning("civitai media failed: %s", e)
+                _log.warning("civitai media failed: %s (%s)", _failure_kind(e), type(e).__name__)
                 return web.Response(status=502, text="could not load the image from CivitAI")
 
     # Model-version file download (the Workflows tab's "load onto canvas").
@@ -878,20 +998,23 @@ def register(routes, web, app=None):
     # (B2 rejects requests carrying both its query signature and a foreign
     # Authorization header). Many workflow files download signed-out; gated
     # ones (early access etc.) surface their 401/403 to the panel as-is.
+    _ERROR_CAP = 64 * 1024
     _DL_CAP = 100 * 1024 * 1024  # workflow archives are KB-sized; 100MB is generous
     _REDIRECTS = (301, 302, 303, 307, 308)
 
     @routes.get("/comfyui_mcp_panel/civitai/download")
     async def _civitai_download(request):
+        refused = _refused(request, private)
+        if refused is not None:
+            return refused
         version_id = request.query.get("versionId", "")
-        if not version_id.isdigit():
+        if not (version_id.isascii() and version_id.isdigit()):
             return _proxy_error(web, "a numeric versionId is required", 400)
         q = {k: request.query[k] for k in ("type", "format") if request.query.get(k)}
         url = _DOWNLOAD_BASE + version_id
         if q:
             url += "?" + urlencode(q)
-        timeout = aiohttp.ClientTimeout(total=300)
-        async with ClientSession(timeout=timeout) as session:
+        async with _session(300) as session, _public_session(300) as redirected:
             headers = await _authed_headers(session, True)  # OAuth when signed in
             streaming = False  # once True, headers are sent — no 502 fallback
             try:
@@ -923,9 +1046,20 @@ def register(routes, web, app=None):
                                 return _proxy_error(web, "CivitAI redirected the download to a host this proxy will not follow", 502)
                             url = str(u)
                             headers = dict(_API_HEADERS)  # drop Authorization on the hop
+                            session = redirected
                             continue
                         if resp.status != 200:
-                            return web.Response(status=resp.status, text=await resp.text())
+                            # CivitAI's own explanation, bounded, and never as a page.
+                            reason = bytearray()
+                            async for chunk in resp.content.iter_chunked(1 << 14):
+                                reason += chunk
+                                if len(reason) > _ERROR_CAP:
+                                    break
+                            return web.Response(
+                                status=resp.status,
+                                text=reason[:_ERROR_CAP].decode("utf-8", errors="replace"),
+                                headers={"X-Content-Type-Options": "nosniff"},
+                            )
                         # A 200 that is an HTML page (not a file) is a rendered
                         # login/interstitial — treat it as auth-required rather
                         # than handing the panel an HTML "workflow" to choke on.
@@ -934,17 +1068,29 @@ def register(routes, web, app=None):
                             return _proxy_error(web, "sign-in required to download this file", 401)
                         if (resp.content_length or 0) > _DL_CAP:
                             return _proxy_error(web, "the file is larger than the {} MB download limit".format(_DL_CAP // (1024 * 1024)), 413)
+                        # This route exists for workflow files: a zip or JSON, by its
+                        # first bytes, and nothing else.
+                        head = b""
+                        while len(head) < _media_bytes.HEAD_BYTES:
+                            chunk = await resp.content.read(_media_bytes.HEAD_BYTES - len(head))
+                            if not chunk:
+                                break
+                            head += chunk
+                        if not _media_bytes.is_workflow_file(head):
+                            return _proxy_error(web, "CivitAI did not return a workflow file (.json or .zip)", 502)
                         # Stream through — no 100MB buffer. Past the cap the
                         # headers are already gone, so abort the connection:
                         # the browser sees a failed fetch, never a silently
                         # truncated file.
-                        out = web.StreamResponse(status=200)
+                        out = web.StreamResponse(status=200, headers=_media_bytes.NOSNIFF)
                         out.content_type = "application/octet-stream"
-                        if resp.content_length:
+                        # A compressed answer is unpacked here, so its length is not ours.
+                        if resp.content_length and "Content-Encoding" not in resp.headers:
                             out.content_length = resp.content_length
                         await out.prepare(request)
                         streaming = True
-                        total = 0
+                        await out.write(head)
+                        total = len(head)
                         async for chunk in resp.content.iter_chunked(1 << 16):
                             total += len(chunk)
                             if total > _DL_CAP:
@@ -956,16 +1102,19 @@ def register(routes, web, app=None):
                         return out
                 return _proxy_error(web, "CivitAI redirected the download too many times", 502, retryable=True)
             except Exception as e:
-                # Surface the traceback to ComfyUI's log — a swallowed handler
-                # exception here reads as an opaque 502 to the panel.
-                _log.warning("civitai download failed: %s", e, exc_info=True)
+                # A network failure gets one line without its own text, which can
+                # hold a signed address. Anything unexpected gets a traceback.
+                _log.warning(
+                    "civitai download failed: %s (%s)", _failure_kind(e), type(e).__name__,
+                    exc_info=not isinstance(e, (aiohttp.ClientError, asyncio.TimeoutError, OSError)),
+                )
                 if streaming:
                     # mid-stream failure: headers are gone — abort the
                     # connection so the client's fetch fails loudly
                     if request.transport is not None:
                         request.transport.close()
                     raise
-                return _proxy_error(web, "the download failed: " + str(e), 502, retryable=True)
+                return _proxy_error(web, "the download failed: " + _failure_kind(e), 502, retryable=True)
 
     @routes.post("/comfyui_mcp_panel/civitai/oauth/start")
     async def _oauth_start(request):
@@ -1015,6 +1164,9 @@ def register(routes, web, app=None):
     @routes.get("/comfyui_mcp_panel/civitai/oauth/status")
     async def _oauth_status(request):
         nonlocal rejected_write
+        # Whether somebody is signed in is as private as the session itself.
+        if not _may_use_session(request):
+            return _proxy_error(web, "the CivitAI session is only shown to the page this ComfyUI serves", 403)
         async with _session() as session:
             async with token_lock:
                 denied, rejected_write = rejected_write, None

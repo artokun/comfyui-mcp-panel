@@ -77,11 +77,11 @@ Every provider shares one orchestrator on one loopback port (default
 ## Quickstart
 
 1. **Install the pack** from ComfyUI Manager or with git, as described under
-   [Install](#install). Restart ComfyUI; an **Agent** tab (💬) appears in the sidebar.
+   [Install](#install). Restart ComfyUI; a **ComfyUI-MCP** tab (💬) appears in the sidebar.
 2. **Sign in to your provider once** so the agent can run on your subscription (Node ≥ 22):
    - Claude (via the Claude CLI): `claude` (or `claude setup-token`)
    - ChatGPT (via the Codex CLI): `codex login`
-3. **Open the Agent tab**, pick **Claude** or **ChatGPT** in the backend picker,
+3. **Open the ComfyUI-MCP tab**, pick **Claude** or **ChatGPT** in the backend picker,
    and click **Connect**. The panel starts that provider's background orchestrator
    on your subscription — no API keys — and the status pill turns green.
 4. **Type a request** — "build a Flux txt2img graph and run it" — and watch the
@@ -93,15 +93,22 @@ Every provider shares one orchestrator on one loopback port (default
 **Via ComfyUI Manager:**
 
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
-2. Click the version number and choose the entry with the highest version number (1.2.2 or
+2. Click the version number and choose the entry with the highest version number (1.3.0 or
    newer). Go by the number, not by the word **Latest**: depending on your ComfyUI version,
-   the right entry is called **Latest (1.2.2)** or just **1.2.2**. The entry that is already
+   the right entry is called **Latest (1.3.0)** or just **1.3.0**. The entry that is already
    selected can be an old version.
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
-Manager shows a warning triangle, because the Comfy Registry hasn't finished reviewing
+Manager can show a warning triangle, because the Comfy Registry hasn't finished reviewing
 this version. If Manager doesn't allow the install, use git.
+
+To update, follow the same steps and choose the entry with the highest version number, not
+**Latest stable**. Don't use Manager's **Update** or **Update All** buttons for the panel:
+they can install an older version. If that happened, follow the steps again. Your chats,
+settings, apps and keys are kept.
+
+Manager 3.x has a different window: press **Switch Ver** there and pick the number.
 
 **Via git:**
 
@@ -110,7 +117,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/artokun/comfyui-mcp-panel
 ```
 
-Restart ComfyUI and reload the page. A new **Agent** tab (💬) appears in the sidebar.
+Restart ComfyUI and reload the page. A new **ComfyUI-MCP** tab (💬) appears in the sidebar.
 
 ## Connect
 
@@ -123,7 +130,7 @@ claude        # Claude — or: claude setup-token
 codex login   # ChatGPT (Codex)
 ```
 
-Open the **Agent** tab, **pick a provider** in the backend picker (Claude /
+Open the **ComfyUI-MCP** tab, **pick a provider** in the backend picker (Claude /
 ChatGPT chips), and click **Connect**. The panel starts that provider's
 autonomous background agent — `npx -y comfyui-mcp@latest connect`, running
 on your **subscription** (no API keys) — and the status pill turns green. Type a

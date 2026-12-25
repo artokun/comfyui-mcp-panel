@@ -95,6 +95,16 @@ def _recover(target, baseline, text):
                 pass
 
 
+# The code is for programs, the sentence for people. Keep both.
+_REFUSED = {
+    "saved": False,
+    "error": "cross_origin_denied",
+    "message": "Refused, nothing was saved: this endpoint only answers the ComfyUI page it was served from, "
+               "and only when the browser confirms that. Browsers do so over https and on ComfyUI's own "
+               "computer (localhost), not over plain http from another computer.",
+}
+
+
 def register(routes, web, manager, cross_origin_denial):
     if not callable(getattr(manager, "get_request_user_filepath", None)):
         return
@@ -110,7 +120,7 @@ def register(routes, web, manager, cross_origin_denial):
     async def recover_save(request):
         headers = request.headers
         if not headers.get("Origin") or headers.get("Sec-Fetch-Site") != "same-origin" or cross_origin_denial(request):
-            return web.Response(status=403)
+            return web.json_response(_REFUSED, status=403)
         if request.content_type != "application/json" or headers.get("Content-Encoding"):
             return web.Response(status=415)
         if not request.content_length or request.content_length > _MAX_BODY:

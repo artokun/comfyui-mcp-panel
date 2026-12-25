@@ -251,6 +251,7 @@ test("#296: hello advertises comfyui_path when a local workspace is known", () =
   assert.equal(frame.comfyui_path, "C:\\AI\\ComfyUI_windows_portable");
   assert.equal(frame.backend, "codex");
   assert.equal(frame.comfyui_url, "http://127.0.0.1:8188");
+  assert.equal("address_confirmed" in frame, false);
 });
 
 test("#296: comfyui_path is omitted (never blank) when unknown", () => {
@@ -1545,4 +1546,13 @@ test("#654: #278's guard is NOT relaxed to make room for this", () => {
   // restart was the tempting wrong fix: at `comfy_reboot` reply time ComfyUI is
   // on its way DOWN, so a hello there reaches nothing.
   assert.equal(shouldRehelloAfterCommand("comfy_reboot", { ok: true }), false);
+});
+
+test("hello says beside the ComfyUI address that the person confirmed it", () => {
+  const comfyuiUrl = "https://comfy.example";
+  assert.equal(buildHelloPayload({ comfyuiUrl, comfyuiUrlConfirmed: true }).address_confirmed, true);
+  for (const comfyuiUrlConfirmed of [false, undefined, "yes", 1]) {
+    assert.equal("address_confirmed" in buildHelloPayload({ comfyuiUrl, comfyuiUrlConfirmed }), false);
+  }
+  assert.equal("address_confirmed" in buildHelloPayload({ comfyuiUrl: "", comfyuiUrlConfirmed: true }), false, "no address, nothing confirmed");
 });

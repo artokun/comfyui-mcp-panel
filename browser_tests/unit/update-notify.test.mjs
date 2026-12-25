@@ -28,6 +28,7 @@ import {
   pickInstallableLatest,
   readBrowserClientContext,
   resolveUpdateState,
+  waitForRestartedVersion,
   shouldOfferHostMutation,
   shouldSurfaceUpdateNotice,
   summarizeChangelogMarkdown,
@@ -474,4 +475,113 @@ test("#1942 the notice is scheduled on mount the way what's-new is, and is not a
   assert.match(PANEL_SRC, /lsGet\(UPDATE_NOTICE_DISMISS_KEY\)/);
   assert.match(PANEL_SRC, /lsSet\(UPDATE_NOTICE_DISMISS_KEY,/);
   assert.equal(UPDATE_NOTICE_DISMISS_KEY, "comfyui-mcp.panel.updateNoticeDismissed");
+});
+
+// The restart is only over once ComfyUI was seen down and answers again. A git pull
+// changes the version on disk before that.
+const answers = (...list) => async () => {
+  const next = list.length > 1 ? list.shift() : list[0];
+  if (next === "down") throw new Error("down");
+  return next;
+};
+const fakeTime = () => {
+  let t = 0;
+  return { now: () => t, sleep: async (ms) => { t += ms; } };
+};
+
+test("waitForRestartedVersion ignores the version until ComfyUI has been down and is back", async () => {
+  const back = await waitForRestartedVersion({
+    probe: answers("1.3.0", "1.3.0", "down", "down", "1.3.0"), ...fakeTime(),
+  });
+  assert.deepEqual(back, { restarted: true, version: "1.3.0" });
+  for (const probe of [answers("1.2.2"), answers("1.2.2", "down")]) {
+    assert.deepEqual(await waitForRestartedVersion({ probe, ...fakeTime() }), { restarted: false, version: "" });
+  }
+});
+
+/** The shipped click handler, with ComfyUI and Manager replaced. */
+async function clickUpdate({
+  kind = "update", before = "1.2.2", after = "1.3.0", back = true,
+  update = { queued: true, updated: true }, queueFinished = true, reboot = { rebooting: true },
+} = {}) {
+  const start = PANEL_SRC.indexOf("async function applyPanelUpdate(");
+  const src = PANEL_SRC.slice(start, PANEL_SRC.indexOf("\n  }\n", start) + 4);
+  const calls = [];
+  const said = [];
+  // Everything is said in the notice: a line in the chat is gone with its next redraw.
+  const notice = {
+    set textContent(text) { this.done = true; said.push(text); },
+    querySelector: () => ({ set textContent(text) { if (text) said.push(text); } }),
+  };
+  const button = { disabled: false, textContent: "Install and restart" };
+  const updateBadge = { hidden: false };
+  const deps = {
+    readBrowserClientContext, shouldOfferHostMutation: () => true,
+    tr: (_key, text, vars = {}) => text.replace(/\{(\w+)\}/g, (_m, name) => vars[name]),
+    appendSystem: (text) => said.push(`chat: ${text}`),
+    updateNotice: notice,
+    api: { fetchApi: async () => ({ ok: true, json: async () => ({ version: before }) }) },
+    PANEL_VERSION: "1.2.2",
+    GRAPH_TOOL_EXECUTORS: {
+      graph_update_node: async (args) => { calls.push(["update", args]); if (update instanceof Error) throw update; return update; },
+      comfy_reboot: async () => { calls.push(["reboot"]); return reboot; },
+    },
+    managerQueueFinished: async () => { calls.push(["queue"]); return queueFinished; },
+    waitForRestartedVersion: async () => ({ restarted: back, version: back ? after : "" }),
+    updateBadge,
+  };
+  const apply = new Function(...Object.keys(deps), `${src}\nreturn applyPanelUpdate;`)(...Object.values(deps));
+  await apply({ kind, button });
+  return { calls: calls.map(([name]) => name), said: said.join("\n"), button, notice, updateBadge };
+}
+
+test("the Update button says when the new version is installed", async () => {
+  const r = await clickUpdate();
+  assert.deepEqual(r.calls, ["update", "reboot"]);
+  assert.match(r.said, /^Panel 1\.3\.0 is installed\. Reload this page/);
+  assert.equal(r.notice.done, true);
+  assert.equal(r.updateBadge.hidden, true);
+});
+
+test("the Update button says when the version did not change, and can be used again", async () => {
+  const r = await clickUpdate({ after: "1.2.2" });
+  assert.match(r.said, /still version 1\.2\.2\. The update was not installed/);
+  assert.equal(r.notice.done, undefined);
+  assert.equal(r.button.disabled, false);
+  assert.equal(r.button.textContent, "Install and restart");
+});
+
+test("a plain restart succeeds when the files were already newer", async () => {
+  const r = await clickUpdate({ kind: "restart", before: "1.3.0", after: "1.3.0" });
+  assert.deepEqual(r.calls, ["reboot"]);
+  assert.match(r.said, /^Panel 1\.3\.0 is installed/);
+});
+
+test("ComfyUI is not restarted while Manager may still be installing the update", async () => {
+  const pending = { queued: true, updated: false, pending: true };
+  assert.deepEqual((await clickUpdate({ update: pending })).calls, ["update", "queue", "reboot"]);
+  const r = await clickUpdate({ update: pending, queueFinished: false });
+  assert.deepEqual(r.calls, ["update", "queue"]);
+  assert.match(r.said, /still installing the update/);
+  assert.equal(r.button.disabled, false);
+});
+
+test("while Manager doesn't know the panel yet, the Update button says to wait", async () => {
+  const keyError = new Error("ComfyUI-Manager failed: Traceback ... KeyError: 'comfyui-agent-panel'");
+  for (const update of [{ queued: false, unmanaged_pack: true, note: "Could not resolve" }, keyError]) {
+    const r = await clickUpdate({ update });
+    assert.deepEqual(r.calls, ["update"]);
+    assert.match(r.said, /^ComfyUI-Manager doesn't know this panel yet\..* Wait, then try again\./);
+    assert.equal(r.button.disabled, false);
+  }
+  assert.match((await clickUpdate({ update: new Error("disk full") })).said, /^Could not apply the update: disk full$/);
+});
+
+test("a restart that fails or does not come back frees the button and says so", async () => {
+  const failed = await clickUpdate({ reboot: { rebooting: false, error: "HTTP 403" } });
+  assert.equal(failed.said, "HTTP 403");
+  assert.equal(failed.button.disabled, false);
+  const gone = await clickUpdate({ back: false });
+  assert.match(gone.said, /has not come back/);
+  assert.equal(gone.button.disabled, false);
 });

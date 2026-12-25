@@ -186,7 +186,7 @@ test("#2108 the counter is raised BEFORE graph_connect touches the graph", () =>
   const at = bundle.indexOf("graph_connect({ from_node_id");
   assert.ok(at > -1);
   const guard = bundle.indexOf("ensureLinkIdHeadroom(graph);", at);
-  const mutate = bundle.indexOf('["connect"](', at);
+  const mutate = bundle.indexOf('.connect(', at);
   assert.ok(guard > -1);
   assert.ok(guard < mutate, "the headroom guard must precede the first connect mutation");
 });

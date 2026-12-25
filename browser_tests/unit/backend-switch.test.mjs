@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { BACKEND_SWITCH, planBackendHandover, runBackendSwitch } from "../../web/js/lib/backend-switch.js";
+import { BACKEND_SWITCH, runBackendSwitch } from "../../web/js/lib/backend-switch.js";
 
 const PANEL_SRC = readFileSync(
   fileURLToPath(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url)),
@@ -33,26 +33,14 @@ function recorder({
   live = "claude",
   picked = "claude",
   invalidate = async () => true,
-  replay = "prior chat",
-  // mcp#884 — what the STORE says the incoming backend already has. Defaults to
-  // false ("no conversation yet"), which is the pre-mcp#884 world every test
-  // below was written against, so their meaning is unchanged.
-  incomingHasConversation = false,
 } = {}) {
   const log = [];
-  // Recorded OFF the ordered log on purpose. These two are queries, not commits;
-  // logging them would shift every positional assertion in this file and make a
-  // behavioural change look like an ordering regression.
+  // Recorded OFF the ordered log, so the options don't shift positional assertions.
   const invalidateOpts = [];
-  const askedAbout = [];
   let liveBackend = live;
   const effects = {
     liveBackend: () => liveBackend,
     pickedBackend: () => picked,
-    incomingHasConversation: (b) => {
-      askedAbout.push(b);
-      return incomingHasConversation;
-    },
     invalidate: async (opts) => {
       invalidateOpts.push(opts);
       log.push("invalidate");
@@ -64,18 +52,11 @@ function recorder({
     seedPrefs: (b) => log.push(`seedPrefs:${b}`),
     commitSelection: (b) => log.push(`commitSelection:${b}`),
     endTurn: () => log.push("endTurn"),
-    buildReplay: () => {
-      log.push("buildReplay");
-      return replay;
-    },
-    // The ARGUMENT matters now: `armContext(null)` is the CLEAR (mcp#884), and a
-    // recorder that logged both as "armContext" would let arming the outgoing
-    // transcript into the incoming conversation pass as a clear.
-    armContext: (ctx) => log.push(ctx == null ? "clearContext" : "armContext"),
+    disarm: () => log.push("disarm"),
     teardownAndConnect: () => log.push("teardownAndConnect"),
     disclose: (reason) => log.push(`disclose:${reason}`),
   };
-  return { log, effects, invalidateOpts, askedAbout, setLive: (b) => { liveBackend = b; } };
+  return { log, effects, invalidateOpts, setLive: (b) => { liveBackend = b; } };
 }
 
 /**
@@ -87,7 +68,7 @@ function recorder({
  * succeeded. A turn whose session id is already gone cannot resume, so leaving MID_TASK_KEY
  * armed would make the mid-task nudge fire into a fresh empty session claiming full context.
  */
-const COMMITS = ["seedPrefs", "commitSelection", "buildReplay", "armContext", "teardownAndConnect"];
+const COMMITS = ["seedPrefs", "commitSelection", "disarm", "teardownAndConnect"];
 /** Effects are logged as `name` or `name:arg`; match on the name half. */
 const at = (log, name) => log.findIndex((e) => e === name || e.startsWith(`${name}:`));
 const ran = (log, name) => at(log, name) !== -1;
@@ -141,7 +122,6 @@ test("#1184 a NON-switch never consults the history store", async () => {
     assert.ok(ran(log, "teardownAndConnect"), `${label}: must still connect`);
     // Session-scoped work belongs to a switch only.
     assert.ok(!ran(log, "endTurn"), `${label}: no turn to end`);
-    assert.ok(!ran(log, "armContext"), `${label}: nothing to replay`);
   }
 });
 
@@ -166,11 +146,8 @@ test("#1184 a handshake landing during the invalidate does NOT discard the user'
 });
 
 test("#1184 a handshake that landed on the TARGET stops it being a switch", async () => {
-  // The case the re-read actually exists for. If the handshake landed on the very backend
-  // being asked for, the new provider already holds the conversation — arming the
-  // "continued in a fresh AI session" preamble against it would replay the whole transcript
-  // to the session that is already carrying it, which is the #1184 leak by another route.
-  const rec = recorder({ live: "claude", replay: "User: hi" });
+  // The case the re-read actually exists for: the result must not claim a switch.
+  const rec = recorder({ live: "claude" });
   rec.effects.invalidate = async () => {
     rec.log.push("invalidate");
     rec.setLive("codex"); // the handshake landed on the target
@@ -180,7 +157,6 @@ test("#1184 a handshake that landed on the TARGET stops it being a switch", asyn
 
   assert.equal(result.switched, false, "already on codex — this is no longer a switch");
   assert.equal(result.reason, BACKEND_SWITCH.CONNECTED);
-  assert.ok(!ran(rec.log, "armContext"), "the target already has the conversation");
   assert.ok(ran(rec.log, "commitSelection:codex"), "the pick is still recorded");
   assert.ok(ran(rec.log, "teardownAndConnect"), "and the connect still runs");
 });
@@ -211,23 +187,8 @@ test("#1184 the reseed predicate is preserved: reseed iff the target differs", a
   );
 });
 
-test("#1184 the replay is built AFTER the turn ends, and only armed when non-empty", async () => {
-  const withReplay = recorder({ live: "claude", replay: "User: hi" });
-  await runBackendSwitch("codex", withReplay.effects);
-  assert.ok(
-    at(withReplay.log, "buildReplay") > at(withReplay.log, "endTurn"),
-    "the transcript is captured after the turn is closed out",
-  );
-  assert.ok(ran(withReplay.log, "armContext"));
-
-  const empty = recorder({ live: "claude", replay: "" });
-  await runBackendSwitch("codex", empty.effects);
-  assert.ok(ran(empty.log, "buildReplay"), "it still asks");
-  assert.ok(!ran(empty.log, "armContext"), "…but arming an empty preamble would send a header with no chat");
-});
-
 // ---------------------------------------------------------------------------
-// mcp#884 — THE HANDOVER. Both consequences of one question.
+// THE HANDOVER: the outgoing session is kept, and nothing of its chat is passed on.
 // ---------------------------------------------------------------------------
 
 test("mcp#884 the OUTGOING backend's thread keeps its session across a switch", async () => {
@@ -246,73 +207,24 @@ test("mcp#884 the OUTGOING backend's thread keeps its session across a switch", 
   );
 });
 
-test("mcp#884 the incoming backend's OWN conversation is never handed the outgoing transcript", async () => {
-  // The other half. `loadThread` will resume the incoming backend's conversation and
-  // arm its own replay if it needs one; the outgoing transcript riding in as one-shot
-  // context would inject a different provider's chat into it.
-  const rec = recorder({ live: "claude", incomingHasConversation: true, replay: "User: hi" });
-  const result = await runBackendSwitch("codex", rec.effects);
-
-  assert.equal(result.switched, true, "it is still a switch");
-  assert.deepEqual(rec.askedAbout, ["codex"], "the STORE is asked about the INCOMING backend");
-  assert.ok(!ran(rec.log, "buildReplay"), "the outgoing transcript is not even built");
-  assert.ok(!ran(rec.log, "armContext"), "and nothing is armed against the incoming conversation");
-  assert.ok(
-    ran(rec.log, "clearContext"),
-    "a context armed earlier must be CLEARED, not merely skipped — it would ride the next message",
-  );
-});
-
-test("mcp#884 a backend with NO conversation still gets the fresh-chat replay", async () => {
-  // The long-standing, disclosed behaviour, deliberately preserved: switching to a
-  // provider you have never used starts a fresh chat carrying the prior transcript as
-  // one-shot context. Only the case where the incoming backend HAS a conversation changed.
-  const rec = recorder({ live: "claude", incomingHasConversation: false, replay: "User: hi" });
+test("a switch drops whatever is armed for the next message", async () => {
+  const rec = recorder({ live: "claude" });
   await runBackendSwitch("codex", rec.effects);
-
-  assert.deepEqual(rec.askedAbout, ["codex"]);
-  assert.ok(ran(rec.log, "buildReplay"), "the transcript is built");
-  assert.ok(ran(rec.log, "armContext"), "and armed into the fresh conversation");
-  assert.ok(!ran(rec.log, "clearContext"), "nothing is cleared on the fresh path");
+  assert.ok(at(rec.log, "disarm") > at(rec.log, "endTurn"), "dropped once the turn is over");
+  assert.ok(at(rec.log, "disarm") < at(rec.log, "teardownAndConnect"), "and before the new agent is dialled");
 });
 
-test("mcp#884 planBackendHandover is ONE decision, so the two halves cannot drift", () => {
-  // Stated on the pure function as well as through the run, because the whole point of
-  // extracting it is that session preservation and replay disposal are consequences of a
-  // single question rather than two independent guards someone can fix by halves.
-  assert.deepEqual(
-    planBackendHandover({ switching: true, incomingHasConversation: true }),
-    { preserveOutgoingSession: true, replay: "clear" },
-  );
-  assert.deepEqual(
-    planBackendHandover({ switching: true, incomingHasConversation: false }),
-    { preserveOutgoingSession: true, replay: "arm" },
-  );
-  // A non-switch decides nothing: no session to hand over, no replay to dispose of.
-  for (const incoming of [true, false]) {
-    assert.deepEqual(
-      planBackendHandover({ switching: false, incomingHasConversation: incoming }),
-      { preserveOutgoingSession: false, replay: "leave" },
-    );
+test("a pick made before the first connection drops it too; a re-pick keeps it", async () => {
+  const pick = recorder({ live: null, picked: "claude" });
+  await runBackendSwitch("codex", pick.effects);
+  assert.ok(ran(pick.log, "disarm"));
+
+  // Reconnecting the same agent is not a switch: a chat opened offline still continues.
+  for (const live of [null, "codex"]) {
+    const same = recorder({ live, picked: "codex" });
+    await runBackendSwitch("codex", same.effects);
+    assert.ok(!ran(same.log, "disarm"));
   }
-  assert.deepEqual(
-    planBackendHandover(),
-    { preserveOutgoingSession: false, replay: "leave" },
-    "called with nothing it must decide nothing, not throw",
-  );
-});
-
-test("mcp#884 a NON-switch never asks the store about the incoming backend", async () => {
-  // Same rule as the invalidate: a first connect and a re-pick must stay fully
-  // synchronous and must not be gated on history-store state.
-  const firstConnect = recorder({ live: null, picked: "claude" });
-  await runBackendSwitch("codex", firstConnect.effects);
-  assert.deepEqual(firstConnect.askedAbout, [], "a first connect asks nothing");
-  assert.deepEqual(firstConnect.invalidateOpts, [], "and invalidates nothing");
-
-  const rePick = recorder({ live: "codex", picked: "codex" });
-  await runBackendSwitch("codex", rePick.effects);
-  assert.deepEqual(rePick.askedAbout, [], "a re-pick of the live backend asks nothing");
 });
 
 // ---------------------------------------------------------------------------
@@ -431,7 +343,7 @@ test("#1184 WIRING: the panel delegates, and keeps no commit above the guard", (
     [/localStorage\.setItem/, "the persisted pick — this one outlives the tab"],
     [/renderBackendChips\(/, "the chip paint"],
     [/endTurnLocally\(/, "the working indicator and MID_TASK_KEY"],
-    [/armContext\(/, "the one-shot replay, which client.stop() does NOT disarm"],
+    [/disarm\(/, "what is armed for the next message"],
     [/seedPrefsForBackendSwitch\(/, "the prefs reseed"],
   ];
   for (const [re, what] of LEAKS) {

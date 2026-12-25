@@ -203,6 +203,7 @@ function buildCommandReplyClient(onReload) {
       deferChangeTrackerSnapshot: noop,
       trackerStillOwnsCanvas: () => true,
       getWorkflowTitle: () => "Untitled",
+      confirmedAddresses: { confirmed: () => false },
       comfyuiUrlForAgent: () => "http://comfy.test",
       localComfyuiPathForAgent: () => null,
       workflowStableUuid: () => "workflow-1830",

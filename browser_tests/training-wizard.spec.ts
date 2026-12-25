@@ -190,3 +190,78 @@ test('character LoRA wizard: gather → label → launch → monitor', async ({
   expect(start.args.trigger).toBe('ohwx')
   expect((start.args.params as { steps: number }).steps).toBe(2000)
 })
+
+const REFUSED = {
+  status: 403,
+  json: { error: 'cross_origin_denied', message: 'Refused: this endpoint only answers the ComfyUI page.' }
+}
+
+test('a refused output list shows the reason instead of "no images"', async ({ page, panel, mockBridge }) => {
+  await page.route('**/comfyui_mcp_panel/training/list-outputs*', (route) => route.fulfill(REFUSED))
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await page.getByRole('button', { name: 'Training', exact: true }).click()
+  const modal = page.locator('.cmcp-tr-modal')
+  await modal.getByRole('button', { name: 'Start' }).click()
+  await expect(modal.getByText(REFUSED.json.message)).toBeVisible()
+  await expect(modal.getByText('No output images found')).toHaveCount(0)
+})
+
+test('a refused launch stops with the reason, and so does a sample picture', async ({ page, panel, mockBridge }) => {
+  let refuse = true
+  await page.route('**/comfyui_mcp_panel/training/list-outputs*', (route) =>
+    route.fulfill({ json: { images: OUT_IMAGES } })
+  )
+  await page.route('**/comfyui_mcp_panel/training/resolve-paths', (route) =>
+    route.fulfill(refuse ? REFUSED : { json: { paths: [{ path: 'C:/rig/output/char_a.png' }] } })
+  )
+  await page.route('**/comfyui_mcp_panel/training/file?*', (route) => route.fulfill(REFUSED))
+  await page.route('**/view?*', (route) =>
+    route.fulfill({ body: Buffer.from([0x89, 0x50, 0x4e, 0x47]), contentType: 'image/png' })
+  )
+  const job = {
+    id: 'tjob2', name: 'test_char', flow: 'character', model: 'flux1-dev', trigger: 'ohwx', status: 'running',
+    progress: { samples: ['C:/rig/training/s1.png'], step: 1, totalSteps: 200 }, containerName: 'c1',
+    datasetPath: 'd', jobDir: 'j', outputDir: 'o', log: [],
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
+  }
+  const answers: Record<string, unknown> = {
+    'train_doctor:doctor': { ok: true, command: 'train_doctor', data: { docker: true, gpu: true, image: true, image_tag: 't:latest', hints: [], hfTokenSet: true, localFs: true } },
+    'train_start:list_flows': { ok: true, flows: [{ id: 'character' }], defaultParams: {} },
+    'train_prepare_dataset:prepare': { ok: true, datasetPath: 'd', imageCount: 1, captionedCount: 1, warnings: [] },
+    'train_start:start': { ok: true, job },
+    'train_start:status': { ok: true, job }
+  }
+  const calls: string[] = []
+  mockBridge.onFrame((frame) => {
+    if (frame.type !== 'call_tool') return
+    const call = `${frame.tool}:${(frame.args as Record<string, unknown> | undefined)?.action}`
+    calls.push(call)
+    if (answers[call]) {
+      mockBridge.send({ type: 'tool_result', cid: frame.cid as string, tool: frame.tool as string, ok: true, result: toolResult(answers[call]) })
+    }
+  })
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await page.getByRole('button', { name: 'Training', exact: true }).click()
+  const modal = page.locator('.cmcp-tr-modal')
+  await modal.getByRole('button', { name: 'Start' }).click()
+  await modal.locator('input[type=text]').first().fill('test_char')
+  await modal.locator('input[type=text]').nth(1).fill('ohwx')
+  await modal.locator('.cmcp-tr-pick').first().click()
+  await modal.getByRole('button', { name: /Next: label captions/ }).click()
+  await modal.getByRole('button', { name: /Next: review & launch/ }).click()
+  await expect(modal.locator('.cmcp-tr-preflight')).toContainText('docker:', { timeout: 15_000 })
+  const launch = modal.getByRole('button', { name: 'Launch training' })
+  await launch.click()
+  await expect(modal.getByText(REFUSED.json.message)).toBeVisible()
+  expect(calls).not.toContain('train_prepare_dataset:prepare')
+
+  refuse = false
+  await launch.click()
+  await expect(modal.getByAltText(REFUSED.json.message).first()).toBeAttached({ timeout: 15_000 })
+})

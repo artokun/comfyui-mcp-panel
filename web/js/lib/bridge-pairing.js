@@ -14,10 +14,11 @@
 // pack cannot check it (it has no K); this file does, before the panel dials the URL and
 // before any secret leaves the page. Mirrors comfyui-mcp src/services/bridge-pairing.ts.
 //
-// NOT AFFECTED: loopback ws:// bridges, and a Bridge URL the user typed by hand — the user
-// chose those, nobody can plant them through the advertise route.
+// NOT AFFECTED: loopback ws:// bridges, and a Bridge URL the user confirmed in this browser
+// (lib/confirmed-addresses.js).
 
 import { directLocalBridgeUrl } from "./direct-local-bridge.js";
+import { confirmedAddresses } from "./confirmed-addresses.js";
 
 export const PAIRING_FRAGMENT_PARAM = "cmcp-pair";
 export const PAIRING_STORAGE_KEY = "cmcp.bridgePairingKey";
@@ -82,8 +83,11 @@ export function savePairingKey(storage, input) {
  * Read the pairing key from the address bar, save it for this origin, and REMOVE it from
  * the address bar immediately so it does not linger in the visible URL, a screenshot, or
  * a copied link. Returns the saved key or null.
+ *
+ * A key that differs from the saved one is not saved: `onDifferent(key)` gets it, so that
+ * the panel can ask first.
  */
-export function consumePairingFragment({ location, history, storage } = {}) {
+export function consumePairingFragment({ location, history, storage, onDifferent } = {}) {
   if (!location) return null;
   const { key, rest } = extractPairingFromHash(location.hash);
   if (!key) return null;
@@ -91,6 +95,11 @@ export function consumePairingFragment({ location, history, storage } = {}) {
     history?.replaceState(history.state, "", `${location.pathname}${location.search}${rest}`);
   } catch {
     /* best effort — the key is still saved */
+  }
+  const saved = storedPairingKey(storage);
+  if (saved && saved !== key) {
+    onDifferent?.(key);
+    return null;
   }
   return savePairingKey(storage, key);
 }
@@ -192,6 +201,16 @@ export function pairingCardView({ protocol, hasKey, refusal } = {}) {
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
+/**
+ * Whether the chat can't connect by itself here, because this https page of another
+ * computer holds no pairing code, or one that was just refused. The app's Open ComfyUI
+ * button opens the page paired.
+ */
+export function pageNeedsPairing({ protocol, hostname, hasKey, refusal } = {}) {
+  if (protocol !== "https:" || LOOPBACK_HOSTS.has(String(hostname).toLowerCase())) return false;
+  return !hasKey || refusal === "bad_sig";
+}
+
 function parse(url) {
   try {
     return new URL(url);
@@ -220,33 +239,24 @@ export function consoleUrlAllowed(consoleUrl, bridgeUrl) {
 }
 
 /**
- * Remembers which bridge URLs came from the advertise route, and which of those were
- * verified. A URL that came from an advertisement must be verified before any secret is
- * sent over it; URLs from anywhere else (loopback defaults, the user's own Bridge URL,
- * the pack's /connect reply) are unchanged.
+ * Which bridge URLs the panel may dial and send secrets to: ws:// on this computer, a
+ * verified advertisement, and a URL the user chose. No others.
  */
 export function createBridgeSecretGate() {
-  const advertised = new Set();
   const verified = new Set();
   const chosen = new Set();
   return {
-    noteAdvertised(url) {
-      if (typeof url === "string" && url) advertised.add(url);
-    },
     markVerified(url) {
-      if (typeof url !== "string" || !url) return;
-      advertised.add(url);
-      verified.add(url);
+      if (typeof url === "string" && url) verified.add(url);
     },
-    /** The user chose this URL (typed/saved Bridge URL): trusted even if also advertised. */
+    /** The user chose this URL: trusted even if also advertised. */
     trustChosen(url) {
       if (typeof url === "string" && url) chosen.add(url);
     },
     allows(url) {
       if (typeof url !== "string" || !url) return false;
       if (isLoopbackUrl(url) && url.startsWith("ws://")) return true;
-      if (chosen.has(url) || verified.has(url)) return true;
-      return !advertised.has(url);
+      return chosen.has(url) || verified.has(url);
     },
   };
 }
@@ -256,9 +266,9 @@ export const bridgeSecretGate = createBridgeSecretGate();
 
 /** Free-function views of the page-wide gate (what the bridge client calls). */
 export function trustChosenBridgeUrl(url) {
-  bridgeSecretGate.trustChosen(url);
+  if (confirmedAddresses.allowed("bridge", url)) bridgeSecretGate.trustChosen(url);
 }
-/** True when secrets must NOT be sent over this bridge URL. */
+/** True when this bridge URL must NOT be dialled, nor get any secret. */
 export function bridgeSecretRefused(url) {
   return !bridgeSecretGate.allows(url);
 }

@@ -25,6 +25,8 @@ import { defineConfig, devices } from '@playwright/test'
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:8188'
 
+const REAL_BRIDGES = Array.from({ length: 10 }, (_, i) => `MAP *:${9190 + i} ~NOTFOUND`).join(',')
+
 export default defineConfig({
   testDir: './browser_tests',
   // Pure-module unit tests (browser_tests/unit/*.test.mjs) run under
@@ -62,7 +64,10 @@ export default defineConfig({
   use: {
     baseURL: BASE_URL,
     trace: 'on-first-retry',
-    screenshot: 'only-on-failure'
+    screenshot: 'only-on-failure',
+    // A panel that isn't told its bridge's address dials the default port, where a
+    // developer's own agent may be listening. No test may reach it.
+    launchOptions: { args: [`--host-resolver-rules=${REAL_BRIDGES}`] }
   },
   projects: [
     {

@@ -1,3 +1,4 @@
+import { fullAddress } from "../../web/js/lib/confirmed-addresses.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -112,7 +113,10 @@ test("resolving the target cannot throw — one branch runs inside a catch", () 
     PANEL.indexOf("function remoteUrlSetting() {"),
     PANEL.indexOf("function externalOrchestratorMode() {"),
   );
-  assert.ok(setting.includes('typeof v === "string" ? v.trim() : ""'), "a non-string setting must not blow up");
+  assert.ok(setting.includes("fullAddress(purpose, value)"));
+  for (const value of [undefined, null, 5, ["https://other.example"], {}]) {
+    assert.equal(fullAddress("comfyui", value), "", "a non-string setting must not blow up");
+  }
   const get = PANEL.slice(PANEL.indexOf("\nfunction getSetting(id) {"), PANEL.indexOf("function chatScopeMode(backend) {"));
   assert.ok(get.includes("} catch {"), "the settings read must be guarded");
 });

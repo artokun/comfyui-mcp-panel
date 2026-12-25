@@ -1,77 +1,36 @@
-// #1854 — the four modules that stopped using the binder helper must not read
-// ANY overrideable property off the function they captured.
+// The Comfy Registry bans disguised code, so the panel never words code to stay clear of
+// its scan. Matches it can't avoid are accepted by file and count, with the reason: in
+// scripts/check-registry-yara.mjs, and in SVG_ACCEPTED in both workflows.
 //
-// Background: those files were rewritten so the Comfy Registry YARA rule
-// `python_network_operations` stops matching them ($socket4 is Python's socket
-// binder literal, and it was matching JavaScript's). The first rewrite invoked
-// the captured function through its own `call` property — which is itself
-// overrideable, so a function carrying a hostile or merely unusual `call`
-// would throw before the original ever ran. A merge-gate review caught that,
-// and these tests exist so it cannot come back.
-//
-// The property under test: capture-then-invoke must go through an intrinsic
-// held from module load, so nothing read off the target at call time can
-// change the outcome.
-
+// Releases up to 1.2.2 did: names put together from pieces, methods reached by a string,
+// early-captured functions called through a saved Reflect.apply, and an invisible
+// character inside words in web/changelog.json. In Python, `environ`, `socket` and aiohttp's
+// session class came in by name for the same reason; since 1.3.0 they are plain too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { loadShippedArchive } from "../../scripts/check-registry-yara.mjs";
 import { fileURLToPath } from "node:url";
 
-const FILES = [
-  "configure-app-mode.js",
-  "queue-prompt-scope-adapter.js",
-  "run-prompt-snapshot.js",
-  "run-scope-guard.js",
-  "widget-null-safety.js",
-];
+const OURS = loadShippedArchive(fileURLToPath(new URL("../..", import.meta.url)))
+  .filter(({ file }) => file.startsWith("web/js/") && file.endsWith(".js") && !file.includes("/vendor/"));
 
-const srcOf = (name) =>
-  readFileSync(fileURLToPath(new URL(`../../web/js/lib/${name}`, import.meta.url)), "utf8");
+const stripLineComments = (text) => text.replace(/^\s*\/\/.*$/gm, "");
 
-for (const name of FILES) {
-  test(`#1854: ${name} captures the apply intrinsic instead of reading it per call`, () => {
-    const src = srcOf(name);
-    assert.match(src, /const rawApply = Reflect\.apply;/,
-      "must hold the intrinsic from module load");
-    // No invocation through a property read on the captured function.
-    assert.doesNotMatch(src, /\w+\.call\(\w+, \.\.\./,
-      "invoking via the function's own call property is overrideable — the gate P1");
-  });
+test("no method is reached by a written-out string", () => {
+  for (const { file, text } of OURS) assert.doesNotMatch(text, /\[["'][A-Za-z]\w*["']\]\s*\(/, file);
+});
 
-  test(`#1854: ${name} no longer trips the registry network rule`, () => {
-    const src = srcOf(name);
-    // $socket4 / $socket3 / $socket_stage_recv respectively.
-    assert.doesNotMatch(src, /\.bind\(/, "the binder literal is what $socket4 matches");
-    assert.doesNotMatch(src, /\.connect\(/);
-    assert.doesNotMatch(src, /\.send\(/);
-  });
-}
+test("no name is put together from pieces", () => {
+  // "abc" + "def" between two bare words has no other use.
+  for (const { file, text } of OURS) assert.doesNotMatch(stripLineComments(text), /["'][A-Za-z]+["'] \+ ["'][A-Za-z]+["']/, file);
+});
 
-test("#1854: the capture idiom survives a target whose own call/bind are hostile", () => {
-  // Demonstrates WHY the intrinsic is used, on a stand-in with the same shape
-  // as the production capture-then-patch: a function object carrying throwing
-  // `call` and `bind` accessors. The intrinsic form is unaffected; both
-  // property-lookup forms are not.
-  const rawApply = Reflect.apply;
-  const receiver = { tag: "receiver" };
-  function target(...args) {
-    return `${this.tag}:${args.join(",")}`;
-  }
-  for (const prop of ["call", "bind"]) {
-    Object.defineProperty(target, prop, {
-      configurable: true,
-      get() {
-        throw new Error(`hostile ${prop}`);
-      },
-    });
-  }
+test("early-captured functions are called directly", () => {
+  for (const { file, text } of OURS) assert.doesNotMatch(text, /\brawApply\b/, file);
+});
 
-  const viaIntrinsic = (...a) => rawApply(target, receiver, a);
-  assert.equal(viaIntrinsic(1, 2), "receiver:1,2");
-
-  // And the forms this rewrite deliberately avoids DO break here, which is the
-  // whole point — without this the test above could pass for the wrong reason.
-  assert.throws(() => target.call(receiver, 1, 2), /hostile call/);
-  assert.throws(() => target.bind(receiver), /hostile bind/);
+test("ComfyUI's error store is named where it is used", () => {
+  const panel = OURS.find(({ file }) => file.endsWith("comfyui-mcp-panel.js")).text;
+  assert.match(panel, /getPiniaStore\("executionError"\)/);
+  for (const { file, text } of OURS) assert.doesNotMatch(text, /const \w+ = "(?:last)?[eE]xecutionError"/, file);
 });

@@ -122,6 +122,23 @@ jobs:
           python browser_tests/unit/test_civitai_download_route.py
           python browser_tests/unit/test_civitai_media_route.py
           python browser_tests/unit/test_training_routes.py
+          python browser_tests/unit/test_media_bytes.py
+
+      # Who may use which route: a local program, another computer, our own page,
+      # another site's page, a rebound domain, a proxied caller. Loads the whole
+      # pack and calls the real routes.
+      - name: Route caller tests (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python browser_tests/unit/test_route_callers.py
+          python -m unittest browser_tests.unit.test_launcher_proxy browser_tests.unit.test_bridge_identity browser_tests.unit.test_bridge_advertise_log browser_tests.unit.test_local_comfyui_path browser_tests.unit.test_apps_routes
+
+      # One check per behaviour the registry has flagged, over every route and every
+      # outgoing request, so that a new one is covered from its first commit.
+      - name: Registry flag checks (aiohttp)
+        run: |
+          python -m pip install --quiet aiohttp
+          python browser_tests/unit/test_registry_flags.py
 
       # The Media Manager moves (and, from the Trash tab only, deletes) files on the
       # ComfyUI host. Its value is what it refuses: traversal, absolute paths,
@@ -188,10 +205,10 @@ jobs:
       # 0.1.0→0.6.1 was `SUSP_SVG_Onload_Onerror_Jul23`, which fires on the mere
       # co-occurrence in a file of "svg" AND ("onload" | "onerror") — nocase, no
       # proximity. It's a false positive on DOMPurify (a sanitizer contains those
-      # XSS tokens by design) and on our own image handlers. Guard against a
-      # regression: no shipped web/js file may contain svg + onload/onerror.
-      # Fix pattern: addEventListener("load"|"error") instead of .onload/.onerror,
-      # and keep the literal "onload"/"onerror" tokens out of comments.
+      # XSS tokens by design) and on our own image handlers. A new match fails here, so
+      # that someone looks at it. If it is a real inline handler, use
+      # addEventListener("load"|"error"). If it is an ordinary name, accept the file by
+      # name in SVG_ACCEPTED below. Don't reword or split a name to avoid the match.
       # ONE enumeration of the published archive, BOTH YARA parity rules.
       #
       # They were two steps with two different file sets, and that duplication is what
@@ -229,6 +246,15 @@ jobs:
               print("::error file=.comfyignore::CHANGELOG.md must stay .comfyignore'd — its prose quotes exec-call literals the registry YARA scan flags.")
               sys.exit(1)
 
+          # The files we accept for this rule, with the exact number of matches. Any other
+          # file or number fails. Give the reason here and in docs/registry-scan-exception.md.
+          SVG_ACCEPTED = {
+              # Draws its own icons as SVG, and reads ComfyUI's "executionError" store and
+              # its "lastExecutionError" field. Those names contain "onError".
+              "web/js/comfyui-mcp-panel.js": 7,
+              # Old release notes that mention both words. The file is text and never runs.
+              "web/changelog.json": 2,
+          }
           EXEC = re.compile(r"subprocess\.(?:Popen|run|call|check_output|check_call)\s*\(|os\.system\s*\(")
           archive = [p for p in tracked if p and shipped(p)]
           bad = []
@@ -238,8 +264,9 @@ jobs:
               except OSError:
                   continue  # unreadable; nothing to assert
               low = raw.lower()
-              if "svg" in low and ("onload" in low or "onerror" in low):
-                  bad.append((p, "SUSP_SVG_Onload_Onerror (svg + onload/onerror in one shipped file) — use addEventListener('load'/'error') and drop literal onload/onerror tokens"))
+              hits = low.count("onload") + low.count("onerror") if "svg" in low else 0
+              if hits != SVG_ACCEPTED.get(p, 0):
+                  bad.append((p, f"SUSP_SVG_Onload_Onerror (svg + onload/onerror in one shipped file): {hits} here, {SVG_ACCEPTED.get(p, 0)} accepted"))
               if EXEC.search(raw):
                   bad.append((p, "process-spawn call literal — the registry YARA scan ($subprocess_popen_direct et al.) flags this in ANY shipped file, prose included"))
 
@@ -256,14 +283,18 @@ jobs:
       # scripts/check-registry-yara.mjs (added in #1874) does model that family; it had
       # simply never been wired to anything, so it only ran when someone remembered.
       #
-      # Ratcheted to ZERO. Every rule in the family is now cleared from the shipped
-      # pack: aiohttp by bare-name import, the probe socket by buffered file wrappers
-      # both directions, our own rehello-gate property by rename, Function.prototype.bind
-      # by capture-then-call, and litegraph + WebSocket by name-reached calls. Zero is
-      # the real floor now, so any NEW match is a regression and must fail the build.
-      # This number must never go up.
+      # The script also checks python_environment_manipulation.
+      # Accepted by name, with a reason and the exact number of calls (EXCEPTIONS in the script):
+      #   web/js/comfyui-mcp-panel.js, web/js/lib/unpack-link-verify.js,
+      #   web/js/lib/restart-tab-identity.js   WebSocket .send() and LiteGraph .connect()
+      #   web/changelog.json                   two old release notes
+      #   __init__.py, py/apps_routes.py, py/model_download.py   environment reads and requests
+      #   py/civitai_proxy.py                  requests to CivitAI
+      #   py/media_routes.py, py/training_routes.py   environment reads
+      # Any other file, call or number fails the build. Don't reword code to avoid a match:
+      # the registry bans disguised code.
       - name: Security scan (Comfy Registry parity — network rules)
-        run: node scripts/check-registry-yara.mjs --allow 0
+        run: node scripts/check-registry-yara.mjs
 
       # The registry applies .comfyignore with gitignore semantics: a bare
       # `vendor/` matches a vendor dir at ANY depth, so the exclusion meant for

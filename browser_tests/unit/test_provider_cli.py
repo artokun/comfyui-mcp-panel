@@ -88,11 +88,11 @@ class ProviderCliGuiPath(unittest.TestCase):
         # #491: `which("pi")` may resolve pi.cmd through PATHEXT, but the MCP
         # uses shell-less spawn and cannot execute that shim. A real pi.exe remains
         # valid, proving this isn't merely a false-negative test.
-        old_override = mod.environ.get("COMFYUI_MCP_PI_PATH")
+        old_override = mod.os.environ.get("COMFYUI_MCP_PI_PATH")
         old_isfile = mod.os.path.isfile
         mod._gui_fallback_bin_dirs = lambda: ()
         mod.os.path.isfile = lambda path: False
-        mod.environ.pop("COMFYUI_MCP_PI_PATH", None)
+        mod.os.environ.pop("COMFYUI_MCP_PI_PATH", None)
         try:
             mod.shutil.which = lambda name: "C:/bin/pi.cmd" if name == "pi" else None
             self.assertFalse(mod._pi_installed())
@@ -101,31 +101,31 @@ class ProviderCliGuiPath(unittest.TestCase):
         finally:
             mod.os.path.isfile = old_isfile
             if old_override is None:
-                mod.environ.pop("COMFYUI_MCP_PI_PATH", None)
+                mod.os.environ.pop("COMFYUI_MCP_PI_PATH", None)
             else:
-                mod.environ["COMFYUI_MCP_PI_PATH"] = old_override
+                mod.os.environ["COMFYUI_MCP_PI_PATH"] = old_override
 
     def test_pi_cmd_override_is_not_reported_as_runnable(self):
         # The explicit override is passed straight to shell-less spawn too, so it
         # needs the same .cmd rejection as PATH/PATHEXT discovery.
-        old_override = mod.environ.get("COMFYUI_MCP_PI_PATH")
+        old_override = mod.os.environ.get("COMFYUI_MCP_PI_PATH")
         old_isfile = mod.os.path.isfile
         mod._gui_fallback_bin_dirs = lambda: ()
         mod.shutil.which = lambda name: None
         mod.os.path.isfile = lambda path: path in {"C:/bin/pi.cmd", "C:/bin/pi.exe"}
         try:
-            mod.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.cmd"
+            mod.os.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.cmd"
             self.assertFalse(mod._pi_installed())
-            mod.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.bat"
+            mod.os.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.bat"
             self.assertFalse(mod._pi_installed())
-            mod.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.exe"
+            mod.os.environ["COMFYUI_MCP_PI_PATH"] = "C:/bin/pi.exe"
             self.assertTrue(mod._pi_installed())
         finally:
             mod.os.path.isfile = old_isfile
             if old_override is None:
-                mod.environ.pop("COMFYUI_MCP_PI_PATH", None)
+                mod.os.environ.pop("COMFYUI_MCP_PI_PATH", None)
             else:
-                mod.environ["COMFYUI_MCP_PI_PATH"] = old_override
+                mod.os.environ["COMFYUI_MCP_PI_PATH"] = old_override
 
     def test_pi_auth_json_presence_never_sets_local_ready(self):
         # #491: auth.json may be empty, malformed, or stale. The panel does not

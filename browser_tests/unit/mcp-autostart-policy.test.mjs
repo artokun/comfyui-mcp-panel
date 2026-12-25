@@ -76,15 +76,27 @@ test("#1596 Connect entry: default-ish still tries 9180 before spawn", () => {
 test("#1596 WIRING: startMcpThenConnect consults connectEntryPlan before launcher/start", () => {
   const src = readFileSync(PANEL_JS, "utf8");
   const fn = src.slice(
-    src.indexOf("async function startMcpThenConnect()"),
+    src.indexOf("async function startMcpThenConnect("),
     src.indexOf("async function connectAgent("),
   );
   assert.ok(fn.length > 0, "located startMcpThenConnect");
-  const planAt = fn.indexOf("connectEntryPlan(");
+  const helpers = src.slice(src.indexOf("async function planConnection("), src.indexOf("async function startMcpThenConnect("));
+  assert.match(helpers, /connectEntryPlan\(/);
+  const planAt = fn.indexOf("connectToRunning(plan)");
   const startAt = fn.indexOf("launcher/start");
-  assert.ok(planAt > -1, "Connect entry must call connectEntryPlan");
+  assert.ok(planAt > -1, "Connect entry must try what the plan found");
   assert.ok(startAt > -1, "launcher/start still exists for a true empty-machine autostart");
   assert.ok(planAt < startAt, "skipping the 9180 try before startMcp must go red");
-  assert.match(fn, /if \(!plan\.spawn\)/);
+  assert.match(helpers, /if \(plan\.spawn\) return null/);
   assert.doesNotMatch(fn, /taskkill/i);
+});
+
+test("a running agent wins over addresses that have gone unanswered, and only then", () => {
+  const dead = "ws://127.0.0.1:19399";
+  const live = { statusRunning: true, statusBridgeUrl: DEFAULT_BRIDGE_URL };
+  for (const from of [{ pinnedUrl: dead }, { advertisedLocalUrl: dead }]) {
+    assert.equal(connectEntryPlan({ ...from, ...live, unanswered: true }).url, DEFAULT_BRIDGE_URL);
+    assert.equal(connectEntryPlan({ ...from, ...live }).url, dead);
+    assert.equal(connectEntryPlan({ ...from, statusRunning: false, unanswered: true }).url, dead);
+  }
 });

@@ -561,9 +561,7 @@ function moveInputLink(graph, candidate, target, inIdx) {
       getNode(graph, origin.id) !== origin || getNode(graph, target.id) !== target) {
     throw new Error("The unpacked endpoints changed during disconnect");
   }
-  // Match graph_connect: this is LGraphNode.connect, which the registry
-  // otherwise misclassifies as a Python network operation.
-  origin["connect"](outIdx, target, next);
+  origin.connect(outIdx, target, next);
   if (otherLinks.some((other) => !readLink(graph, other))) {
     throw new Error("Moving the unpacked link disconnected another wire");
   }

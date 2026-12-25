@@ -111,8 +111,25 @@ class _Headers:
     def get(self, key, default=None):
         return self._values.get(str(key).lower(), default)
 
+    def __getitem__(self, key):
+        return self._values[str(key).lower()]
+
+    def __iter__(self):
+        return iter(self._values)
+
+
+class _Loopback:
+    """A connection from this computer."""
+
+    @staticmethod
+    def get_extra_info(_name):
+        return ("127.0.0.1", 50000)
+
 
 class _Request:
+    transport = _Loopback()
+    version = (1, 1)
+
     def __init__(self, headers=None):
         self.headers = _Headers(headers)
 
@@ -205,11 +222,20 @@ class LauncherRouteOrigin(unittest.TestCase):
         self.assertEqual(self.calls, ["start"])
 
     def test_same_site_get_without_an_origin_header_still_works(self):
-        # A same-origin GET sends neither Origin nor Referer. Demanding one
-        # would break the status probe the panel polls.
-        response = self.call(_STATUS_ROUTE, {"Host": _PAGE_HOST})
+        # A same-origin GET sends no Origin, but the page as Referer.
+        response = self.call(
+            _STATUS_ROUTE,
+            {"Host": _PAGE_HOST, "Referer": _PAGE_ORIGIN + "/", "Sec-Fetch-Site": "same-origin"},
+        )
         self.assertEqual(response.status, 200)
         self.assertEqual(self.calls, ["status"])
+
+    def test_every_route_needs_a_page_that_says_where_it_is(self):
+        for route in (_STATUS_ROUTE, _START_ROUTE, _HANDSHAKE_ROUTE):
+            for page in ({}, {"Sec-Fetch-Site": "same-origin"}):
+                response = self.call(route, {"Host": _PAGE_HOST, **page})
+                self.assertEqual((response.status, response.payload["error"]), (403, "other_computer"))
+        self.assertEqual(self.calls, [])
 
     def test_cross_origin_get_is_refused_too(self):
         response = self.call(
@@ -268,9 +294,9 @@ class LauncherRouteOrigin(unittest.TestCase):
         self.assertEqual(response.status, 403)
         self.assertEqual(self.calls, [])
 
-    def test_a_tls_terminating_proxy_deployment_still_works(self):
-        # The page is https:// while this server sees plain HTTP and a Host with
-        # no port. Authority comparison (not full-origin) is what keeps this alive.
+    def test_a_page_on_another_computer_is_told_so(self):
+        # Our own page, so not a cross-origin refusal: the panel then opens the app on
+        # the user's own computer.
         for host, origin in (
             ("comfy.example.com", "https://comfy.example.com"),
             ("comfy.example.com:443", "https://comfy.example.com"),
@@ -279,8 +305,9 @@ class LauncherRouteOrigin(unittest.TestCase):
         ):
             self.calls.clear()
             response = self.call(_START_ROUTE, {"Host": host, "Origin": origin})
-            self.assertEqual(response.status, 200, msg=(host, origin))
-            self.assertEqual(self.calls, ["start"], msg=(host, origin))
+            self.assertEqual((response.status, response.payload["error"]), (403, "other_computer"), msg=(host, origin))
+            self.assertIs(response.payload["ok"], False)
+            self.assertEqual(self.calls, [])
 
     def test_a_forwarded_host_header_cannot_vouch_for_a_foreign_origin(self):
         response = self.call(
@@ -338,7 +365,8 @@ class _FakeSession:
     async def __aexit__(self, *exc_info):
         return False
 
-    def request(self, method, url, headers=None):
+    def request(self, method, url, headers=None, allow_redirects=True):
+        self.allow_redirects = allow_redirects
         self.requests.append((method, url, headers))
         if self._raises is not None:
             raise self._raises
@@ -429,6 +457,12 @@ class LauncherResponseIsAllowlisted(unittest.TestCase):
         self.install_aiohttp(payload={"ok": False, "error": "unauthorized"}, status=401)
         result = asyncio.run(mod._launcher_request("start"))
         self.assertEqual(result["error"], "unauthorized")
+        self.assertIs(result["running"], False)
+
+    def test_a_redirect_is_not_followed_and_is_not_a_running_launcher(self):
+        session = self.install_aiohttp(payload={}, status=302)
+        result = asyncio.run(mod._launcher_request("start"))
+        self.assertIs(session.allow_redirects, False)
         self.assertIs(result["running"], False)
 
     def test_an_unreachable_launcher_does_not_name_its_host_or_port(self):

@@ -109,7 +109,8 @@ export function describeDuplicatePanelCopies({ outcome, self, prior } = {}) {
   const mine = `custom_nodes/${dirOf(self)}`;
   const theirs = `custom_nodes/${dirOf(prior)}`;
   const remedy =
-    `Remove one of the two panel installs (${mine} and ${theirs}) and restart ComfyUI — ` +
+    `Close ComfyUI, rename one of the two panel folders (${mine} or ${theirs}) so that its ` +
+    `name ends in .disabled, and start ComfyUI again. If one is only a link to the other, rename the link — ` +
     `until then the two copies fight over the same browser tab, and graph writes are ` +
     `refused as if the panel were out of date (#1269).`;
   if (outcome === "took-over") {
@@ -146,8 +147,59 @@ export function describeUnguardedDuplicatePanelCopy({ self } = {}) {
   return (
     `[comfyui-mcp-panel] another copy of the panel pack is registered alongside this one ` +
     `(${mine}, panel ${self?.version ?? "unknown"}) — check custom_nodes for a second panel ` +
-    `install (e.g. both comfyui-mcp-panel and comfyui-agent-panel), remove it, and restart ` +
-    `ComfyUI. Two copies fight over the same browser tab, and graph writes are refused as ` +
+    `install (e.g. both comfyui-mcp-panel and comfyui-agent-panel), close ComfyUI, rename that ` +
+    `folder so that its name ends in .disabled, and start ComfyUI again. If one is only a link to the other, rename the link. Two copies fight over the same browser tab, and graph writes are refused as ` +
     `if the panel were out of date (#1269).`
   );
+}
+
+/**
+ * The folders in custom_nodes that hold another copy of this panel, read from ComfyUI's
+ * own list of loaded scripts (`GET /extensions`). Works for copies of any age, and also
+ * when the other copy has stood down without a word to this one.
+ */
+export function otherPanelFolders(scripts, ownUrl) {
+  const own = installDirFromBundleUrl(ownUrl);
+  if (!own || !Array.isArray(scripts)) return [];
+  const folders = scripts
+    .filter((path) => typeof path === "string" && /^\/extensions\/[^/]+\/js\/comfyui-mcp-panel\.js$/.test(path))
+    .map(installDirFromBundleUrl)
+    .filter((folder) => folder !== own);
+  return [...new Set(folders)].map(folderName);
+}
+
+/**
+ * Which copy stays and which one to rename. `links`, from the server: the entries in
+ * custom_nodes that are only a link, with the folder behind each. Renaming that folder
+ * would leave a dead link and no panel, so then the link is the one to rename. `null`
+ * means it isn't certain which one is the link: then `unsure`, and no folder is picked.
+ * Without `links` nothing is known: only a copy in `different`, whose version is another
+ * one, is surely a folder of its own. With none of those, `unknown`, and no folder is picked.
+ */
+export function copyToRename(own, others, links, different = []) {
+  if (!links || typeof links !== "object") {
+    const separate = others.find((folder) => different.includes(folder));
+    return separate ? { keep: own, rename: separate } : { keep: own, rename: others[0], unknown: true };
+  }
+  const known = links;
+  if (others.includes(known[own])) return { keep: known[own], rename: own };
+  const link = others.find((folder) => known[folder]);
+  if (link) return { keep: own, rename: link };
+  const separate = known[own] === null ? undefined : others.find((folder) => known[folder] !== null);
+  if (separate) return { keep: own, rename: separate };
+  return { keep: own, rename: others.find((folder) => known[folder] === null) ?? others[0], unsure: true };
+}
+
+/** The folders whose panel has another version than `own`. A version that can't be read
+ *  proves nothing. `versionOf` reads a folder's version, or gives nothing. */
+export async function foldersOfOtherVersions(own, others, versionOf) {
+  const [mine, ...theirs] = await Promise.all([own, ...others].map(async (folder) => {
+    try { return await versionOf(folder); } catch { return undefined; }
+  }));
+  return mine ? others.filter((_, i) => theirs[i] && theirs[i] !== mine) : [];
+}
+
+/** A folder as the person sees it on disk, from the way an address spells it. */
+export function folderName(folder) {
+  try { return decodeURIComponent(folder); } catch { return folder; }
 }

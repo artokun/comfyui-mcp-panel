@@ -376,6 +376,7 @@ export function resolveInstalledUpdateTarget(idOrUrl, installed) {
     id,
     installKind,
     ...(installKind === "registry" ? { installedVersion: node.ver.trim() } : {}),
+    ...(installKind === "git" && node.cnrId ? { registryId: node.cnrId } : {}),
   };
 }
 
@@ -406,10 +407,26 @@ export function resolveInstalledUpdateId(idOrUrl, installed) {
  * reports as a registry zip is therefore always sent down the registry branch,
  * and the result says the nightly it was asked for was not what ran.
  *
- * Any other pack keeps the caller's word — this re-routes on evidence only.
+ * The reverse holds for a git checkout of a pack that is in the registry (a clone,
+ * or a Manager "nightly" install). "latest" asks for a registry release, which does
+ * not touch a checkout: the pack stays on the version it had. Its update is a git
+ * pull, so it is sent as "nightly".
+ *
+ * Any other pack keeps the caller's word — this re-routes on evidence only. A
+ * checkout Manager knows no registry id for is one of them: "nightly" looks it up
+ * among the registry's packs, where it is not.
  */
 export function updateVersionForInstalled(requested, target) {
   const version = requested === "nightly" ? "nightly" : "latest";
+  if (version === "latest" && target?.installKind === "git" && target.registryId) {
+    return {
+      version: "nightly",
+      rerouted: true,
+      note:
+        `"${target.id}" is a git checkout, so its update is a git pull of its branch, ` +
+        `not a Comfy Registry release.`,
+    };
+  }
   if (version !== "nightly" || target?.installKind !== "registry") {
     return { version, rerouted: false };
   }

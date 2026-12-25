@@ -328,3 +328,35 @@ export async function fetchPublishedPanelVersions({
   const latest = tip || (fromNode && isInstallableStatus(fromNode.status) ? fromNode : null);
   return { versions: versions.length ? versions : fromNode ? [fromNode] : [], latest };
 }
+
+/**
+ * Wait for ComfyUI to go away and come back, then say which panel version is on disk.
+ *
+ * `probe` resolves to the installed version ("" when it can't be read), or rejects
+ * while ComfyUI is down. An update can change the files before the restart, so the
+ * version alone does not show that the restart has happened: ComfyUI must have been
+ * seen down first.
+ *
+ * Returns `{ restarted, version }`; `restarted: false` means it was not seen to come
+ * back within `timeoutMs`.
+ */
+export async function waitForRestartedVersion({
+  probe,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  now = Date.now,
+  timeoutMs = 180_000,
+  intervalMs = 500,
+}) {
+  const deadline = now() + timeoutMs;
+  let wasDown = false;
+  while (now() < deadline) {
+    try {
+      const version = await probe();
+      if (wasDown) return { restarted: true, version: normVersion(version) };
+    } catch {
+      wasDown = true;
+    }
+    await sleep(intervalMs);
+  }
+  return { restarted: false, version: "" };
+}

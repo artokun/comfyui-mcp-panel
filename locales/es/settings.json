@@ -69,7 +69,7 @@
   },
   "comfyui-mcp_uiScale": {
     "name": "Escala de la interfaz del panel (%)",
-    "tooltip": "Escala toda la barra lateral del agente: texto, iconos y espaciado a la vez. Súbela si el panel se lee mal en una pantalla grande o de alta densidad. El valor por defecto es 100%; rango 100-250. Se aplica de inmediato a todos los paneles abiertos. Ten en cuenta que sobrescribir `.cmcp-root { font-size }` en una hoja de estilos de usuario NO funciona: los tamaños internos del panel están en `rem`, que se resuelven contra la raíz de la página y no contra el panel, así que la mayor parte del texto lo ignora. Este ajuste es la forma admitida de escalar el panel."
+    "tooltip": "Escala toda la barra lateral de ComfyUI-MCP: texto, iconos y espaciado a la vez. Súbela si el panel se lee mal en una pantalla grande o de alta densidad. El valor por defecto es 100%; rango 100-250. Se aplica de inmediato a todos los paneles abiertos. Ten en cuenta que sobrescribir `.cmcp-root { font-size }` en una hoja de estilos de usuario NO funciona: los tamaños internos del panel están en `rem`, que se resuelven contra la raíz de la página y no contra el panel, así que la mayor parte del texto lo ignora. Este ajuste es la forma admitida de escalar el panel."
   },
   "comfyui-mcp_stallWarningSeconds": {
     "name": "Aviso de render atascado (segundos)",

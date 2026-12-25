@@ -13,7 +13,7 @@ existing provider remains available.
 2. Sign in or configure the provider through DSH. Check the profile with
    `dsh --profile acp --help`. A CLI detected by ComfyUI may belong to
    another machine or account.
-3. In the Agent tab choose **DSH** in the provider picker, connect, and
+3. In the ComfyUI-MCP tab choose **DSH** in the provider picker, connect, and
    select a model. You can save the default model under DSH in Settings.
    The model's available reasoning levels depend on the active provider.
 

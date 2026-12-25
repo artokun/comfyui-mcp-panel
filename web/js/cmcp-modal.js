@@ -43,8 +43,9 @@ const el = (tag, cls, txt) => {
  *  shell. `tracker`, when given, is a Set the closer registers itself in (so a
  *  caller can sweep every stacked sheet + gate Escape); omit it for one-off
  *  modals. Returns { body, close }. Behaviorally identical to civitai-ui's
- *  original private openSubModal. */
-export function openSubModal(title, onClose, tracker) {
+ *  original private openSubModal. While `keep` returns true, a click beside the
+ *  sheet does not close it. */
+export function openSubModal(title, onClose, tracker, keep) {
   const ov = el("div", "cmcp-cv-overlay"); ov.style.zIndex = "10001";
   const m = el("div", "cmcp-modal"); m.style.maxWidth = "40rem"; m.style.width = "min(40rem, 92vw)";
   m.style.maxHeight = "85vh"; m.style.overflowY = "auto";
@@ -57,7 +58,7 @@ export function openSubModal(title, onClose, tracker) {
   const close2 = () => { if (tracker) tracker.delete(close2); ov.remove(); if (onClose) onClose(); };
   if (tracker) tracker.add(close2);
   x.addEventListener("click", close2);
-  ov.addEventListener("mousedown", (e) => { if (e.target === ov) close2(); });
+  ov.addEventListener("mousedown", (e) => { if (e.target === ov && !keep?.()) close2(); });
   m.append(head2, x, b); ov.appendChild(m); document.body.appendChild(ov);
   return { body: b, close: close2 };
 }

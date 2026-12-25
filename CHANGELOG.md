@@ -6,6 +6,49 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
+### Changed
+- The panel's tab in the sidebar is now called **ComfyUI-MCP**, in every language. ComfyUI's own **Agent** tab is a different feature.
+- **Connect** opens the ComfyUI MCP desktop app when no agent is running, or helps you download it if you don't have it, and the chat connects by itself once the app is ready. If ComfyUI is on another computer behind https and this browser isn't paired yet, it says to press **Open ComfyUI** in the app. On a phone or tablet it says to use a computer instead. The terminal commands are still there under **Use a terminal instead**.
+- The pairing box says first what to do in the ComfyUI MCP app. The code from the terminal comes second.
+- The ComfyUI MCP app can open ComfyUI with the panel already showing and the cursor in the message box. It never sends anything for you. (#2474)
+- The README says which panel version to choose in ComfyUI Manager. (#2475)
+- Don't use the **Update** or **Update All** buttons in ComfyUI-Manager for the panel: they can install an older version. To update, click the version number on the panel's card and choose the entry with the highest version number, not **Latest stable**. If you got an older version, do the same. Your chats, settings, apps and keys are kept.
+- If ComfyUI runs in Docker and its folder has the same path outside the container, set `COMFYUI_PATH` for comfyui-mcp.
+- After a model download to a ComfyUI on another computer, the agent shows the path inside the models folder instead of the full path.
+- **Connect** uses ComfyUI's own launcher only in a browser on ComfyUI's computer. From another computer, or through a proxy, it opens the ComfyUI MCP app on the computer you're using.
+- An agent on another computer can move files to the trash or restore them only if you set `COMFYUI_MCP_MEDIA_TRASH=1` where ComfyUI starts. In the panel's Media view both still work from any computer, but emptying the trash from another computer needs the setting too.
+- For a pod or Docker, that means: an agent on the pod itself can still move and restore files. For an agent on your own computer, and to empty the trash in your browser, add `COMFYUI_MCP_MEDIA_TRASH=1` to the pod's environment variables, or start the container with `-e COMFYUI_MCP_MEDIA_TRASH=1`.
+- Model downloads through the panel come from Hugging Face (and hf-mirror.com), CivitAI, GitHub releases and ModelScope. For other links, download the file yourself or use ComfyUI-Manager.
+- The panel keeps up to 500 saved apps, 24 MB each and 1 GB together.
+- Pictures and videos from other sites in an agent's reply appear as links; results from ComfyUI and CivitAI pictures are still shown.
+
+### Fixed
+- **Go back** now asks first after any edit you made since the agent's turn. Before, it removed moves, sizes, colors, collapsed nodes, groups, pins, node properties, typed seeds and connections at the edge of a subgraph without asking. After a run it also asks when it can't be sure that ComfyUI rolled a seed itself.
+- A turn in which the agent only moves, resizes, colors or groups nodes now gets a card with **Keep** and **Go back** too. The card says **Layout changed**, or **Other changes** for something that has no short form.
+- Auto-arrange leaves a clear gap below each node. Before, a node could touch the one above it, or end up under it once its text box grew.
+- The labels on changed nodes stay on their own node instead of covering the one above. When there is no room for several lines, the label says how many changes there are.
+- Loading a workflow shows as **Loaded workflow** with the number of nodes in the chat, not as `graph_load`.
+- The connection box no longer opens by itself, asking you to run a command, when the agent is already running or connects a moment later.
+- Pressing **Connect** in the first seconds after the page loads is no longer ignored.
+- **Connect** works again when the agent has ended but ComfyUI kept running. ComfyUI still gives out the old address then, and one press now opens the app instead of doing nothing. If the agent goes away while the page is open, the chat soon says so, with **Connect** right there.
+- **Connect** reacts at once with "Looking for the agent…", and on Windows the app opens within a few seconds. Before, a press there could take up to 16 seconds without any reaction.
+- With two copies of the panel in `custom_nodes`, a message now names the one to rename to `….disabled`, so that ComfyUI skips it. Don't move or delete a folder that is a link. Nothing is changed for you.
+- Uninstalling the panel in ComfyUI-Manager can also delete a git copy of it that you renamed to `….disabled`, with your own files in it. If that copy is a real folder and not a link, move it out of `custom_nodes` first.
+- On Windows, checking for the agent no longer makes ComfyUI pause for a few seconds.
+- **Install and restart** in the panel's update notice now works when the panel is a git clone or a ComfyUI-Manager nightly install. After the restart the notice says which version is installed, or that the version did not change, instead of staying on "Restarting ComfyUI…". The notice stays in the chat until you dismiss it, and says so when ComfyUI-Manager doesn't know the panel yet.
+- Updating to 1.3.0 when your panel 1.2.2 or earlier is a git copy (a git clone or a nightly install): the update button can't do it yet, because it is still the old one. If its notice stays on "Restarting ComfyUI…", nothing is damaged. You only need to do this once: run `git pull` in the panel's folder in `custom_nodes`, restart ComfyUI and reload the page. The copy must be on the `main` branch. This was tested with copies without changes of their own. If `git pull` stops because of changed files, the panel stays on the old version.
+- A chat is passed on by itself only to the agent you had it with. After you switch agents, reload the page or open an older chat, another agent sees it only if you press **Bring the earlier chat**. The same agent still picks up where you left off after a restart or an update.
+- Workflow downloads from CivitAI are no longer cut short when CivitAI sends them compressed.
+- Signing in to CivitAI works with one press when ComfyUI is slow to answer. The window says **Opening CivitAI…** at once instead of staying empty, and the view says when ComfyUI is still answering, with **Cancel** next to it. Pictures and videos that are still loading no longer hold the sign-in up. Pressing the account button again keeps the running sign-in, and **Show the CivitAI window** brings its window forward, or opens it again once CivitAI has loaded. If that window ends on a 127.0.0.1 page that doesn't load, you can now paste its address into the panel also when ComfyUI is open at localhost, for example through a tunnel or Docker. If a sign-in fails, the reason stays in the view with **Try again**.
+- RunPod: **Deploy new pod** and **Start** did nothing but show an error. Now they ask the agent in the chat, and the request tells it to check with you before it spends money. **Start it on RunPod yourself** next to them opens RunPod's page, also when no agent is running.
+- RunPod: after **Use Local**, the panel says when your pod is still running and still costs money, with **Stop** right there and a link to stop it on RunPod, which also works without a key. It still says so after you close the drawer or reload the page, until RunPod reports the pod stopped or gone. If RunPod can't be asked, it says that the pod may still cost money, and **Stop** stays available. The pod list then says that the pods couldn't be listed, not that you have none.
+
+### Security
+- The panel asks before it uses a new address for the agent, Ollama, the custom endpoint or a remote ComfyUI from ComfyUI's settings. Addresses on this computer need no question. If you use one on another computer, press **Use this address** in each browser and confirm it. If you press **Don't use it** for Ollama or the custom endpoint, the agent also clears the address it has saved. Until you confirm the agent's address, the panel starts no agent on this computer by itself. The panel also asks before a link replaces a saved pairing code, and the prompts for API keys name the address the key is used with.
+- Tighter checks on requests to the panel's own server. If ComfyUI is behind a reverse proxy over plain http, the proxy must pass on the address you opened. In nginx: `proxy_set_header Host $http_host;`
+
 ## [1.2.2] - 2026-12-23
 
 ### Security
@@ -15,12 +58,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Security
 - The CivitAI image route follows redirects only to CivitAI's own storage at a public address, and serves only images and videos. (#2472)
-- Only the ComfyUI page itself can ask for the full paths of training images.
+- Other websites can no longer ask for the full paths of training images.
 
 ## [1.2.0] - 2026-12-23
 
 ### Added
-- After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists every change with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have edited it since.
+- After the agent edits a workflow, the changed nodes are outlined on the canvas with their old and new values. The chat lists what changed, with **Keep** and **Go back**. Go back restores the graph from before that turn, and asks first if you have changed a value, title, connection or node since. Moves, sizes, colors and groups are not listed, and are covered from 1.3.0.
 - The empty chat reads the open workflow and offers matching suggestions: build something, fix missing nodes, or run and improve it. It stays until your first message.
 - When a run fails or ComfyUI refuses to start it, the chat says why in plain words. **Fix it** has the agent repair the workflow and run it again, and **Show node** moves the canvas to the problem.
 - [Calliope](https://github.com/artokun/Calliope/tree/panel-embed), a story-to-video app by Benji (Future Thinker), can open over the canvas beside the chat. Turn on **Show Calliope** in Settings › Features and open it from the rail; the panel installs and starts it for you. The panel's agent works in it: it writes the story, script and shots, manages workflows and the timeline, and you queue every render. Installing needs an updated comfyui-mcp. (#2470)

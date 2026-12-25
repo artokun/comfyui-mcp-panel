@@ -748,6 +748,7 @@ export function buildHelloPayload({
   backend,
   blind = false,
   comfyuiUrl,
+  comfyuiUrlConfirmed = false,
   comfyuiPath,
   tabSessionId,
   bridgeProof,
@@ -841,7 +842,11 @@ export function buildHelloPayload({
   // Says that this panel can prove itself, so a missing proof means "not paired", not "old".
   frame.bridge_proof_v = 1;
   if (bridgeProof) frame.bridge_proof = bridgeProof;
-  if (comfyuiUrl) frame.comfyui_url = comfyuiUrl;
+  if (comfyuiUrl) {
+    frame.comfyui_url = comfyuiUrl;
+    // The person confirmed exactly this address.
+    if (comfyuiUrlConfirmed === true) frame.address_confirmed = true;
+  }
   if (typeof comfyuiPath === "string" && comfyuiPath.trim()) {
     frame.comfyui_path = comfyuiPath.trim();
   }
