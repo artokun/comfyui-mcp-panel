@@ -215,7 +215,7 @@ test('a refused launch stops with the reason, and so does a sample picture', asy
     route.fulfill({ json: { images: OUT_IMAGES } })
   )
   await page.route('**/comfyui_mcp_panel/training/resolve-paths', (route) =>
-    route.fulfill(refuse ? REFUSED : { json: { paths: OUT_IMAGES.map((i) => ({ path: `C:/rig/output/${i.filename}` })) } })
+    route.fulfill(refuse ? REFUSED : { json: { paths: [{ path: 'C:/rig/output/char_a.png' }] } })
   )
   await page.route('**/comfyui_mcp_panel/training/file?*', (route) => route.fulfill(REFUSED))
   await page.route('**/view?*', (route) =>
