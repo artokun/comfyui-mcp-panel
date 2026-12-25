@@ -608,6 +608,24 @@ class Transfers(_RouteCase):
         self.assertEqual((final["status"], final["code"]), ("error", "private_address"), final)
         self.assertEqual(self.files_under_models(), [])
 
+    async def test_the_address_is_checked_again_while_connecting(self):
+        # The name passes the first check, then answers with this machine.
+        async def public(_host):
+            return True
+
+        named = self.url("/model.safetensors").replace("127.0.0.1", "localhost")
+        with mock.patch.object(md, "_host_is_public", public):
+            started = await (await self.start(url=named)).json()
+            final = await self.settle(started["id"])
+            self.assertEqual(final["status"], "error", final)
+            self.assertEqual(self.seen, [])
+            self.assertEqual(self.files_under_models(), [])
+            # Only that check stands in the way.
+            md._JOBS.clear()
+            with mock.patch.object(md, "_ip_is_public", lambda _ip: True):
+                started = await (await self.start(url=named)).json()
+                self.assertEqual((await self.settle(started["id"]))["status"], "done")
+
     async def test_redirect_that_downgrades_the_scheme_is_refused(self):
         with mock.patch.object(md, "_ALLOWED_SCHEMES", ("http",)):
             started = await (await self.start(

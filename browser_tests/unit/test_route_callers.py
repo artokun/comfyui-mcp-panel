@@ -556,6 +556,15 @@ class ThisComputer(_Case):
                 _, body = await self.ask("GET", "/status", headers=headers)
                 self.assertEqual(body["comfyui_path"], "", host)
 
+    async def test_the_address_of_the_connection_decides_and_not_the_host(self):
+        ends = {"peername": REMOTE, "sockname": "192.168.1.9"}
+        with patch.object(self.pack, "_socket_ip", lambda _request, end: ipaddress.ip_address(ends[end])):
+            for host in ("127.0.0.1", "localhost", REMOTE, "192.168.1.9", OWN_NAME):
+                headers = {"Host": host + ":8188", "Origin": "http://" + host + ":8188"}
+                _, body = await self.ask("GET", "/status", headers=headers)
+                self.assertEqual(body["comfyui_path"], "", host)
+                self.assertEqual((await self.ask("POST", "/launcher/start", {}, headers))[0], 403, host)
+
     async def test_a_browser_outside_the_container_is_on_another_computer(self):
         """Docker: the request comes from the gateway, also from the same computer."""
         ends = {"peername": "172.17.0.1", "sockname": "172.17.0.2"}
@@ -662,9 +671,17 @@ class Apps(_Case):
                 "prompt": {"1": {"class_type": "A", "inputs": {"text": text}}},
             }
 
-        async def refused(method, path, sent, words):
+        async def as_text(method, path, sent):
+            """Sent the way a browser does: one character stays one character."""
+            data = json.dumps(sent, ensure_ascii=False).encode()
+            self.assertLess(len(data), apps._MAX_APP_BYTES)
+            resp = await self.client.request(
+                method, P + path, data=data, headers={"Content-Type": "application/json"})
+            return resp.status, await resp.json()
+
+        async def refused(method, path, sent, words, ask=self.ask):
             before = sorted(os.listdir(root)) if os.path.isdir(root) else []
-            status, reply = await self.ask(method, path, sent)
+            status, reply = await ask(method, path, sent)
             self.assertEqual(status, 413, reply)
             self.assertIn(words, reply["error"])
             self.assertEqual(sorted(os.listdir(root)) if os.path.isdir(root) else [], before)
@@ -672,10 +689,10 @@ class Apps(_Case):
         with patch.object(apps, "_MAX_APP_BYTES", 2000):
             await refused("POST", "/apps", body(1, "x" * 3000), "too large")
             # Small when sent, large on disk.
-            await refused("POST", "/apps", body(1, "\u00e9" * 500), "too large")
+            await refused("POST", "/apps", body(1, "\u00e9" * 500), "too large", as_text)
             self.assertEqual((await self.ask("POST", "/apps", body(1, "x" * 900)))[0], 200)
             one = "/apps/" + APP_ID[:-1] + "1"
-            await refused("PUT", one, {"prompt": body(1, "\u00e9" * 400)["prompt"]}, "too large")
+            await refused("PUT", one, {"prompt": body(1, "\u00e9" * 400)["prompt"]}, "too large", as_text)
         with patch.object(apps, "_MAX_APPS", 2):
             self.assertEqual((await self.ask("POST", "/apps", body(2)))[0], 200)
             await refused("POST", "/apps", body(3), "already 2 saved apps")

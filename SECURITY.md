@@ -18,12 +18,13 @@ security level.
 
 ## Who can use the routes
 
-**ComfyUI has no login, and this package doesn't add one.** The checks below stop web pages.
-They do not stop a program that can reach ComfyUI and imitates its page. Whoever starts
-ComfyUI with `--listen` should let only trusted people reach it, as for ComfyUI itself.
+**ComfyUI has no login, and this package doesn't add one.** The checks below refuse
+requests that a browser marks as coming from another site. They are not a login: anyone who
+can reach ComfyUI's address should be someone you trust, as for ComfyUI itself. That matters
+most when ComfyUI is started with `--listen`.
 
-- **Page check** (`_cross_origin_denial` in `__init__.py`): refuses a request that another
-  site's page makes. A program that names no page passes.
+- **Page check** (`_cross_origin_denial` in `__init__.py`): refuses a request that a
+  browser marks as coming from another site. A program that names no page passes.
 - **Private check** (`_private_denial`): the same, and a program that names no page must run
   on ComfyUI's computer.
 - **This computer only** (`_register_launcher_routes`): the panel's page, in a browser on
@@ -41,9 +42,13 @@ ComfyUI with `--listen` should let only trusted people reach it, as for ComfyUI 
 What counts as ComfyUI's computer is decided by `_same_machine` in `__init__.py`: the
 connection comes from the same computer, no proxy says that it passed the request on, and the
 Host and the page both name this computer. So a page opened through a reverse proxy, a tunnel
-or Docker counts as another computer. A proxy on ComfyUI's computer that replaces the Host and
-adds nothing can't be recognised when a program without a page calls through it. Nor can a
-tunnel that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
+or Docker normally counts as another computer. These cases can't be recognised:
+
+- A proxy on ComfyUI's computer that replaces the Host and adds nothing, when a program without
+  a page calls through it.
+- A tunnel that makes ComfyUI look like `localhost` on both ends, such as an SSH port forward.
+- A port forward on ComfyUI's computer to ComfyUI's own network address. If you set up a forward
+  yourself, point it at 127.0.0.1 instead.
 
 All routes start with `/comfyui_mcp_panel`.
 
@@ -79,7 +84,7 @@ By the Python code:
 | Host | Why |
 |---|---|
 | 127.0.0.1 | The agent's port, the user's launcher, and this ComfyUI. If ComfyUI listens on one certain address, that address is used for ComfyUI. |
-| `civitai.red`, `auth.civitai.com`, `image.civitai.com` | CivitAI search, sign-in and pictures. Redirects are followed only over https and only to public addresses. Workflow files come only from CivitAI's own hosts and its storage. |
+| `civitai.red`, `auth.civitai.com`, `image.civitai.com` | CivitAI search, sign-in and pictures. Redirects are followed only over https and only to public addresses. Workflow files come only from `civitai.com`, `civitai.red` and their subdomains, and from the storage providers CivitAI uses: any address under `backblazeb2.com` (Backblaze B2), and CivitAI's delivery service on Cloudflare R2 (`_redirect_host_ok` in `py/civitai_proxy.py`). |
 | Hugging Face (`huggingface.co`, `hf.co`, the mirror `hf-mirror.com`), CivitAI (`civitai.com`, `civitai.red`), `github.com`, ModelScope (`modelscope.cn`, `modelscope.ai`) | Model downloads. Redirects are followed only to these sites and their download servers (`_MODEL_HOSTS` and `_DOWNLOAD_SERVERS` in `py/model_download.py`), only over https and only to public addresses. The address is checked again while connecting. Only `.safetensors`, `.sft` and `.gguf` files, up to a size limit. |
 
 By the browser, besides links that the user opens:
