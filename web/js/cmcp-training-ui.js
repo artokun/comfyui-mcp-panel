@@ -213,6 +213,13 @@ async function apiFetch(ctx, path, opts) {
   return fetch(apiUrl(ctx, path), opts);
 }
 
+/** The JSON of an answer. A refusal throws the server's own sentence. */
+async function readAnswer(res) {
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+  return data;
+}
+
 function viewUrl(ctx, ref) {
   const q = new URLSearchParams({ filename: ref.filename, type: ref.type || "output" });
   if (ref.subfolder) q.set("subfolder", ref.subfolder);
@@ -657,7 +664,7 @@ export function createTrainingContent(ctx = {}, shell, opts = {}) {
       let images = [];
       try {
         const res = await apiFetch(ctx, "/comfyui_mcp_panel/training/list-outputs?limit=120");
-        const data = await res.json();
+        const data = await readAnswer(res);
         images = data.images || [];
         status.textContent = images.length ? "" : tr("training_ui.no_output_images_found_generate_something_first", "No output images found — generate something first, or use Upload.");
       } catch (e) {
@@ -1241,7 +1248,7 @@ export function createTrainingContent(ctx = {}, shell, opts = {}) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ images: snap.images.map((i) => i.ref) }),
           });
-          const resolved = (await res.json()).paths || [];
+          const resolved = (await readAnswer(res)).paths || [];
           if (gen !== wiz.launchGen) return; // superseded BEFORE any side effect
           const bad = resolved.filter((r) => r.error);
           if (bad.length) throw new Error(`${bad.length} image(s) could not be resolved: ${bad[0].error}`);
@@ -1455,6 +1462,14 @@ export function createTrainingContent(ctx = {}, shell, opts = {}) {
           samples.textContent = "";
           for (const sp of s) {
             const img = document.createElement("img");
+            // A picture that can't load says why, in its own place.
+            img.onerror = async () => {
+              try {
+                await readAnswer(await apiFetch(ctx, `/comfyui_mcp_panel/training/file?path=${encodeURIComponent(sp)}`));
+              } catch (e) {
+                img.alt = img.title = e.message || String(e);
+              }
+            };
             img.src = sampleUrl(ctx, sp);
             img.onclick = () => window.open(sampleUrl(ctx, sp), "_blank");
             samples.appendChild(img);

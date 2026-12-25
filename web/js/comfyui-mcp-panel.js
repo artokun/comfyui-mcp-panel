@@ -8793,7 +8793,7 @@ async function programmaticSave(name) {
     recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
       const digest = await sha256Hex(baselineText);
       if (!digest || !canRetry()) return;
-      await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
+      const answer = await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
         method: "POST",
         mode: "same-origin",
         redirect: "error",
@@ -8802,6 +8802,11 @@ async function programmaticSave(name) {
         body: JSON.stringify({ path, baseline_sha256: digest, graph_json: expectedText }),
         signal: AbortSignal.timeout(6000),
       });
+      // The person sees the save's own error. This says why the second way failed too.
+      if (answer?.status === 403) {
+        const { message } = await answer.json().catch(() => ({}));
+        if (message) console.warn("[comfyui-mcp-panel]", message);
+      }
     },
     // #1757 — after a restart confirmation expires without rebooting, point the
     // userdata write back at this page's origin before retrying the same-origin

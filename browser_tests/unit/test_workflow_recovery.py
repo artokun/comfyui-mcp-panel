@@ -105,6 +105,10 @@ class WorkflowRecovery(unittest.IsolatedAsyncioTestCase):
                         dict(HEADERS, Origin="https://other.example"),
                         {**HEADERS, "Sec-Fetch-Site": "cross-site"}, {**HEADERS, "Comfy-User": "unknown"}):
             self.assertEqual(await self.send(headers=headers), 403)
+        async with self.client.post(ROUTE, json=self.body, headers={"Origin": ORIGIN}) as res:
+            body = await res.json()
+        self.assertEqual((body["saved"], body["error"]), (False, "cross_origin_denied"))
+        self.assertIn("only answers the ComfyUI page", body["message"])
         async with self.client.post(ROUTE, data="{}", headers=HEADERS) as res:
             self.assertEqual(res.status, 415)
         with patch.object(recovery, "_MAX_BODY", 10):

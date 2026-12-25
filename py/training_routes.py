@@ -208,6 +208,15 @@ def _image_type_of(path):
         return None
 
 
+# The code is for programs, the sentence for people. Keep both.
+_REFUSED = {
+    "error": "cross_origin_denied",
+    "message": "Refused: this endpoint only answers the ComfyUI page it was served from. "
+               "Behind a reverse proxy, pass the Host header through "
+               "(nginx: proxy_set_header Host $http_host;)",
+}
+
+
 def register(routes, web, cross_origin_denial=None, private_denial=None):
     """Register the training-wizard routes on ``PromptServer.instance.routes``.
 
@@ -218,7 +227,7 @@ def register(routes, web, cross_origin_denial=None, private_denial=None):
 
     def _refused(request, denial):
         if denial is not None and denial(request) is not None:
-            return web.json_response({"error": "cross_origin_denied"}, status=403)
+            return web.json_response(_REFUSED, status=403)
         return None
 
     @routes.post("/comfyui_mcp_panel/training/resolve-paths")

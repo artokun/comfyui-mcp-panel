@@ -582,6 +582,14 @@ class BehindAProxy(_Case):
             self.assertEqual(status, 403, path)
             self.assertIn("proxy_set_header Host $http_host;", body[field], path)
 
+    async def test_a_training_refusal_keeps_its_code_and_says_why(self):
+        page = {"Host": "box", "Origin": "http://box:8080"}
+        for method, path in (("GET", "/training/list-outputs"), ("GET", "/training/file?path=x.png"),
+                             ("POST", "/training/resolve-paths")):
+            status, body = await self.ask(method, path, None if method == "GET" else {}, page)
+            self.assertEqual((status, body["error"]), (403, "cross_origin_denied"), path)
+            self.assertEqual(body["message"], self.pack._CROSS_ORIGIN_MESSAGE, path)
+
     async def test_a_page_on_another_port_is_refused_without_an_origin(self):
         for site, expected in (("same-site", 403), ("cross-site", 403), ("same-origin", 200), ("none", 200)):
             self.assertEqual((await self.ask("GET", "/apps", None, {"Sec-Fetch-Site": site}))[0], expected, site)
