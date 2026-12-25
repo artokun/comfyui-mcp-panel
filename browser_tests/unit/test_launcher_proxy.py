@@ -122,8 +122,8 @@ class _Loopback:
     """A connection from this computer."""
 
     @staticmethod
-    def get_extra_info(_name):
-        return ("127.0.0.1", 50000)
+    def get_extra_info(name):
+        return ("127.0.0.1", 8188 if name == "sockname" else 50000)
 
 
 class _Request:

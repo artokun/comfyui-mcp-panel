@@ -356,8 +356,17 @@ def _socket_ip(request, name):
     return getattr(ip, "ipv4_mapped", None) or ip
 
 
-def _names_this_computer(url, peer):
-    """Whether the host in ``url`` is this computer, for a connection from ``peer``.
+def _socket_port(request):
+    """The port of this server that the request arrived on, or ``None``."""
+    transport = getattr(request, "transport", None)
+    info = transport.get_extra_info("sockname") if transport is not None else None
+    return info[1] if isinstance(info, (tuple, list)) and len(info) > 1 else None
+
+
+def _names_this_computer(url, peer, port):
+    """Whether ``url`` is this server, for a connection from ``peer`` to ``port``.
+
+    Another port is another program's, which passed the request on.
 
     Over loopback only localhost and loopback addresses are: any other name or address
     there was dialled on another computer and passed on. Over a network address it is
@@ -365,8 +374,14 @@ def _names_this_computer(url, peer):
     from urllib.parse import urlsplit
 
     try:
-        host = (urlsplit(url).hostname or "").lower()
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        named = parts.port
     except ValueError:
+        return False
+    if named is None:
+        named = {"http": 80, "https": 443}.get(parts.scheme)
+    if named is None or named != port:
         return False
     try:
         ip = ipaddress.ip_address(host.split("%", 1)[0])
@@ -385,21 +400,23 @@ def _same_machine(request):
 
     Used where the answer is only meaningful, or only safe, on this computer. The
     peer must be loopback, or have the very address it connected to, and no proxy may
-    have passed the request on. The Host must name this computer, and so must the page
-    a browser says it is on: a proxy often replaces the Host, but not the Origin and
-    Referer. A web page that points its own domain at 127.0.0.1 (DNS rebinding) still
-    carries that domain as its Host.
+    have passed the request on. The Host must name this computer and the port the request
+    arrived on, and so must the page a browser says it is on: a proxy often replaces the
+    Host, but not the Origin and Referer. A web page that points its own domain at
+    127.0.0.1 (DNS rebinding) still carries that domain as its Host.
     This is a best effort, not a login."""
     headers = getattr(request, "headers", None) or {}
     peer = _socket_ip(request, "peername")
     if peer is None or not (peer.is_loopback or peer == _socket_ip(request, "sockname")):
         return False
-    if _forwarded(request) or not _names_this_computer("//" + (headers.get("Host") or ""), peer):
+    port = _socket_port(request)
+    asked = "{}://{}".format(getattr(request, "scheme", "http"), headers.get("Host") or "")
+    if _forwarded(request) or not _names_this_computer(asked, peer, port):
         return False
     pages = [headers[name] for name in ("Origin", "Referer") if headers.get(name) is not None]
     if not pages and headers.get("Sec-Fetch-Site") == "same-origin":
         return False  # a page that doesn't say where it is
-    return all(_names_this_computer(page, peer) for page in pages)
+    return all(_names_this_computer(page, peer, port) for page in pages)
 
 
 def _private_denial(request):

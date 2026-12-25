@@ -167,7 +167,10 @@ class _Case(unittest.IsolatedAsyncioTestCase):
         )
 
     async def ask(self, method, path, body=None, headers=None):
-        resp = await self.client.request(method, P + path, json=body, headers=headers or {})
+        """8188 in ``headers`` stands for the port of the test server."""
+        port = ":{}".format(self.client.port)
+        headers = {name: value.replace(":8188", port) for name, value in (headers or {}).items()}
+        resp = await self.client.request(method, P + path, json=body, headers=headers)
         text = await resp.text()
         try:
             return resp.status, json.loads(text)
@@ -184,10 +187,10 @@ class StatusPath(_Case):
             {"Host": "evil.example:8188"},
             {"Host": "127.0.0.1.evil.example"},
             {"Host": "192.168.1.9:8188"},
-            {"Host": "127.0.0.1", "X-Forwarded-For": "203.0.113.9"},
-            {"Host": "127.0.0.1", "CF-Connecting-IP": "203.0.113.9"},
-            {"Host": "127.0.0.1", "X-Forwarded-Proto": "https"},
-            {"Host": "127.0.0.1", "Via": "1.1 proxy"},
+            {"Host": "127.0.0.1:8188", "X-Forwarded-For": "203.0.113.9"},
+            {"Host": "127.0.0.1:8188", "CF-Connecting-IP": "203.0.113.9"},
+            {"Host": "127.0.0.1:8188", "X-Forwarded-Proto": "https"},
+            {"Host": "127.0.0.1:8188", "Via": "1.1 proxy"},
             {"Origin": "https://evil.example"},
             {"Sec-Fetch-Site": "cross-site"},
             {"Sec-Fetch-Site": "same-site"},
@@ -517,6 +520,69 @@ class ThisComputer(_Case):
                 headers = {"Host": host + ":8188", "Origin": "http://" + host + ":8188"}
                 _, body = await self.ask("GET", "/status", headers=headers)
                 self.assertEqual(body["comfyui_path"], "", host)
+
+    async def test_a_page_on_another_port_is_on_another_computer(self):
+        """A program that listens on another port passes the connection on unchanged."""
+
+        async def copy(reader, writer):
+            try:
+                while data := await reader.read(65536):
+                    writer.write(data)
+                    await writer.drain()
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        async def passed_on(reader, writer):
+            there = await asyncio.open_connection("127.0.0.1", self.client.port)
+            await asyncio.gather(copy(reader, there[1]), copy(there[0], writer))
+
+        front = await asyncio.start_server(passed_on, "127.0.0.1", 0)
+        self.addCleanup(front.close)
+        port = front.sockets[0].getsockname()[1]
+        for host in ("127.0.0.1", "localhost"):
+            address = "http://{}:{}".format(host, port)
+            for headers in ({}, {"Origin": address}, {"Referer": address + "/"}):
+                async with aiohttp.ClientSession(headers=headers) as session:
+                    async with session.get(address + P + "/status") as resp:
+                        self.assertEqual((resp.status, (await resp.json())["comfyui_path"]), (200, ""), headers)
+                    async with session.post(address + P + "/launcher/start", json={}) as resp:
+                        self.assertEqual(resp.status, 403, headers)
+        # The same with ComfyUI's network address behind it.
+        own = "192.168.1.9"
+        name = OWN_NAME.split(".")[0].lower()
+        with patch.object(self.pack, "_socket_ip", lambda _request, _end: ipaddress.ip_address(own)):
+            for host in (own, name):
+                address = "{}:{}".format(host, port)
+                answers = await self.is_local({"Host": address, "Origin": "http://" + address})
+                self.assertEqual(set(answers.values()), {False}, host)
+                # Neither end alone is enough.
+                for headers in ({"Host": address, "Origin": "http://" + host + ":8188"},
+                                {"Host": host + ":8188", "Origin": "http://" + address}):
+                    self.assertEqual((await self.ask("GET", "/status", headers=headers))[1]["comfyui_path"], "")
+
+    async def test_an_address_without_a_port_means_the_usual_one(self):
+        for port, page, expected in ((80, "http://localhost", True), (443, "https://localhost", False),
+                                     (80, "https://localhost", False), (8188, "http://localhost", False)):
+            with patch.object(self.pack, "_socket_port", lambda _request, port=port: port):
+                _, body = await self.ask("GET", "/status", headers={"Host": "localhost", "Origin": page})
+            self.assertEqual(body["comfyui_path"], self.base if expected else "", (port, page))
+        loopback = ipaddress.ip_address("127.0.0.1")
+        self.assertTrue(self.pack._names_this_computer("https://localhost", loopback, 443))
+        for unusable in ("localhost", "//localhost", "http://localhost:x", "http://localhost:99999", "null"):
+            self.assertFalse(self.pack._names_this_computer(unusable, loopback, None), unusable)
+
+    async def test_the_address_of_the_connection_decides_and_not_the_host(self):
+        headers = {"Host": "127.0.0.1:8188", "Origin": "http://127.0.0.1:8188"}
+        self.assertEqual(set((await self.is_local(headers)).values()), {True})
+        ends = {"peername": REMOTE, "sockname": "192.168.1.9"}
+        with patch.object(self.pack, "_socket_ip", lambda _request, end: ipaddress.ip_address(ends[end])):
+            for host in ("127.0.0.1", "localhost", REMOTE, "192.168.1.9", OWN_NAME):
+                headers = {"Host": host + ":8188", "Origin": "http://" + host + ":8188"}
+                _, body = await self.ask("GET", "/status", headers=headers)
+                self.assertEqual(body["comfyui_path"], "", host)
+                self.assertEqual((await self.ask("POST", "/launcher/start", {}, headers))[0], 403, host)
 
     async def test_a_browser_outside_the_container_is_on_another_computer(self):
         """Docker: the request comes from the gateway, also from the same computer."""
