@@ -108,13 +108,14 @@ After the registry has approved 1.3.0 or a newer version (the
 [setup page](https://comfyui-mcp.artokun.io/docs/panel#setup) will say so):
 
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
-2. Click the version number and choose that version. It can be called **Latest (1.3.0)** or
-   just **1.3.0**. Go by the number: the entry that is already selected can be an old version.
+2. Click the version number and choose that version. It can be called **Latest (1.3.0)**,
+   **Latest stable (1.3.0)** or just **1.3.0**. Go by the number, not the label: the entry
+   that is already selected can be an old version.
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
-To update through Manager after that, follow the same steps, and don't pick **Latest
-stable**. Don't use Manager's **Update** or **Update All** buttons for the panel: they can
+To update through Manager after that, follow the same steps, and go by the number, not the
+label. Don't use Manager's **Update** or **Update All** buttons for the panel: they can
 install an older version. If that happened, follow the steps again. Your chats, settings,
 apps and keys are kept.
 
