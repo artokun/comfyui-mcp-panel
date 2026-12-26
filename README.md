@@ -92,10 +92,11 @@ Every provider shares one orchestrator on one loopback port (default
 
 **Via ComfyUI Manager:**
 
-The Comfy Registry is still reviewing version 1.3.0, and it has flagged the versions before
-it. Until 1.3.0 is approved, install with git as shown below. Git gives you the same 1.3.0
-code from this repository; the registry hasn't reviewed it either way. Manager marks a
-version that isn't approved with a warning triangle. Don't choose an entry that has one.
+The Comfy Registry is still reviewing version 1.3.0, and it has flagged the 1.x versions
+before it. Until 1.3.0 is approved, install with git as shown below. Git gives you the same
+1.3.0 code from this repository; the registry hasn't reviewed it either way. Manager marks a
+version that isn't approved with a warning triangle. Don't choose an entry that has one. The
+entries without one are much older versions.
 
 Once 1.3.0 or newer is listed without a warning triangle:
 
