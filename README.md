@@ -92,18 +92,20 @@ Every provider shares one orchestrator on one loopback port (default
 
 **Via ComfyUI Manager:**
 
+The Comfy Registry is still reviewing version 1.3.0, and it has flagged the versions before
+it. Until 1.3.0 is approved, install with git as shown below. Git gives you the same 1.3.0
+code from this repository; the registry hasn't reviewed it either way. Manager marks a
+version that isn't approved with a warning triangle. Don't choose an entry that has one.
+
+Once 1.3.0 or newer is listed without a warning triangle:
+
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
-2. Click the version number and choose the entry with the highest version number (1.3.0 or
-   newer). Go by the number, not by the word **Latest**: depending on your ComfyUI version,
-   the right entry is called **Latest (1.3.0)** or just **1.3.0**. The entry that is already
-   selected can be an old version.
+2. Click the version number and choose that entry. Go by the number, not by the word
+   **Latest**: the entry that is already selected can be an old version.
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
-Manager can show a warning triangle, because the Comfy Registry hasn't finished reviewing
-this version. If Manager doesn't allow the install, use git.
-
-To update, follow the same steps and choose the entry with the highest version number, not
+To update through Manager, follow the same steps once that entry is listed, and don't pick
 **Latest stable**. Don't use Manager's **Update** or **Update All** buttons for the panel:
 they can install an older version. If that happened, follow the steps again. Your chats,
 settings, apps and keys are kept.
