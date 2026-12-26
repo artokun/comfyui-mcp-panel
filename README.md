@@ -93,12 +93,18 @@ Every provider shares one orchestrator on one loopback port (default
 **Via ComfyUI Manager:**
 
 The Comfy Registry is still reviewing version 1.3.0, and it has flagged the 1.x versions
-before it. Until 1.3.0 is approved, install with git as shown below. Git gives you the same
-1.3.0 code from this repository; the registry hasn't reviewed it either way. Manager marks a
-version that isn't approved with a warning triangle. Don't choose an entry that has one. The
-entries without one are much older versions.
+before it. While that review is open, install with git as shown below. Git gives you the
+current code from this repository; the registry hasn't reviewed it.
 
-Once 1.3.0 or newer is listed without a warning triangle:
+In current versions of ComfyUI, Manager's version list shows a check mark on a version the
+registry has approved. A warning triangle means it isn't approved, and a flagged version can
+show no mark at all, so choose only an entry with the check mark. Today the newest one with
+a check mark is 0.15.188, which is out of date. If Manager already shows 1.3.0 as installed,
+keep it. If you have an older copy from Manager, see
+[two copies of the panel](https://comfyui-mcp.artokun.io/docs/installation#two-copies-of-the-panel)
+before you add the git copy.
+
+When 1.3.0 or a newer version has the check mark:
 
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
 2. Click the version number and choose that entry. Go by the number, not by the word
@@ -106,12 +112,13 @@ Once 1.3.0 or newer is listed without a warning triangle:
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
-To update through Manager, follow the same steps once that entry is listed, and don't pick
-**Latest stable**. Don't use Manager's **Update** or **Update All** buttons for the panel:
-they can install an older version. If that happened, follow the steps again. Your chats,
-settings, apps and keys are kept.
+To update through Manager, follow the same steps once that entry has the check mark, and
+don't pick **Latest stable**. Don't use Manager's **Update** or **Update All** buttons for
+the panel: they can install an older version. If that happened, follow the steps again. Your
+chats, settings, apps and keys are kept.
 
-Manager 3.x has a different window: press **Switch Ver** there and pick the number.
+Manager 3.x has a different window, **Switch Ver**, which shows no marks: use git there
+while the review is open.
 
 **Via git:**
 
