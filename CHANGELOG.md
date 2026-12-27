@@ -6,6 +6,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-27
+
+### Changed
+- When the browser can't save an open workflow, the panel asks ComfyUI-MCP to save it through ComfyUI's own save route. This second way to save now needs ComfyUI-MCP 1.3.1 or newer, connected. Without it the workflow stays open and unsaved in the tab, and the chat says what to do. (#2479)
+- The README recommends installing the panel with git. (#2477, #2478)
+
 ## [1.3.0] - 2026-12-25
 
 ### Changed
