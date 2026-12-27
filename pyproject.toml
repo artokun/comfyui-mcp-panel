@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-agent-panel"
 description = "Bring your own AI to ComfyUI. A chat beside your canvas that builds and changes the workflow you have open, using your Claude, ChatGPT or Gemini plan, or a model on your own computer. An independent, open source project. Not made by Comfy Org."
-version = "1.3.0"
+version = "1.3.1"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 # UI-only pack: no Python deps. The frontend floor guarantees
