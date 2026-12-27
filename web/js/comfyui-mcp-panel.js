@@ -102,6 +102,7 @@ import {
 import { withTimeout } from "./lib/bounded-step.js";
 import { CivitaiFileError, requestCivitaiFile, routeCivitaiFileFrame } from "./lib/civitai-saved-token-file.js";
 import { requestLocalReturn, routeLocalReturnFrame } from "./lib/civitai-local-return.js";
+import { RecoverSaveError, requestRecoverSave, routeRecoverSaveFrame } from "./lib/workflow-recover-save.js";
 import { createChatScrollStabilizer } from "./lib/chat-scroll-stabilizer.js";
 import {
   createChatScrollIntentTracker,
@@ -8832,26 +8833,17 @@ async function programmaticSave(name) {
         socketReadyState: comfyBackendSocketReadyState(),
       }),
     // #2302: when the native userdata POST repeatedly fails but GET still
-    // proves the old file, send the exact snapshot without a path in the URL.
-    // The panel endpoint compares the old bytes again on the server.
+    // proves the old file, comfyui-mcp saves the exact snapshot through the same
+    // ComfyUI route. It compares the old bytes again first.
     retryAllowed: () => Date.now() - saveBegan < WORKFLOW_SAVE_COMMAND_BUDGET_MS,
     recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
       const digest = await sha256Hex(baselineText);
       if (!digest || !canRetry()) return;
-      const answer = await api.fetchApi("/comfyui_mcp_panel/workflow/recover-save", {
-        method: "POST",
-        mode: "same-origin",
-        redirect: "error",
-        skipStatusRetry: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path, baseline_sha256: digest, graph_json: expectedText }),
-        signal: AbortSignal.timeout(6000),
+      if (!liveBridgeClient) throw new RecoverSaveError("not_connected");
+      await liveBridgeClient.recoverSave({
+        path, baselineSha256: digest, graphJson: expectedText,
+        comfyUser: typeof api.user === "string" ? api.user : "",
       });
-      // The person sees the save's own error. This says why the second way failed too.
-      if (answer?.status === 403) {
-        const { message } = await answer.json().catch(() => ({}));
-        if (message) console.warn("[comfyui-mcp-panel]", message);
-      }
     },
     // #1757 — after a restart confirmation expires without rebooting, point the
     // userdata write back at this page's origin before retrying the same-origin
@@ -30298,6 +30290,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   // orchestrator's call_tool handler + whitelist already exist server-side.
   const pendingCalls = new Map(); // cid -> { resolve, reject, timer }
   let cidSeq = 0;
+  const sendRequestFrame = (frame) => sock.send(JSON.stringify(frame));
   // De-duped status emitter. The pill only ever needs TRANSITIONS, so collapsing
   // consecutive repeats is a guard against any path double-emitting the same state
   // (and keeps the cold-start steady-"connecting" from re-painting on every retry).
@@ -31736,6 +31729,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       // Receipt and reply for a direct civitaiFile() request (cid-correlated).
       if (routeCivitaiFileFrame(pendingCalls, msg)) return;
       if (routeLocalReturnFrame(pendingCalls, msg)) return;
+      if (routeRecoverSaveFrame(pendingCalls, msg)) return;
       // Reply to a direct uploadMedia() request (cid-correlated).
       if (msg && msg.type === "media_uploaded" && typeof msg.cid === "string") {
         const pend = pendingCalls.get(msg.cid);
@@ -32857,8 +32851,20 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         pending: pendingCalls,
         cid: `cf-${Date.now()}-${cidSeq++}`,
         tabId: fileRouteId,
-        send: (frame) => sock.send(JSON.stringify(frame)),
+        send: sendRequestFrame,
         file: { versionId, type: file?.type, format: file?.format },
+      });
+    },
+    /** Save a workflow through comfyui-mcp. See lib/workflow-recover-save.js. */
+    recoverSave(save) {
+      const tabId = sock?.readyState === WebSocket.OPEN ? bridgeRouteId() : null;
+      if (!tabId) return Promise.reject(new RecoverSaveError("not_connected"));
+      return requestRecoverSave({
+        pending: pendingCalls,
+        cid: `rs-${Date.now()}-${cidSeq++}`,
+        tabId,
+        send: sendRequestFrame,
+        save,
       });
     },
     setUrl(next, opts) {

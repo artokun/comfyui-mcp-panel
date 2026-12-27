@@ -14,6 +14,7 @@
 import { isTransportFailure } from "./manager-fetch-failure.js";
 import { userDataRoute } from "./save-transport-failure.js";
 import { diskBytesEqualText } from "./workflow-open-staleness.js";
+import { RecoverSaveError } from "./workflow-recover-save.js";
 
 let restartConfirmTimedOut = false;
 
@@ -141,6 +142,18 @@ function attachUrl(err, url) {
   }
 }
 
+/** What the save's own message can't say: the second way failed too, and why. */
+function attachRecovery(err, reason, state) {
+  if (!(err instanceof Error)) return;
+  try {
+    err.recovery = (state === "missed"
+      ? "Not saved: the file still holds the version from before this save. "
+      : "This save couldn't be confirmed. ") + reason;
+  } catch {
+    /* frozen error */
+  }
+}
+
 async function safeRebind(rebind) {
   if (typeof rebind !== "function") return;
   try {
@@ -171,7 +184,8 @@ async function classifyProbe(probe) {
  * @param {() => unknown} [opts.rebind]
  * @param {() => Promise<unknown>} [opts.probe]
  * @param {unknown} [opts.recoveredValue] returned when the probe says the write landed
- * @param {Function} [opts.recoverMissed] conditional server write after two verified transport misses
+ * @param {Function} [opts.recoverMissed] conditional write by comfyui-mcp after two verified transport
+ *   misses. When the file still shows the old version afterwards, its reason goes on `err.recovery`.
  * @param {() => boolean} [opts.canRetry] recheck ownership and payload after any awaited probes
  * @param {boolean} [opts.afterRestartConfirmTimeout] skip the module flag; tests inject this
  * @param {() => boolean} [opts.consumeTimeout]
@@ -213,13 +227,17 @@ export async function writeWithSameOriginRetry(write, opts = {}) {
       const status = await classifyProbe(probe);
       if (status === "landed") return recoveredValue;
       if (status === "missed" && opts.canRetry?.() && typeof opts.recoverMissed === "function") {
+        let why;
         try {
           await opts.recoverMissed(opts.canRetry);
-        } catch {
-          // A missing route or another lost response cannot prove anything.
+        } catch (failure) {
+          // A lost answer cannot prove anything.
+          why = failure;
         }
         // Only a read through ComfyUI's own userdata API can confirm the file.
-        if (await classifyProbe(probe) === "landed") return recoveredValue;
+        const now = await classifyProbe(probe);
+        if (now === "landed") return recoveredValue;
+        if (why instanceof RecoverSaveError) attachRecovery(err2, why.message, now);
       }
       throw err2;
     }

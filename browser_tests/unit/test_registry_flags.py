@@ -13,7 +13,6 @@ Run:
 
 import ast
 import asyncio
-import hashlib
 import json
 import logging
 import os
@@ -36,7 +35,6 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 STAMP = "20260101-000000-abcdef"
 TRASHED = "output:{}/b.png".format(STAMP)
 GRAPH = '{"nodes": [], "links": []}'
-NEW_GRAPH = '{"nodes": [], "links": [], "version": 1}'
 MODEL = {"url": "https://1.1.1.1/a.safetensors", "folder": "loras", "filename": "a.safetensors"}
 
 OWNER_SETTINGS = ("COMFYUI_MCP_MODEL_DOWNLOAD", "COMFYUI_MCP_MEDIA_TRASH")
@@ -129,16 +127,6 @@ REQUESTS = {
     ("GET", "/training/file"): ("?path={base}/home/.comfyui-mcp/training/t.png", None, 200, True),
     ("GET", "/training/list-outputs"): ("", None, 200, True),
     ("POST", "/training/resolve-paths"): ("", {"images": [{"filename": "a.png"}]}, 200, False),
-    ("POST", "/workflow/recover-save"): (
-        "",
-        {
-            "path": "workflows/w.json",
-            "baseline_sha256": hashlib.sha256(GRAPH.encode()).hexdigest(),
-            "graph_json": NEW_GRAPH,
-        },
-        200,
-        True,
-    ),
 }
 
 # Every way the pack touches files, broken one at a time.
@@ -363,7 +351,27 @@ class EveryRoute(_Routes):
                     self.assertEqual(check, "page")
                 else:
                     here = route[1].startswith("/launcher/")
-                    self.assertIn(check, ("this computer only",) if here else ("private", "ComfyUI's page only"))
+                    self.assertIn(check, ("this computer only",) if here else ("private",))
+
+    async def test_no_route_changes_a_workflow_file(self):
+        """Workflows are saved through ComfyUI's own route, whoever asks."""
+        far_page = {
+            "Host": "comfy.example", "Origin": "http://comfy.example", "Referer": "http://comfy.example/",
+            "Sec-Fetch-Site": "same-origin", "X-Forwarded-For": REMOTE,
+        }
+
+        def workflows():
+            root = os.path.join(self.base, "user", "default")
+            return {name: text for name, text in self.files().items() if name.startswith(root)}
+
+        for route in self.routes():
+            for headers in ({}, self.page, far_page):
+                with self.subTest(route=route, headers=headers):
+                    request = await self.prepare(route)
+                    before = workflows()
+                    self.assertTrue(before)
+                    await self.send(request, headers)
+                    self.assertEqual(workflows(), before)
 
     async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
         """information-disclosure"""

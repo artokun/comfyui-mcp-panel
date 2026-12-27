@@ -68,7 +68,6 @@ All routes start with `/comfyui_mcp_panel`.
 | `POST /civitai/api`, `GET /civitai/download` | private | A fixed list of CivitAI requests, and workflow files. The user's CivitAI sign-in is sent only where the CivitAI view needs it. |
 | `POST /civitai/oauth/start`, `POST /civitai/oauth/complete`, `POST /civitai/oauth/cancel`, `GET /civitai/oauth/status`, `POST /civitai/oauth/logout` | private | CivitAI sign-in. |
 | `POST /training/resolve-paths`, `GET /training/file`, `GET /training/list-outputs` | private | Pictures for LoRA training, from ComfyUI's folders and the training folder. |
-| `POST /workflow/recover-save` | ComfyUI's page only | Replaces an existing workflow, if it is still the one the page read. |
 
 File paths are judged by their text first, then resolved and checked again. They can't leave
 their folder.

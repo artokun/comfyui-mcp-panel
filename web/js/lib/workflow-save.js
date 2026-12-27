@@ -2529,7 +2529,15 @@ async function saveInPlace(svc, wf, {
       // the write failed, and the write is what we just awaited.
       backendSocket: readBackendSocket(describeBackendSocket),
     });
-    if (decorated) throw err;
+    if (decorated) {
+      // First, because the chat card shows only the first lines. The browser's own
+      // words stay in the text: other code recognises this failure by them.
+      if (typeof err.recovery === "string") {
+        err.message = `${err.recovery} Your changes are still open in this tab. ` +
+          `About the browser's own attempts: ${err.message}`;
+      }
+      throw err;
+    }
     // #771 — augment ONLY the userdata-400 shape; every other failure is
     // rethrown byte-identical so no existing message or matcher changes.
     const raw = err instanceof Error ? err.message : String(err);

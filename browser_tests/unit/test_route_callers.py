@@ -46,7 +46,7 @@ class _Queue:
 
 
 class _UserManager:
-    """The one UserManager method the pack calls."""
+    """ComfyUI's way to a user's workflows. The pack has no use for it."""
 
     def __init__(self, base):
         self.root = os.path.join(base, "user", "default")
