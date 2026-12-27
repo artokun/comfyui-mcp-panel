@@ -98,8 +98,8 @@ version, install with git as shown below. Git gives you the current code from th
 repository; the registry hasn't approved it.
 
 Don't go by the marks in Manager's version list: they differ between ComfyUI versions. If
-Manager already shows 1.3.0 as installed, you can keep it: it is the same code as the git
-copy. If you have an older copy that Manager installed, see
+Manager already shows 1.3.0 as installed, you can keep it; the git copy is newer. If you
+have an older copy that Manager installed, see
 [two copies of the panel](https://comfyui-mcp.artokun.io/docs/installation#two-copies-of-the-panel)
 before you add the git copy.
 
