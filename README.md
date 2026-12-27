@@ -92,25 +92,24 @@ Every provider shares one orchestrator on one loopback port (default
 
 **Via ComfyUI Manager:**
 
-The Comfy Registry is still reviewing version 1.3.0, and it has flagged the 1.x versions
-before it. The newest version it has approved is 0.15.188, which is out of date. While the
-review is open, install with git as shown below. Git gives you the current code from this
-repository; the registry hasn't reviewed it.
+The Comfy Registry has flagged version 1.3.0, as it did the 1.x versions before it. The
+newest version it has approved is 0.15.188, which is out of date. Until it approves a newer
+version, install with git as shown below. Git gives you the current code from this
+repository; the registry hasn't approved it.
 
 Don't go by the marks in Manager's version list: they differ between ComfyUI versions. If
-Manager already shows 1.3.0 as installed, keep it. While 1.3.0 is in review, Manager can
-show a warning on the panel's card and a notice about conflicting extensions; the panel
-still runs. If you have an older copy that Manager installed, see
+Manager already shows 1.3.0 as installed, you can keep it: it is the same code as the git
+copy. If you have an older copy that Manager installed, see
 [two copies of the panel](https://comfyui-mcp.artokun.io/docs/installation#two-copies-of-the-panel)
 before you add the git copy.
 
-After the registry has approved 1.3.0 or a newer version (the
-[setup page](https://comfyui-mcp.artokun.io/docs/panel#setup) will say so):
+After the registry has approved a newer version (the
+[setup page](https://comfyui-mcp.artokun.io/docs/panel#setup) will say so and name it):
 
 1. Search for `comfyui-agent-panel` and click the card **ComfyUI MCP | Agent Panel**.
-2. Click the version number and choose that version. It can be called **Latest (1.3.0)**,
-   **Latest stable (1.3.0)** or just **1.3.0**. Go by the number, not the label: the entry
-   that is already selected can be an old version.
+2. Click the version number and choose that version. Its entry can also carry the word
+   **Latest** or **Latest stable**. Go by the number, not the label: the entry that is
+   already selected can be an old version.
 3. Press **Install**, then **Apply Changes**.
 4. When ComfyUI is back, reload the page with Ctrl+Shift+R (Cmd+Shift+R on a Mac).
 
