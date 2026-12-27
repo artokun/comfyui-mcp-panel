@@ -144,12 +144,11 @@ jobs:
       # ComfyUI host. Its value is what it refuses: traversal, absolute paths,
       # symlink escapes, a foreign origin, an oversized batch, an agent emptying the
       # trash. Same aiohttp-only harness, real routes over temp folders.
-      - name: Media and workflow recovery route tests (aiohttp)
+      - name: Media route tests (aiohttp)
         run: |
           python -m pip install --quiet aiohttp
           python -m py_compile py/media_routes.py
           python browser_tests/unit/test_media_routes.py
-          python browser_tests/unit/test_workflow_recovery.py
 
       - name: Check MiniMax H3 attention routing
         run: python browser_tests/unit/test_h3_attention.py

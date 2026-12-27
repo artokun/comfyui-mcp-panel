@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import { test, expect, deleteSavedWorkflow } from './fixtures/panelTest'
 import { claimFreshCanvas, settleCanvas } from './fixtures/canvasIdentity'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
-for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST']) {
+for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST', 'blocked userdata POST and an older comfyui-mcp']) {
   test(`in-place save with a ${scenario} preserves the next edit on the original tab`, async ({
-    page, context, panel, mockBridge
+    page, context, panel, mockBridge, baseURL
   }) => {
     test.setTimeout(65000)
     await routeWorktreeSource(context)
@@ -49,7 +50,7 @@ for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST']) {
           return route.fallback()
         }
         posted++
-        if (scenario === 'blocked userdata POST') return route.abort('failed')
+        if (scenario.startsWith('blocked')) return route.abort('failed')
         const response = await route.fetch()
         committed = true
         await hold
@@ -57,11 +58,18 @@ for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST']) {
         return route.fulfill({ response })
       })
       if (scenario === 'blocked userdata POST') {
-        // #2302 needs the matching panel backend loaded in ComfyUI. Keep
-        // blocking the normal route through the following edit and save.
+        // #2302: comfyui-mcp saves over its own connection. Keep blocking the
+        // browser's POST through the following edit and save.
         let recoveries = 0
-        page.on('request', request => {
-          if (request.method() === 'POST' && request.url().endsWith('/workflow/recover-save')) recoveries++
+        mockBridge.onFrame(async frame => {
+          if (frame.type !== 'workflow_recover_save') return
+          recoveries++
+          mockBridge.send({ type: 'workflow_recover_save_ack', cid: frame.cid })
+          const url = new URL('/api/userdata/' + encodeURIComponent(String(frame.path)), baseURL)
+          const old = Buffer.from(await (await fetch(url)).arrayBuffer())
+          const same = createHash('sha256').update(old).digest('hex') === frame.baseline_sha256
+          const saved = same && (await fetch(url, { method: 'POST', body: String(frame.graph_json) })).ok
+          mockBridge.send({ type: 'workflow_recover_save_result', cid: frame.cid, ok: saved })
         })
         for (const count of [2, 3]) {
           if (count === 3) await add()
@@ -74,6 +82,17 @@ for (const scenario of ['lost reply', 'late reply', 'blocked userdata POST']) {
         }
         expect(posted).toBe(4)
         expect(recoveries).toBe(2)
+        return
+      }
+      if (scenario.startsWith('blocked')) {
+        const reply = await cmd('workflow_save')
+        expect(reply.ok).toBe(false)
+        expect(reply.error).toMatch(/^Not saved: the file still holds the version from before this save\./)
+        expect(reply.error).toContain('update comfyui-mcp, then save again')
+        expect(await read()).toEqual([1, uuid])
+        const list = (await cmd('workflow_list')).result
+        expect(list.active.workflow_uuid).toBe(uuid)
+        expect(list.open.find((row: any) => row.active).modified).toBe(true)
         return
       }
       const pending = cmd('workflow_save')

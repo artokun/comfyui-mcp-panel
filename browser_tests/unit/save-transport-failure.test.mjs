@@ -23,6 +23,7 @@
  *  3. What the message may NOT claim: that nothing was written, or that a retry
  *     is safe. The write is a mutation whose response was lost.
  */
+import { RecoverSaveError } from "../../web/js/lib/workflow-recover-save.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -656,7 +657,7 @@ test("#1434 in-place completion baselines the posted graph and leaves later edit
 
 for (const outcome of [
   "confirmed", "reply lost", "false success", "changed file", "unreadable",
-  "expired", "expired after retry", "different tracker", "different payload", "new edit", "HTTP error",
+  "refused", "expired", "expired after retry", "different tracker", "different payload", "new edit", "HTTP error",
 ]) {
   test(`#2302 second route requires two proven misses and canonical read-back: ${outcome}`, async () => {
     clearRestartConfirmTimeout();
@@ -694,6 +695,7 @@ for (const outcome of [
       readDiskBytes: async () => outcome === "unreadable" && writes === 2 ? null : new TextEncoder().encode(disk),
       recoverMissedSave: async ({ path, baselineText, expectedText, canRetry }) => {
         recovery = { path, baselineText, expectedText, allowed: canRetry() };
+        if (outcome === "refused") throw new RecoverSaveError("unsupported");
         if (outcome !== "false success") disk = expectedText;
         if (outcome === "reply lost") throw failedToFetch();
         return true;
@@ -701,7 +703,8 @@ for (const outcome of [
     });
     assert.equal(writes, ["expired", "different payload"].includes(outcome) ? 1 : 2);
     const recovered = ["confirmed", "reply lost"].includes(outcome);
-    if (recovered || outcome === "false success") {
+    assert.equal(/update comfyui-mcp/.test(err?.message ?? ""), outcome === "refused");
+    if (recovered || ["false success", "refused"].includes(outcome)) {
       assert.deepEqual(recovery, { path: active.path, baselineText: baseline, expectedText: expected, allowed: true });
     } else {
       assert.equal(recovery, undefined);

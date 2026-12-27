@@ -261,7 +261,7 @@ jobs:
           python -m pip install --quiet aiohttp
           python -m unittest browser_tests.unit.test_provider_auth browser_tests.unit.test_provider_cli
           for t in registry_flags route_callers model_download_route civitai_proxy civitai_oauth civitai_api_route \
-                   civitai_download_route civitai_media_route training_routes media_bytes media_routes workflow_recovery; do
+                   civitai_download_route civitai_media_route training_routes media_bytes media_routes; do
             python "browser_tests/unit/test_$t.py"
           done
           python -m unittest browser_tests.unit.test_launcher_proxy browser_tests.unit.test_bridge_identity browser_tests.unit.test_bridge_advertise_log browser_tests.unit.test_local_comfyui_path browser_tests.unit.test_apps_routes
