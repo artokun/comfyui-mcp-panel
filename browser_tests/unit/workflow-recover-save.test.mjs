@@ -74,7 +74,7 @@ test("every reason has its own sentence", () => {
   const said = codes.map((name) => new RecoverSaveError(name).message);
   assert.equal(new Set([general, ...said]).size, codes.length + 1);
   // It may never have been connected, so this must not say that a connection was lost.
-  assert.match(new RecoverSaveError("not_connected").message, /needs comfyui-mcp connected, and it isn't/);
+  assert.match(new RecoverSaveError("not_connected").message, /needs a working connection to comfyui-mcp, and there wasn't one/);
 });
 
 test("other frames are left to the next reader", () => {

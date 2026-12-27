@@ -16,8 +16,8 @@ const WHY = {
     "comfyui-mcp was asked to save it instead and didn't answer. It is probably older than this panel: " +
     "update comfyui-mcp, then save again.",
   not_connected:
-    "The panel can also save through comfyui-mcp, but that needs comfyui-mcp connected, and it isn't. " +
-    "Connect it, then save again.",
+    "The panel can also save through comfyui-mcp, but that needs a working connection to comfyui-mcp, " +
+    "and there wasn't one. Check that it is connected, then save again.",
   timeout: "comfyui-mcp was asked to save it instead and didn't finish in time.",
   other_comfyui:
     "comfyui-mcp couldn't save it instead, because it may be connected to another ComfyUI than this tab.",
@@ -28,7 +28,8 @@ const WHY = {
     "comfyui-mcp was asked to save it instead and didn't accept the request. " +
     "The file's name or the workflow has a form it doesn't save.",
   not_confirmed:
-    "comfyui-mcp saved it through ComfyUI instead, but the file didn't hold this workflow when it was read back.",
+    "comfyui-mcp sent it to ComfyUI instead and ComfyUI accepted it, but the file didn't hold this workflow " +
+    "when it was read back.",
   refused: "comfyui-mcp was asked to save it instead, and ComfyUI refused that too.",
   unreachable: "comfyui-mcp was asked to save it instead, and didn't reach ComfyUI either.",
 };
