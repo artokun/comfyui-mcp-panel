@@ -65,6 +65,18 @@ test("a refusal, a lost connection and a failed send each say so", async () => {
   await assert.rejects(setup({ send() { throw new Error("closed"); } }).done, code("not_connected"));
 });
 
+test("every reason has its own sentence", () => {
+  const general = new RecoverSaveError("new-code").message;
+  const codes = [
+    "unsupported", "not_connected", "timeout", // the panel's own
+    "bad_request", "too_large", "other_comfyui", "not_found", "changed", "refused", "unreachable", "not_confirmed",
+  ];
+  const said = codes.map((name) => new RecoverSaveError(name).message);
+  assert.equal(new Set([general, ...said]).size, codes.length + 1);
+  // It may never have been connected, so this must not say that a connection was lost.
+  assert.match(new RecoverSaveError("not_connected").message, /needs comfyui-mcp connected, and it isn't/);
+});
+
 test("other frames are left to the next reader", () => {
   assert.equal(routeRecoverSaveFrame(new Map(), { type: "tool_result", cid: "c" }), false);
   assert.equal(routeRecoverSaveFrame(new Map(), { type: "workflow_recover_save_ack" }), false);

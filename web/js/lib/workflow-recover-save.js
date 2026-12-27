@@ -15,13 +15,20 @@ const WHY = {
   unsupported:
     "comfyui-mcp was asked to save it instead and didn't answer. It is probably older than this panel: " +
     "update comfyui-mcp, then save again.",
-  not_connected: "comfyui-mcp couldn't save it instead, because the connection to it was lost.",
+  not_connected:
+    "The panel can also save through comfyui-mcp, but that needs comfyui-mcp connected, and it isn't. " +
+    "Connect it, then save again.",
   timeout: "comfyui-mcp was asked to save it instead and didn't finish in time.",
   other_comfyui:
     "comfyui-mcp couldn't save it instead, because it may be connected to another ComfyUI than this tab.",
   changed: "comfyui-mcp didn't replace the file, because it changed after this tab opened it.",
   not_found: "comfyui-mcp didn't save it instead, because the file is no longer there.",
   too_large: "comfyui-mcp couldn't save it instead, because the workflow is larger than 16 MB.",
+  bad_request:
+    "comfyui-mcp was asked to save it instead and didn't accept the request. " +
+    "The file's name or the workflow has a form it doesn't save.",
+  not_confirmed:
+    "comfyui-mcp saved it through ComfyUI instead, but the file didn't hold this workflow when it was read back.",
   refused: "comfyui-mcp was asked to save it instead, and ComfyUI refused that too.",
   unreachable: "comfyui-mcp was asked to save it instead, and didn't reach ComfyUI either.",
 };
