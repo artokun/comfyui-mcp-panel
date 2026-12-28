@@ -363,7 +363,7 @@ class EveryRoute(_Routes):
                     self.assertEqual(workflows(), before)
 
     async def test_there_is_no_civitai_route(self):
-        """credential-exfiltration: the CivitAI view asks comfyui-mcp, or CivitAI itself."""
+        """No route may ask CivitAI: the view asks comfyui-mcp, or CivitAI itself."""
         paths = {route.resource.canonical for route in self.client.server.app.router.routes()}
         self.assertEqual([path for path in sorted(paths) if "/civitai/" in path.lower() + "/"], [])
 
@@ -437,7 +437,7 @@ class EveryRoute(_Routes):
 
 class Credentials(_Case):
     async def test_a_redirect_gets_no_credential(self):
-        """credential-exfiltration: only the site that was asked gets the caller's key."""
+        """No download may send the caller's key to another site than the one that was asked."""
         os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = "1"
         await self.ask("GET", "/version")  # loads the last module of the pack
         downloads = sys.modules[self.pack.__name__ + ".py.model_download"]
@@ -645,7 +645,7 @@ class EveryFile(unittest.TestCase):
         self.assertEqual(found, set())
 
     def test_no_file_names_where_civitai_signs_people_in(self):
-        """credential-exfiltration: comfyui-mcp does that, and keeps the sign-in."""
+        """No file of this pack may sign in to CivitAI: comfyui-mcp does that, and keeps the sign-in."""
         for file, text in shipped_sources():
             for name in ("auth.civitai.", "/oauth/", "civitai-oauth"):
                 self.assertFalse(name in text.lower(), "{} names {}".format(file, name))
