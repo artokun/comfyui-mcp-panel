@@ -37056,6 +37056,8 @@ function buildPanel() {
   }
   /** Those that can be picked now. A model for Ollama needs its server. */
   function usableRecents() {
+    const saved = savedAddress("ollama");
+    const sent = confirmedAddresses.unconfirmed("ollama", saved) ? "" : saved;
     return loadRecents().flatMap((r) => {
       if (r.provider !== "ollama") return [r];
       if (ollamaInUse) {
@@ -37063,7 +37065,7 @@ function buildPanel() {
         return ok ? [{ ...r, small: r.serverName || "" }] : [];
       }
       // An older bridge can't change servers from here.
-      if (r.server !== undefined && serverKey(r.server) !== serverKey(getSetting(SETTING_OLLAMA_BASE_URL))) return [];
+      if (r.server !== undefined && serverKey(r.server) !== serverKey(sent)) return [];
       const { server: _server, ...rest } = r;
       return [rest];
     });

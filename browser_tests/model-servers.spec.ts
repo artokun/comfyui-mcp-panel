@@ -195,3 +195,21 @@ test('an address that is set where comfyui-mcp starts can not be changed here', 
   await expect(page.locator('.cmcp-server-add')).toContainText("can't be changed here")
   await expect(add(page)).toHaveCount(0)
 })
+
+test('an older agent gets no recent model from an address that is not confirmed', async ({ page, panel }) => {
+  agent.old = true
+  // ComfyUI's settings name the server, but nobody confirmed it here, so the agent isn't on it.
+  await page.route(/\/api\/settings$/, async (route) => {
+    if (route.request().method() !== 'GET') return void route.fulfill({ status: 200, body: '' })
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), 'comfyui-mcp.ollama.baseUrl': BOX } })
+  })
+  await page.addInitScript(([box]) => localStorage.setItem('comfyui-mcp.panel.modelRecents', JSON.stringify([
+    { provider: 'ollama', id: 'qwen3:8b', label: 'qwen3:8b', server: box, api: 'ollama', serverName: 'gpu-box' },
+    { provider: 'ollama', id: 'small:1b', label: 'small:1b', server: '', api: 'ollama' }
+  ])), [BOX])
+  await open(page, panel)
+  await expect(page.locator('.cmcp-confirmation')).toContainText(BOX)
+  await expect(page.locator('.cmcp-modelrow', { hasText: 'small:1b' }).first()).toBeVisible()
+  await expect(page.locator('.cmcp-modelrow', { hasText: 'qwen3:8b' })).toHaveCount(0)
+})
