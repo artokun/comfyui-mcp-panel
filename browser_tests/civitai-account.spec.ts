@@ -5,7 +5,7 @@
  *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:9 npx playwright test civitai-account
  */
 import type { Page } from '@playwright/test'
-import { stubPublicCivitai } from './fixtures/civitai'
+import { PIXEL, stubPublicCivitai } from './fixtures/civitai'
 import { expect, test } from './fixtures/modulePage'
 
 /** Opens the tab. `status` is what the account read says: a code, or signed in or not. */
@@ -27,7 +27,8 @@ async function open(page: Page, host: string, status: string | boolean, tab = 'i
         if (typeof bridge.status === 'string') throw new CivitaiBridgeError(bridge.status)
         if (op === 'api') return { status: 200, body: '{"result":{"data":{"json":{"items":[],"nextCursor":null}}}}' }
         return { signed_in: bridge.status }
-      }
+      },
+      civitaiFile: () => Promise.reject(Object.assign(new Error('no file'), { code: 'no_token' }))
     }, { tab })
   }, [status, tab] as const)
   return asked
@@ -79,3 +80,25 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
   await expect(page.getByText(/Update comfyui-mcp and connect again/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toHaveCount(0)
 })
+
+for (const [status, sentence] of [
+  [false, /Sign in to CivitAI \(the account/],
+  // An older comfyui-mcp has no sign-in to send the user to.
+  ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/]
+] as const) {
+  test(`a workflow file that nobody could get names the way that works (${status})`, async ({ page, host }) => {
+    const headers = { 'access-control-allow-origin': '*' }
+    const file = { name: 'flow.json', sizeKB: 1, type: 'Archive', metadata: {} }
+    const picture = { url: 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/00000000-0000-4000-8000-000000000000/width=450/x.jpeg', type: 'image', nsfwLevel: 1 }
+    const model = { id: 7, name: 'A flow', type: 'Workflows', modelVersions: [{ id: 9, name: 'v1', files: [file], images: [picture] }] }
+    await open(page, host, status)
+    await page.route('https://image.civitai.com/**', (route) => route.fulfill({ headers, contentType: 'image/png', body: PIXEL }))
+    await page.route(/civitai\.red\/api\/v1\/models\?/, (route) => route.fulfill({ headers, json: { items: [model], metadata: {} } }))
+    await page.route(/civitai\.red\/api\/v1\/models\/7/, (route) => route.fulfill({ headers, json: model }))
+    await page.route(/civitai\.red\/api\/download\//, (route) => route.abort())
+    await page.locator('.cmcp-cv-tab').filter({ hasText: 'Workflows' }).click()
+    await page.locator('.cmcp-cv-card[data-id="7"]').click()
+    await page.getByRole('button', { name: /onto canvas/ }).first().click()
+    await expect(page.getByText(sentence).first()).toBeVisible()
+  })
+}
