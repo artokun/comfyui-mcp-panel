@@ -120,6 +120,7 @@ function injectCss() {
   .cmcp-cv-card { position: relative; border-radius: 10px; overflow: hidden; cursor: pointer;
     background: var(--p-surface-900, #18181b); aspect-ratio: .72; }
   .cmcp-cv-card img, .cmcp-cv-card video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cmcp-cv-card video { position: absolute; top: 0; left: 0; } /* over the still, not below it */
   .cmcp-cv-cardfoot { position: absolute; left: 0; right: 0; bottom: 0; padding: .3rem .4rem;
     font-size: calc(var(--cmcp-fs, 0.8125rem) * 0.8615); color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.75)); }
   .cmcp-cv-badge { position: absolute; top: .3rem; left: .3rem; background: rgba(0,0,0,.6); color:#fff;
@@ -910,7 +911,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
           vid = document.createElement("video");
           showMedia(vid, it.fullUrl); vid.muted = true; vid.loop = true; vid.playsInline = true;
           vid.autoplay = true;
-          card.appendChild(vid);
+          img.after(vid); // under the badges
           vid.play().catch(() => {});
         });
         card.addEventListener("mouseleave", () => { if (vid) { dropMedia(vid); vid.remove(); vid = null; } });
