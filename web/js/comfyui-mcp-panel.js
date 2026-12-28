@@ -381,6 +381,8 @@ import {
   trustChosenBridgeUrl,
 } from "./lib/bridge-pairing.js";
 import { addressInSentence, addressText, confirmedAddresses, fullAddress, isOwnComputer } from "./lib/confirmed-addresses.js";
+import { createModelServers } from "./cmcp-model-servers-ui.js";
+import { serverKey } from "./lib/model-servers.js";
 import {
   DEFAULT_BRIDGE_URL,
   LEGACY_BRIDGE_URL,
@@ -30269,7 +30271,7 @@ function noteActiveWorkflowMove() {
   }
 }
 
-function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onCalliopeCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
+function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCommandReceived, onAsk, onSecret, onSecretSaved, onReload, onTodo, onShowMedia, onOpenCivitai, onCivitaiCmd, onTrainingCmd, onCalliopeCmd, onUiRender, onUiUpdate, onUiDismiss, onDownloads, onThinking, onAgentStatus, onSession, onModels, onCommands, onBackends, onModelServerScan, onAck, onTurn, onAction, onTurnAnchor, getResume, getBackend, onHandshakeTimeout, onBridgeClosed, onPairUrl, onPairError, onRunpodStatus, onComfyuiTarget, onRunpodAlert, onHelloLanded, onDialResult, dialTimeoutFor }) {
   let sock = null;
   let url = loadBridgeUrl();
   // loadBridgeUrl gives only an address the person confirmed, or one on this computer.
@@ -31828,6 +31830,10 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (msg && msg.type === "backends" && Array.isArray(msg.backends)) {
         onBackends?.(msg);
       }
+      // What a server for local models has, asked for by the model picker.
+      if (msg && msg.type === "model_server_scan") {
+        onModelServerScan?.(msg);
+      }
       // Ack for a PANEL-initiated set_secret (Settings › "Set API key…" — the
       // no-agent path). The refreshed "backends" frame that follows a success
       // flips the provider picker to ready on its own.
@@ -32651,7 +32657,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (!sock || sock.readyState !== WebSocket.OPEN) return false;
       // Pairing gate: secrets and config never go over an advertised bridge that was not
       // verified against this origin's pairing key (lib/bridge-pairing.js).
-      if ((frame?.type === "set_secret" || frame?.type === "set_config") && bridgeSecretRefused(url)) {
+      if ((frame?.type === "set_secret" || frame?.type === "set_config" || frame?.type === "scan_model_server") && bridgeSecretRefused(url)) {
         return false;
       }
       // Mute/Blind gate — applies ONLY to agent-facing observations (agent_event);
@@ -36874,7 +36880,8 @@ function buildPanel() {
   const MODEL_ROW_BUF = 4; // rows rendered above/below the viewport
   let modelQuery = "";
   let modelActiveIdx = 0;
-  let modelCurrentRows = []; // the flattened, ordered rows the keyboard nav walks
+  let modelCurrentRows = []; // the flattened, ordered rows of the virtual list
+  let modelNavRows = []; // those and, below them, the models by server: what the arrow keys walk
   let modelWindowRaf = 0;
 
   // Persistent search widget nodes — created ONCE and re-parented by buildModelPop
@@ -36910,7 +36917,78 @@ function buildPanel() {
   modelSearchInput.setAttribute("aria-controls", modelResults.id);
   modelSearchCap.setAttribute("role", "status");
   modelEmpty.setAttribute("role", "status");
-  modelSearchWrap.append(searchField(modelSearchInput), modelRecents, modelSearchCap, modelResults, modelEmpty);
+
+  // ---- Ollama, by server ---------------------------------------------------
+  // The server the agent uses, as its bridge reports it: { address, api, fixed }. Null
+  // when the bridge is too old to scan, and then the picker lists Ollama's models as before.
+  let ollamaInUse = null;
+  const ollamaScans = new Map(); // cid -> resolve
+  /** What the server at this address has. The bridge asks: the browser often can't reach it. */
+  function scanOllama(address) {
+    const cid = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    return new Promise((resolve) => {
+      const done = (result) => {
+        clearTimeout(timer);
+        ollamaScans.delete(cid);
+        resolve(result);
+      };
+      const timer = setTimeout(() => done(null), 20000);
+      ollamaScans.set(cid, done);
+      if (!client.sendFrame({ type: "scan_model_server", cid, address })) done(null);
+    });
+  }
+  const modelServers = createModelServers({
+    storage: () => window.localStorage,
+    scan: scanOllama,
+    active: () => ollamaInUse,
+    connected: () => client.isConnected(),
+    known: () => (connectedBackend === "ollama" ? modelCatalog : settingsBackendState.modelsByBackend.ollama) ?? [],
+    pinned: () => String(getSetting(SETTING_PREFERRED_MODELS) ?? "").split(",").map((id) => id.trim()),
+    title: (name) => `Ollama · ${name}`,
+    row: (m, idx) => buildModelRow(ollamaRow(m), idx),
+    iconBtn,
+    changed: () => {
+      if (modelPop.hidden || modelView !== "model") return;
+      // Rows can move when a server answers: the highlight stays on the same model.
+      const held = modelNavRows[modelActiveIdx];
+      renderModelResults();
+      const at = modelNavRows.findIndex((row) => row.id === held?.id && row.provider === held.provider && row.server === held.server);
+      if (at < 0 || at === modelActiveIdx) return;
+      modelActiveIdx = at;
+      renderModelWindow();
+    },
+    found: (m) => {
+      // Enter in the search field picks the first model of the new server.
+      modelActiveIdx = Math.max(0, modelNavRows.findIndex((row) => row.server === m.server && row.id === m.id));
+      renderModelWindow();
+      modelSearchInput.focus({ preventScroll: true });
+    },
+  });
+  const ollamaRow = (m) => ({ ...m, provider: "ollama", providerLabel: "Ollama" });
+  /** Makes the agent use the server of the picked model. False when it can't be told. */
+  function useOllamaServer({ server, api, id }) {
+    if (serverKey(server) === serverKey(ollamaInUse?.address) && api === ollamaInUse?.api) return true;
+    const address = server ? fullAddress("ollama", server) : "";
+    // The person typed this address in this browser, and now picks a model on it.
+    if (address) confirmedAddresses.confirm("ollama", address);
+    const sent = client.sendFrame({
+      type: "set_config",
+      ollama: { api, base_url: address, model: id, ...(address ? { address_confirmed: true } : {}) },
+    });
+    if (!sent) {
+      appendSystem(tr("model_servers.not_sent", "The agent isn't connected, so it can't change to this server. Connect, then pick the model again."));
+      return false;
+    }
+    ollamaInUse = { address: address || "http://127.0.0.1:11434", api };
+    modelServers.keep({ address, api });
+    // ComfyUI's settings show the same.
+    setSetting(SETTING_OLLAMA_API, api);
+    setSetting(SETTING_OLLAMA_BASE_URL, address);
+    paintConfirmations();
+    return true;
+  }
+
+  modelSearchWrap.append(searchField(modelSearchInput), modelRecents, modelSearchCap, modelResults, modelEmpty, modelServers.groupsEl, modelServers.addEl);
 
   // ---- Recently-used models (persisted across sessions) --------------------
   // Keyed per provider+id (same dedupe key as aggregatedModels) so identical model
@@ -36973,10 +37051,14 @@ function buildPanel() {
         rows.push({ ...m, provider: bk, providerLabel: plabel });
       }
     };
-    add(activeBk, modelCatalog);
+    // Ollama's models come from its servers, if the bridge can scan them.
+    if (!(ollamaInUse && activeBk === "ollama")) add(activeBk, modelCatalog);
     for (const bk of Object.keys(settingsBackendState.modelsByBackend)) {
-      if (bk === activeBk) continue;
+      if (bk === activeBk || (ollamaInUse && bk === "ollama")) continue;
       add(bk, settingsBackendState.modelsByBackend[bk]);
+    }
+    for (const m of modelServers.rows()) {
+      rows.push(ollamaRow({ ...m, small: [m.serverName, m.small].filter(Boolean).join(" · ") }));
     }
     return rows;
   }
@@ -36992,7 +37074,7 @@ function buildPanel() {
     for (const m of all) {
       const id = String(m.id).toLowerCase();
       const label = String(m.label).toLowerCase();
-      const hay = id + " " + label + " " + String(m.providerLabel).toLowerCase();
+      const hay = id + " " + label + " " + String(m.providerLabel).toLowerCase() + " " + String(m.serverName ?? "").toLowerCase();
       let ok = true;
       let score = 0;
       for (const t of terms) {
@@ -37037,6 +37119,7 @@ function buildPanel() {
   function isModelRowSelected(m) {
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider !== activeBk) return false;
+    if (m.server !== undefined && serverKey(m.server) !== serverKey(ollamaInUse?.address)) return false;
     if (!prefs.modelAuto) return m.id === prefs.model;
     return !!orchestratorCurrentModel && m.id === orchestratorCurrentModel;
   }
@@ -37047,6 +37130,7 @@ function buildPanel() {
    *  silent cross-provider state swap. A same-provider pick mirrors the old handler. */
   function pickModelRow(m) {
     showModel(false, true);
+    if (m.server !== undefined && !useOllamaServer(m)) return;
     pushRecent(m); // an actual selection — record it for the "Recently used" section
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider && m.provider !== activeBk) {
@@ -37123,7 +37207,7 @@ function buildPanel() {
     el.setAttribute("role", "option");
     el.setAttribute("aria-selected", String(isModelRowSelected(m)));
     el.setAttribute("aria-posinset", String(idx + 1));
-    el.setAttribute("aria-setsize", String(modelCurrentRows.length));
+    el.setAttribute("aria-setsize", String(modelNavRows.length));
     modelRowInner(el, m);
     el.addEventListener("click", () => pickModelRow(m));
     return el;
@@ -37155,7 +37239,8 @@ function buildPanel() {
    *  number of recents shown (0 when hidden — non-empty query or no recents). */
   function renderModelRecents(all) {
     modelRecents.textContent = "";
-    const recents = loadRecents();
+    // Ollama's models are listed below, under their server.
+    const recents = loadRecents().filter((r) => !(ollamaInUse && r.provider === "ollama"));
     if (modelQuery.trim() || !recents.length) {
       modelRecents.hidden = true;
       return 0;
@@ -37186,8 +37271,11 @@ function buildPanel() {
     const end = Math.min(rows.length, Math.ceil((scrollTop + h) / MODEL_ROW_H) + MODEL_ROW_BUF);
     for (const el of Array.from(modelResults.querySelectorAll(".cmcp-modelrow"))) el.remove();
     for (let i = start; i < end; i++) modelResults.appendChild(buildModelRow(rows[i], i));
-    modelSearchInput.setAttribute("aria-expanded", String(rows.length > 0));
-    if (modelActiveIdx >= start && modelActiveIdx < end) {
+    for (const el of modelServers.groupsEl.querySelectorAll(".cmcp-modelrow")) {
+      el.classList.toggle("active", el.id === `${modelResults.id}-${modelActiveIdx}`);
+    }
+    modelSearchInput.setAttribute("aria-expanded", String(modelNavRows.length > 0));
+    if ((modelActiveIdx >= start && modelActiveIdx < end) || modelActiveIdx >= rows.length) {
       modelSearchInput.setAttribute("aria-activedescendant", `${modelResults.id}-${modelActiveIdx}`);
     } else {
       modelSearchInput.removeAttribute("aria-activedescendant");
@@ -37200,17 +37288,20 @@ function buildPanel() {
     const recentCount = renderModelRecents(all); // empty-query section above the list
     const filtered = filterModels(all, modelQuery);
     const isSearch = filtered !== null;
+    const byServer = isSearch ? [] : modelServers.shownRows();
     if (isSearch) {
       modelCurrentRows = filtered;
     } else {
       // Empty query: recommended list, minus anything already shown in Recently used
       // (so a model never appears twice).
       const recentKeys = new Set(recentCount ? loadRecents().map((r) => recentKeyOf(r.provider, r.id)) : []);
-      modelCurrentRows = recommendedModels(all).filter((m) => !recentKeys.has(recentKeyOf(m.provider, m.id)));
+      modelCurrentRows = recommendedModels(all).filter((m) => m.server === undefined && !recentKeys.has(recentKeyOf(m.provider, m.id)));
     }
-    if (modelActiveIdx >= modelCurrentRows.length) modelActiveIdx = modelCurrentRows.length - 1;
+    modelNavRows = [...modelCurrentRows, ...byServer.map(ollamaRow)];
+    modelServers.draw(modelCurrentRows.length, isSearch);
+    if (modelActiveIdx >= modelNavRows.length) modelActiveIdx = modelNavRows.length - 1;
     if (modelActiveIdx < 0) modelActiveIdx = 0;
-    const providerCount = new Set(all.map((m) => m.provider)).size;
+    const providerCount = new Set((isSearch ? all : modelCurrentRows).map((m) => m.provider)).size;
     if (!modelCurrentRows.length) {
       modelResults.style.display = "none";
       modelSizer.style.height = "0px";
@@ -37243,7 +37334,7 @@ function buildPanel() {
         modelSearchCap.textContent = "";
       } else {
         // Empty query with nothing left to recommend (e.g. all models are recents).
-        modelEmpty.hidden = recentCount > 0;
+        modelEmpty.hidden = recentCount > 0 || !!ollamaInUse;
         if (!recentCount) modelEmpty.textContent = tr("panel.no_models_yet_connect_a_provider_to", "No models yet — connect a provider to search.");
         modelSearchCap.textContent = "";
       }
@@ -37274,6 +37365,10 @@ function buildPanel() {
 
   /** Scroll the keyboard-active row into view within the windowed list. */
   function ensureModelRowVisible() {
+    if (modelActiveIdx >= modelCurrentRows.length) {
+      document.getElementById(`${modelResults.id}-${modelActiveIdx}`)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     const top = modelActiveIdx * MODEL_ROW_H;
     const bottom = top + MODEL_ROW_H;
     const viewTop = modelResults.scrollTop;
@@ -37303,7 +37398,7 @@ function buildPanel() {
     if (isImeComposing(ev)) return;
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      if (modelActiveIdx < modelCurrentRows.length - 1) modelActiveIdx++;
+      if (modelActiveIdx < modelNavRows.length - 1) modelActiveIdx++;
       ensureModelRowVisible();
       renderModelWindow();
     } else if (ev.key === "ArrowUp") {
@@ -37313,13 +37408,14 @@ function buildPanel() {
       renderModelWindow();
     } else if (ev.key === "Enter") {
       ev.preventDefault();
-      const m = modelCurrentRows[modelActiveIdx];
+      const m = modelNavRows[modelActiveIdx];
       if (m) pickModelRow(m);
     }
   });
 
   function buildModelPop() {
-    const refocus = modelPop.contains(document.activeElement);
+    const focused = document.activeElement;
+    const refocus = modelPop.contains(focused);
     const views = new Map();
     const nav = document.createElement("div");
     nav.className = "cmcp-model-nav";
@@ -37492,6 +37588,7 @@ function buildPanel() {
     nav.hidden = views.size === 1;
     selectView(modelView, refocus);
     if (refocus && modelView !== "model") views.get(modelView).button.focus({ preventScroll: true });
+    else if (refocus && modelPop.contains(focused)) focused.focus({ preventScroll: true }); // the address field
   }
 
   /** Replace the catalog when the orchestrator reports the real model list. */
@@ -37588,9 +37685,14 @@ function buildPanel() {
       modelActiveIdx = 0;
       modelView = "model";
       modelResults.scrollTop = 0;
+      modelServers.closeField();
       showModel(true);
       buildModelPop();
+      // Start at the model in use, so that Enter alone changes nothing.
+      modelActiveIdx = Math.max(0, modelNavRows.findIndex(isModelRowSelected));
+      renderModelWindow();
       modelSearchInput.focus({ preventScroll: true });
+      modelServers.refresh();
       void loadBackends().then(() => {
         if (!modelPop.hidden) buildModelPop();
       });
@@ -43934,8 +44036,14 @@ function buildPanel() {
       // SDK-provided slash commands → surface in the composer completion menu.
       sdkCommands = Array.isArray(list) ? list : [];
     },
+    onModelServerScan(msg) {
+      ollamaScans.get(msg.cid)?.(msg);
+    },
     onBackends(data) {
       void notifyLauncherHandshake();
+      // Absent from a bridge that can't scan yet.
+      const servers = data?.model_servers?.ollama;
+      ollamaInUse = servers && typeof servers.address === "string" ? servers : null;
       // Capture the console URL/token for the "API Keys" credentials frame (see
       // cmcpOpenCredentialsFrame) — sent alongside backends/any_ready.
       if (data && typeof data.console_url === "string") {
@@ -49463,6 +49571,11 @@ function buildPanel() {
   // dropdown is open, without stealing the key when nothing is open.
   function onDocEscape(ev) {
     if (!closePopover || ev.key !== "Escape" || isImeComposing(ev)) return;
+    if (modelServers.escape(ev.target)) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
     closePopover(false, true);
     ev.stopPropagation();
     ev.preventDefault();
