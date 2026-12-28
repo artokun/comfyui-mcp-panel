@@ -138,18 +138,20 @@ test("a download that the browser may not read is told apart from no answer", as
 });
 
 test("stopping ends the request in the frame too", async (t) => {
+  let begun = false;
   let ended = false;
   const { direct, close } = harness((_url, { signal }) => new Promise((_resolve, reject) => {
+    begun = true;
     signal.addEventListener("abort", () => { ended = true; reject(new DOMException("aborted", "AbortError")); });
   }));
   t.after(close);
   const stop = new AbortController();
   const work = direct("model", { id: 1 }, { signal: stop.signal });
   work.catch(() => {});
-  await tick();
+  while (!begun) await tick();
   stop.abort();
   await assert.rejects(work, { code: "stopped" });
-  await tick();
+  for (let i = 0; !ended && i < 200; i++) await tick();
   assert.equal(ended, true);
   await assert.rejects(direct("model", { id: 1 }, { signal: AbortSignal.abort() }), { code: "stopped" });
 });
