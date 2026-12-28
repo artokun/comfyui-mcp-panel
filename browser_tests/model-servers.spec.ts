@@ -209,7 +209,7 @@ test('an older agent gets no recent model from an address that is not confirmed'
     { provider: 'ollama', id: 'small:1b', label: 'small:1b', server: '', api: 'ollama' }
   ])), [BOX])
   await open(page, panel)
-  await expect(page.locator('.cmcp-confirmation')).toContainText(BOX)
+  await expect(page.locator('.cmcp-confirmation', { hasText: BOX })).toBeVisible()
   await expect(page.locator('.cmcp-modelrow', { hasText: 'small:1b' }).first()).toBeVisible()
   await expect(page.locator('.cmcp-modelrow', { hasText: 'qwen3:8b' })).toHaveCount(0)
 })
