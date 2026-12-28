@@ -70,6 +70,22 @@ test('public reads, pictures and videos name no page', async ({ page, context, h
   expect(naming).toEqual([])
 })
 
+test('a ComfyUI that allows no other sites is named as the reason', async ({ page, context, host }) => {
+  // What ComfyUI sends when it was started with --disable-api-nodes.
+  const policy = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self' data: blob:; frame-src 'self'; object-src 'self';"
+  await context.route(host, async (route) => {
+    const answer = await route.fetch()
+    await route.fulfill({ response: answer, headers: { ...answer.headers(), 'content-security-policy': policy } })
+  })
+  let asked = 0
+  await context.route('https://civitai.red/**', (route) => { asked++; return route.fulfill({ headers: CORS, json: {} }) })
+  await page.goto(host)
+  expect(await read(page, 'model', { id: 7 })).toEqual({ code: 'blocked' })
+  expect(await read(page, 'download', { id: 7 })).toEqual({ code: 'blocked' })
+  expect(asked).toBe(0)
+})
+
 test('the sign-in window names no page, and cannot reach this one', async ({ page, context, host }) => {
   const told: (string | undefined)[] = []
   await context.route('https://auth.civitai.com/**', (route) => {

@@ -2,7 +2,8 @@
 // civitai_browse_screen / viewer / filter sheet. Opens from the (formerly parked)
 // "Civitai" toolbar button, and can be opened BY the agent pre-seeded with a query
 // + filters (cmd: open_civitai). Every request goes through CivitaiClient: public
-// ones straight to CivitAI, those that need the sign-in through comfyui-mcp. Actions are mute-aware: un-muted hands the pick to the
+// ones straight to CivitAI, those that need the sign-in through comfyui-mcp.
+// Actions are mute-aware: un-muted hands the pick to the
 // agent (share-with-agent), muted downloads directly via call_tool.
 //
 // The monolith injects a `ctx` so this module never reaches into panel internals:
@@ -1505,8 +1506,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     } catch (e) {
       // A file that needs an account answers 401, 403 or a redirect to the sign-in page.
       // CivitAI's storage looks like that redirect: the browser may read neither. Only
-      // comfyui-mcp can get such a file (lib/civitai-saved-token-file.js).
-      if (e.status !== 401 && e.status !== 403 && e.code !== "redirected") {
+      // comfyui-mcp can get such a file (lib/civitai-saved-token-file.js). It may also reach
+      // CivitAI when this browser can't.
+      if (![401, 403].includes(e.status) && !["redirected", "blocked", "no_answer", "frame"].includes(e.code)) {
         say(tr("civitai_ui.download_failed", "Download failed: {error}", { error: e.message || e }));
         return;
       }

@@ -16,7 +16,7 @@ standing allow-list entry for these files.
 
 | file | `.connect(` | `.send(` | `.recv(` | `.bind(` |
 |---|---|---|---|---|
-| `web/js/comfyui-mcp-panel.js` | 6 | 14 | 0 | 0 |
+| `web/js/comfyui-mcp-panel.js` | 6 | 13 | 0 | 0 |
 | `web/js/lib/unpack-link-verify.js` | 1 | 0 | 0 | 0 |
 | `web/js/lib/restart-tab-identity.js` | 0 | 1 | 0 | 0 |
 | `web/changelog.json` | 0 | 0 | 1 | 1 |

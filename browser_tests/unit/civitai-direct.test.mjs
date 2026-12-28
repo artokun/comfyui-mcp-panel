@@ -15,6 +15,7 @@ function harness(fetch, { startMs } = {}) {
   const asked = [];
   const opened = [];
   const moved = [];
+  const page = new EventTarget();
   const direct = createCivitaiDirect({ startMs, open() {
     // The program must run from its own text alone, as it does in the frame.
     const program = new Function("fetch", `"use strict"; return [${civitaiFrame}, ${civitaiAddress}]`)();
@@ -22,7 +23,7 @@ function harness(fetch, { startMs } = {}) {
     const parent = {};
     let alive = true;
     let listener;
-    const scope = { parent, addEventListener: (_type, fn) => { listener = fn; }, removeEventListener: () => { listener = null; } };
+    const scope = { parent, document: page, addEventListener: (_type, fn) => { listener = fn; }, removeEventListener: () => { listener = null; } };
     program[0](program[1], scope, (url, how) => { asked.push({ url, ...how }); return fetch(url, how, asked.length); });
     listener({ source: {}, ports: [port2] });
     assert.ok(listener, "a message from elsewhere starts nothing");
@@ -34,7 +35,7 @@ function harness(fetch, { startMs } = {}) {
     opened.push(frame);
     return frame;
   } });
-  return { direct, asked, opened, moved, close: () => opened.forEach((f) => f.close()) };
+  return { direct, asked, opened, moved, page, close: () => opened.forEach((f) => f.close()) };
 }
 
 test("an address is built from a kind and checked values only", () => {
@@ -106,6 +107,15 @@ test("a file that is too large is refused, whether announced or not, and never c
   await assert.rejects(direct("model", { id: 2 }), { code: "too_large" });
   assert.equal(stopped, 2, "the rest is not downloaded");
   assert.equal((await direct("model", { id: 3 })).bytes.byteLength, 16 * MB);
+});
+
+test("a page that may not load from other sites says so, also when the event comes late", async (t) => {
+  const { direct, close, page } = harness(async () => {
+    setTimeout(() => page.dispatchEvent(new Event("securitypolicyviolation")), 0);
+    throw new TypeError("Failed to fetch");
+  });
+  t.after(close);
+  await assert.rejects(direct("model", { id: 1 }), { code: "blocked" });
 });
 
 test("a download that the browser may not read is told apart from no answer", async (t) => {

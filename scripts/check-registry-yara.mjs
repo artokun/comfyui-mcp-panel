@@ -69,7 +69,7 @@ export const EXCEPTIONS = [
   {
     file: "web/js/comfyui-mcp-panel.js",
     rule: "python_network_operations",
-    calls: { ".connect(": 6, ".send(": 14 },
+    calls: { ".connect(": 6, ".send(": 13 },
     reason: "WebSocket.send() to the agent the person connected, and LiteGraph's connect(), which joins two nodes.",
   },
   {

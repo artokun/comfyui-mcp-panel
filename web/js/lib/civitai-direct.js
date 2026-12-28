@@ -56,6 +56,8 @@ export function civitaiPictureParts(address) {
 export function civitaiFrame(address, scope, get) {
   function serve(port) {
     const running = new Map();
+    let blocked = false; // by the page's own rules, which hold in this frame too
+    scope.document?.addEventListener("securitypolicyviolation", () => { blocked = true; });
     async function read(res, limit) {
       if (Number(res.headers.get("content-length")) > limit) return null;
       const chunks = [];
@@ -106,7 +108,8 @@ export function civitaiFrame(address, scope, get) {
         if (bytes) say({ type, bytes }, [bytes.buffer]);
         else { stop.abort(); say({ error: "too_large" }); }
       } catch (error) {
-        say({ error: "no_answer", detail: String(error?.message ?? error) });
+        await new Promise((resolve) => { setTimeout(resolve, 0); }); // the event may come later
+        say({ error: blocked ? "blocked" : "no_answer", detail: String(error?.message ?? error) });
       } finally {
         running.delete(id);
       }
@@ -145,6 +148,10 @@ function why(code, detail) {
       "The panel could not start its private loader for CivitAI, so nothing was requested. Reload this page and try again.");
   }
   if (code === "too_large") return tr("civitai_direct.too_large", "CivitAI's answer is larger than the panel accepts.");
+  if (code === "blocked") {
+    return tr("civitai_direct.blocked",
+      "This ComfyUI doesn't let its page load anything from other sites, so the browser can't reach CivitAI. That is so when ComfyUI was started with --disable-api-nodes.");
+  }
   if (code === "redirected") {
     return tr("civitai_direct.redirected", "CivitAI sent the browser to an address it may not read.");
   }
@@ -153,7 +160,7 @@ function why(code, detail) {
   return tr("civitai_direct.no_answer", "The browser got no answer from CivitAI that it can read ({detail}).", { detail });
 }
 
-/** `code`: frame, no_answer, too_large, redirected, bad_request or stopped. */
+/** `code`: frame, blocked, no_answer, too_large, redirected, bad_request or stopped. */
 export class CivitaiDirectError extends Error {
   constructor(code, detail = "") {
     super(why(code, detail));

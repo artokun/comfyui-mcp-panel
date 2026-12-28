@@ -203,6 +203,7 @@
     },
     "civitai_direct": {
       "bad_request": "The panel does not know that kind of CivitAI address.",
+      "blocked": "This ComfyUI doesn't let its page load anything from other sites, so the browser can't reach CivitAI. That is so when ComfyUI was started with --disable-api-nodes.",
       "frame": "The panel could not start its private loader for CivitAI, so nothing was requested. Reload this page and try again.",
       "no_answer": "The browser got no answer from CivitAI that it can read ({detail}).",
       "redirected": "CivitAI sent the browser to an address it may not read.",

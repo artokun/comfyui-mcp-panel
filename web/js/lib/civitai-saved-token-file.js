@@ -171,7 +171,8 @@ export function routeCivitaiFileFrame(pending, msg, clearTimer = clearTimeout) {
  *
  *   "unsupported" — nothing that understands the request is reachable (no bridge,
  *                   or an older comfyui-mcp).
- *   "no_token"    — comfyui-mcp has neither a sign-in nor a saved token.
+ *   "no_token"    — CivitAI wants an account, and comfyui-mcp has neither a sign-in
+ *                   nor a saved token.
  *   "refused"     — CivitAI turned what it has down for this file.
  *   "failed"      — anything else (network, size cap, a dropped bridge).
  *
