@@ -401,56 +401,6 @@ class PrivateRoutes(_Case):
                 self.assertEqual(status, 403)
                 self.assertNotIn(self.base, json.dumps(body))
 
-    async def test_the_civitai_session_is_used_for_our_page_or_a_local_program_only(self):
-        proxy = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
-        sent = []
-
-        async def upstream(request):
-            sent.append(request.headers.get("Authorization"))
-            return web.json_response({})
-
-        app = web.Application()
-        app.router.add_route("*", "/{tail:.*}", upstream)
-        site = TestServer(app)
-        await site.start_server()
-        self.addAsyncCleanup(site.close)
-        base = str(site.make_url("")).rstrip("/")
-
-        async def call(path, headers=None, method="GET"):
-            sent.clear()
-            status, _ = await self.ask(
-                "POST", "/civitai/api", {"url": base + path, "method": method, "auth": True}, headers
-            )
-            return status, sent[:]
-
-        tokens = {"access": "T", "refresh": None, "exp": 9e12}
-        with patch.object(proxy, "_host_ok", lambda _url: True), \
-                patch.object(proxy, "_load_tokens", lambda: tokens), \
-                patch.object(proxy, "_issuer_rejected_access", AsyncMock(return_value=False)), \
-                patch.object(proxy, "_DOWNLOAD_BASE", base + "/dl/"):
-            page = {"Origin": self.own}
-            with self.from_other_computer():
-                for method, paths in (("GET", proxy._SESSION_READS), ("POST", proxy._SESSION_WRITES)):
-                    for path in paths:
-                        self.assertEqual(await call(path, page, method), (200, ["Bearer T"]), path)
-                        self.assertEqual(await call(path, None, method), (403, []), path)
-                self.assertEqual(await call("/api/trpc/image.getInfinite", {"Origin": "https://evil.example"}), (403, []))
-                # Outside what the panel does for the user, the session is not sent at all.
-                self.assertEqual(await call("/api/trpc/user.getSettings", page), (200, [None]))
-                self.assertEqual(await call("/api/trpc/user.delete", page, "POST"), (200, [None]))
-                self.assertEqual(await call("/api/trpc/collection.getAllUser", page, "POST"), (200, [None]))
-                for headers, bearers in (({}, []), ({"Referer": self.own + "/"}, ["Bearer T"])):
-                    sent.clear()
-                    await self.ask("GET", "/civitai/download?versionId=1", headers=headers)
-                    self.assertEqual(sent, bearers, headers)
-            sent.clear()
-            await self.ask("GET", "/civitai/download?versionId=1")
-            self.assertEqual(sent, ["Bearer T"])
-            for path in ("/civitai/download?versionId=1", "/civitai/media?uuid=a"):
-                sent.clear()
-                status, _ = await self.ask("GET", path, headers={"Origin": "https://evil.example"})
-                self.assertEqual((status, sent), (403, []), path)
-
 
 def _passed_on(host, *names, page="https://comfy.example"):
     """What a proxy that says so sends: ``names`` are its headers."""
@@ -530,7 +480,7 @@ class ThisComputer(_Case):
                 continue  # nothing is left that tells it from a program here
             with self.subTest(name):
                 for method, path in (("POST", "/connect"), ("GET", "/backends"), ("POST", "/media/trash"),
-                                     ("GET", "/civitai/oauth/status"), *LAUNCHER):
+                                     ("GET", "/training/list-outputs"), *LAUNCHER):
                     body = {} if method == "POST" else None
                     self.assertEqual((await self.ask(method, path, body, program))[0], 403, path)
 
@@ -590,8 +540,7 @@ class BehindAProxy(_Case):
 
     async def test_the_refusal_says_what_the_proxy_must_pass_on(self):
         page = {"Host": "box", "Origin": "http://box:8080"}
-        for method, path, field in (("GET", "/apps", "error"), ("POST", "/civitai/api", "error"),
-                                    ("POST", "/advertise_bridge", "message")):
+        for method, path, field in (("GET", "/apps", "error"), ("POST", "/advertise_bridge", "message")):
             status, body = await self.ask(method, path, None if method == "GET" else {}, page)
             self.assertEqual(status, 403, path)
             self.assertIn("proxy_set_header Host $http_host;", body[field], path)

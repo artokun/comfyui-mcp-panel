@@ -332,6 +332,7 @@ class Refusals(_RouteCase):
             ("hf.co", "huggingface.co", "cas-bridge.xethub.hf.co"),
             ("hf-mirror.com", "huggingface.co", "cdn-lfs-us-1.huggingface.co"),
             ("civitai.com", r2),
+            ("civitai.com", r2.upper()),
             ("civitai.red", "b2.civitai.com"),
             ("github.com", "release-assets.githubusercontent.com"),
             ("www.modelscope.cn", "cdn-lfs-cn-1.modelscope.cn"),
@@ -342,6 +343,8 @@ class Refusals(_RouteCase):
         for host in (
             "example.com", "10.0.0.5", "xhf.co", "hf.co.example.com", "gist.githubusercontent.com",
             "other.0a1b.r2.cloudflarestorage.com", "bucket.s3.amazonaws.com",
+            "r2.cloudflarestorage.com", "civitai-delivery-worker-prod.example.com",
+            "civitai.com.example.com", "notcivitai.com", "localhost", "127.0.0.1", "169.254.169.254",
         ):
             with self.subTest(host=host), self.assertRaises(md._Refusal) as caught:
                 md._check_host(md.urlsplit("https://{}/m.safetensors".format(host)), redirected=True)

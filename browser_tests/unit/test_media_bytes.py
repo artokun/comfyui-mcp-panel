@@ -52,20 +52,16 @@ class Types(unittest.TestCase):
     def test_images(self):
         for kind, data in IMAGES.items():
             self.assertEqual(media_bytes.image_type(data), kind)
-            self.assertIsNone(media_bytes.video_type(data), kind)
         for name, data in OTHERS.items():
             self.assertIsNone(media_bytes.image_type(data), name)
-            self.assertIsNone(media_bytes.video_type(data), name)
-
 
     def test_avif_under_a_generic_brand(self):
         data = b"\0\0\0\x1cftypmif1\0\0\0\0mif1avifmiaf" + b"\0" * 30
         self.assertEqual(media_bytes.image_type(data), "image/avif")
 
-    def test_mp4_brands(self):
+    def test_a_video_is_not_an_image(self):
         for brand in (b"isom", b"mp42", b"M4V ", b"M4VH", b"3gp5", b"cmfc", b"hvc1", b"qt  "):
             data = b"\0\0\0\x20ftyp" + brand + b"\0" * 30
-            self.assertEqual(media_bytes.video_type(data), "video/mp4", brand)
             self.assertIsNone(media_bytes.image_type(data), brand)
 
 

@@ -133,12 +133,6 @@ export const EXCEPTIONS = [
     reason: "Queues a saved app's workflow in this ComfyUI.",
   },
   {
-    file: "py/civitai_proxy.py",
-    rule: "python_network_operations",
-    calls: { "aiohttp.ClientSession": 2 },
-    reason: "Reaches CivitAI for the browser: one session for its fixed addresses, one for redirects to public addresses only.",
-  },
-  {
     file: "py/model_download.py",
     rule: "python_network_operations",
     calls: { "aiohttp.ClientSession": 1 },
