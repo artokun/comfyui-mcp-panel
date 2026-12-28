@@ -6,6 +6,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Added
+- **Add an Ollama server** in the model picker: type an address such as `gpu-box` or `192.168.1.20`, and pick one of the models it finds. The models are listed by server, and servers can be scanned again or removed. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
+- If a server asks for a key, the picker asks you for it. The agent keeps the key on its own computer; it is never saved in ComfyUI's settings or in the browser.
+
+### Changed
+- Recently used Ollama models come back with their server, and the line about a changed model names it.
+- Searching the model picker for "llama" finds models with that name instead of everything from Ollama.
+
+### Fixed
+- The panel no longer shows a Claude model name while Ollama is in use and its server is down or not connected yet.
+
 ## [1.3.1] - 2026-12-27
 
 ### Changed

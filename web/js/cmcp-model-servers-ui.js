@@ -1,5 +1,6 @@
 // The Ollama part of the model picker: one group per server, and a row that turns into a
-// field for a new one. Paste an address, press Enter, click a model.
+// field for a new one. Paste an address, press Enter, click a model. A server that asks for a
+// key gets it in the same field.
 //
 // The agent's bridge asks the servers, because the browser often can't reach them. This
 // file draws and remembers; `scan` and `active` come from the panel, so that another kind
@@ -24,8 +25,6 @@ const ADD_CSS = `
   position: sticky; bottom: -0.375rem; z-index: 1; margin: 0.25rem -0.375rem -0.375rem; padding: 0.375rem;
   background: var(--cmcp-surface); border-top: 1px solid var(--cmcp-line);
 }
-.cmcp-server-add .cmcp-popover-item:disabled { cursor: default; color: var(--cmcp-muted); white-space: normal; }
-.cmcp-server-add .cmcp-popover-item:disabled .lbl { white-space: normal; }
 .cmcp-server-field { display: flex; align-items: center; gap: 0.25rem; }
 .cmcp-server-field .cmcp-search { flex: 1; }
 .cmcp-server-scan {
@@ -33,8 +32,18 @@ const ADD_CSS = `
   background: var(--cmcp-blue-solid); color: #fff; font: inherit; font-size: var(--cmcp-label); font-weight: 500;
 }
 .cmcp-server-scan:disabled { background: var(--cmcp-hover); color: var(--cmcp-muted); cursor: default; }
+.cmcp-server .cmcp-modelrow:not(:has(.sub)) { height: 2rem; }
+.cmcp-server .cmcp-modelrow:not(:has(.sub)) .lbl { grid-row: 1 / 3; }
+.cmcp-server .cmcp-popover-item { color: var(--cmcp-accent); }
 .cmcp-server-add .cmcp-server-note { padding: 0 0.25rem 0.5rem; color: var(--cmcp-ink); }
+.cmcp-server-field input { text-overflow: ellipsis; }
+.cmcp-server-add .cmcp-server-note.quiet { padding: 0.375rem 0.25rem; color: var(--cmcp-muted); }
 .cmcp-server-add .cmcp-server-note:empty { display: none; }
+@container cmcp (max-width: 16rem) {
+  .cmcp-server-field { flex-wrap: wrap; }
+  .cmcp-server-field .cmcp-search { flex-basis: 100%; }
+  .cmcp-server-scan { flex: 1; }
+}
 `;
 
 let styled = false;
@@ -49,7 +58,13 @@ function injectStyle() {
 /**
  * @param {object} deps
  * @param {() => Storage} deps.storage
- * @param {(address: string) => Promise<object|null>} deps.scan the bridge's answer, or null
+ * @param {(address: string, key?: string) => Promise<object|null>} deps.scan the bridge's
+ *   answer, or null. The bridge keeps a key that the server accepts.
+ * @param {(address: string) => void} deps.forget a server was removed: its key goes too
+ * @param {() => boolean} deps.using is Ollama the provider in use?
+ * @param {() => string} deps.here the name of the agent's own computer
+ * @param {() => string} deps.keyGoesTo where a key is kept, when that is another computer
+ * @param {(text: string) => void} deps.say a line in the chat
  * @param {() => {address: string, api: string, fixed?: boolean}|null} deps.active the server
  *   the agent uses; null when the bridge can't scan
  * @param {() => boolean} deps.connected
@@ -66,7 +81,9 @@ export function createModelServers(deps) {
   const store = createModelServerStore(deps.storage);
   const scans = new Map(); // server key -> { busy, at, result }
   let fresh = []; // found in this page and not used yet
-  let field = null; // { busy, note } while the field is open
+  // While the field is open: { busy, note, key }. `key` is there when it takes a key:
+  // { address, own }, `own` for a server from the list instead of a new one.
+  let field = null;
 
   const groupsEl = document.createElement("div");
   groupsEl.className = "cmcp-servers";
@@ -81,6 +98,10 @@ export function createModelServers(deps) {
   input.autocomplete = "off";
   input.placeholder = tr("model_servers.address_example", "gpu-box or 192.168.1.20");
   input.setAttribute("aria-label", tr("model_servers.address", "Address of the Ollama server"));
+  const keyInput = document.createElement("input");
+  keyInput.type = "password";
+  keyInput.autocomplete = "off";
+  keyInput.spellcheck = false;
   const inputWrap = document.createElement("label");
   inputWrap.className = "cmcp-search";
   inputWrap.append(input);
@@ -137,7 +158,7 @@ export function createModelServers(deps) {
     return tr("model_servers.no_tools", "Can't use tools, so the agent can't work with it");
   }
 
-  const nameOf = (address) => (serverKey(address) ? serverName(address) : tr("model_servers.this_computer", "This computer"));
+  const nameOf = (address) => (serverKey(address) ? serverName(address) : deps.here());
 
   function rowsOf(server) {
     const result = scans.get(serverKey(server.address))?.result;
@@ -159,10 +180,14 @@ export function createModelServers(deps) {
     if (result.status === "unreachable") {
       return serverKey(address)
         ? tr("model_servers.unreachable", "Can't reach {server}. Check that Ollama is running there and allows other computers.", { server })
-        : tr("model_servers.unreachable_here", "Ollama isn't running on this computer. Start it, then scan again.");
+        : tr("model_servers.unreachable_here", "Ollama isn't running. Start it, then scan again.");
     }
     if (result.status === "empty") return tr("model_servers.empty", "{server} has no chat models yet. Add one there with ollama pull, then scan again.", { server });
-    if (result.status === "needs_key") return tr("model_servers.needs_key", "{server} asks for a key.", { server });
+    if (result.status === "needs_key") {
+      return result.keySent
+        ? tr("model_servers.key_refused", "{server} doesn't accept this key. Check it and try again.", { server })
+        : tr("model_servers.needs_key", "{server} asks for a key.", { server });
+    }
     if (result.status === "bad_address") return tr("model_servers.bad_address", "That isn't an address. Type one like gpu-box or 192.168.1.20:11434.");
     return tr("model_servers.not_a_server", "{server} answers, but it isn't an Ollama server. Check the address and the port.", { server });
   }
@@ -187,20 +212,55 @@ export function createModelServers(deps) {
   }
 
   function openField(open) {
+    const own = field?.key?.own;
     field = open ? { busy: false, note: "" } : null;
     if (open) input.value = "";
-    drawAdd();
-    if (open) input.focus({ preventScroll: true });
+    if (own) deps.changed();
+    else drawAdd();
+    if (field) input.focus({ preventScroll: true });
     else addBtn.focus({ preventScroll: true });
   }
 
-  async function scanTyped() {
-    const typed = input.value.trim();
-    if (!typed || field?.busy) return;
-    const mine = (field = { busy: true, note: tr("model_servers.scanning", "Looking for models…") });
+  function askForKey(address, text, own) {
+    field = { busy: false, note: text, key: { address, own } };
+    keyInput.value = "";
+    if (own) deps.changed(); // its "Enter the key" goes while the field is open
+    else drawAdd();
+    keyInput.focus({ preventScroll: true });
+  }
+
+  /** One step back: from the key of a new server to its address, else out of the field. */
+  function back() {
+    if (!field?.key || field.key.own) return openField(false);
+    field = { busy: false, note: "" };
     drawAdd();
-    const result = await deps.scan(typed);
+    input.focus({ preventScroll: true });
+  }
+
+  async function scanTyped() {
+    const forKey = field?.key;
+    const typed = forKey ? forKey.address : input.value.trim();
+    const key = forKey ? keyInput.value.trim() : undefined;
+    if (!typed || field?.busy || (forKey && !key)) return;
+    // It would end up in ComfyUI's settings, where every browser can read it.
+    if (/^(?:[a-z][a-z\d+.-]*:\/\/)?[^/]*@/i.test(typed)) {
+      field = { busy: false, note: tr("model_servers.no_login", "Leave the user name and password out of the address.") };
+      drawAdd();
+      return;
+    }
+    const mine = (field = { busy: true, note: tr("model_servers.scanning", "Looking for models…"), key: forKey });
+    drawAdd();
+    const result = await deps.scan(typed, key);
     if (field !== mine) return; // cancelled
+    if (result?.keySaved === false) {
+      deps.say(tr("model_servers.key_not_saved", "The key for {server} works, but it couldn't be saved. It's used until the agent restarts.", { server: inSentence(result.address) }));
+    }
+    if (result?.status === "needs_key") return askForKey(result.address, problem(result.address, result), forKey?.own);
+    if (!result && forKey) {
+      field = { busy: false, note: problem(typed, result), key: forKey };
+      drawAdd();
+      return;
+    }
     if (result?.status !== "found") {
       field = { busy: false, note: problem(result?.address || typed, result) };
       drawAdd();
@@ -211,49 +271,75 @@ export function createModelServers(deps) {
     scans.set(serverKey(server.address), { busy: false, at: Date.now(), result });
     if (!servers().some((s) => serverKey(s.address) === serverKey(server.address))) fresh.push(server);
     field = null;
+    keyInput.value = "";
     deps.changed();
     groupsEl.querySelector(`[data-server="${CSS.escape(serverKey(server.address))}"]`)?.scrollIntoView({ block: "start" });
     deps.found(rowsOf(server)[0]);
   }
 
   scanBtn.addEventListener("click", () => void scanTyped());
-  cancelBtn.addEventListener("click", () => openField(false));
+  cancelBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    back();
+  });
   input.addEventListener("input", () => {
     if (!field || field.busy) return;
     field.note = "";
     note.textContent = "";
     scanBtn.disabled = !input.value.trim();
   });
-  // The picker lies inside the message form: Enter must not send the message.
-  input.addEventListener("keydown", (ev) => {
-    if (isImeComposing(ev)) return;
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      void scanTyped();
-    }
+  keyInput.addEventListener("input", () => {
+    if (!field?.busy) scanBtn.disabled = !keyInput.value.trim();
   });
+  // The picker lies inside the message form: Enter must not send the message.
+  for (const el of [input, keyInput]) {
+    el.addEventListener("keydown", (ev) => {
+      if (isImeComposing(ev)) return;
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        void scanTyped();
+      }
+    });
+  }
 
   function drawAdd() {
+    if (!field?.key) keyInput.value = ""; // no key stays behind in the page
     const active = deps.active();
-    if (field && active && !active.fixed) {
-      note.textContent = field.note;
-      input.readOnly = field.busy;
-      scanBtn.disabled = field.busy || !input.value.trim();
-      scanBtn.textContent = tr("model_servers.scan", "Scan");
-      if (fieldRow.parentNode !== addEl) addEl.replaceChildren(note, fieldRow);
-      return;
-    }
-    field = null;
+    // Why no server can be added now.
     const why = !deps.connected()
-      ? tr("model_servers.connect_first", "Connect to add an Ollama server")
+      ? tr("model_servers.connect_first", "Connect the agent to add an Ollama server.")
       : !active
-        ? tr("model_servers.old_bridge", "Update comfyui-mcp to add an Ollama server here. Until then, set its address in ComfyUI's settings.")
+        ? tr("model_servers.old_bridge", "Update comfyui-mcp to add a server here. Until then, set its address in ComfyUI's settings.")
         : active.fixed
           ? tr("model_servers.fixed", "The Ollama address is set where comfyui-mcp starts, so it can't be changed here.")
           : "";
-    addBtn.disabled = !!why;
-    addPlus.hidden = !!why;
-    addLabel.textContent = why || tr("model_servers.add", "Add an Ollama server");
+    // A key can go to the fixed server too.
+    if (field && (!why || (active?.fixed && field.key?.own && deps.connected()))) {
+      const current = field.key ? keyInput : input;
+      const where = field.key && !field.busy ? deps.keyGoesTo() : "";
+      note.classList.remove("quiet");
+      note.textContent = [field.note, where].filter(Boolean).join(" ");
+      current.readOnly = field.busy;
+      if (field.key) {
+        keyInput.placeholder = tr("model_servers.key_for", "Key for {server}", { server: serverName(field.key.address, true) });
+        keyInput.setAttribute("aria-label", keyInput.placeholder);
+      }
+      scanBtn.disabled = field.busy || !current.value.trim();
+      scanBtn.textContent = tr("model_servers.scan", "Scan");
+      if (current.parentNode !== inputWrap) inputWrap.replaceChildren(current);
+      if (fieldRow.parentNode !== addEl) addEl.replaceChildren(note, fieldRow);
+      return;
+    }
+    // The reason takes the place of the row for someone who uses Ollama, and for others once
+    // they press it.
+    if (why && (field || deps.using())) {
+      note.classList.add("quiet");
+      note.textContent = why;
+      if (addEl.firstChild !== note || addEl.childNodes.length > 1) addEl.replaceChildren(note);
+      return;
+    }
+    field = null;
+    addLabel.textContent = tr("model_servers.add", "Add an Ollama server");
     if (addBtn.parentNode !== addEl) addEl.replaceChildren(addBtn);
   }
 
@@ -298,6 +384,7 @@ export function createModelServers(deps) {
         remove.addEventListener("click", (ev) => {
           ev.stopPropagation();
           store.remove(address);
+          deps.forget(address);
           fresh = fresh.filter((s) => serverKey(s.address) !== key);
           scans.delete(key);
           deps.changed();
@@ -315,6 +402,17 @@ export function createModelServers(deps) {
         p.textContent = say;
         group.append(p);
       }
+      if (result?.status === "needs_key" && !(field?.key && serverKey(field.key.address) === serverKey(address))) {
+        const enter = document.createElement("button");
+        enter.type = "button";
+        enter.className = "cmcp-popover-item";
+        enter.textContent = tr("model_servers.enter_key", "Enter the key");
+        enter.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          askForKey(result.address, "", true);
+        });
+        group.append(enter);
+      }
       groups.push(group);
     }
     groupsEl.replaceChildren(...groups);
@@ -329,11 +427,16 @@ export function createModelServers(deps) {
     rows: () => servers().flatMap(rowsOf),
     /** The same, only as many as `draw` shows. */
     shownRows: () => servers().flatMap((server) => rowsOf(server).slice(0, MAX_ROWS)),
-    closeField: () => { field = null; },
-    /** Escape in the field closes only the field. True when it did. */
+    closeField: () => {
+      field = null;
+      keyInput.value = "";
+    },
+    /** The name of a server in a sentence: "on {name}". Null for the agent's own computer. */
+    nameIn: (address) => (serverKey(address) ? `\u2066${serverName(address)}\u2069` : null),
+    /** Escape in the field goes one step back and leaves the picker open. True when it did. */
     escape(target) {
       if (!field || !fieldRow.contains(target)) return false;
-      openField(false);
+      back();
       return true;
     },
     /** The person picked a model on this server: remember it. */

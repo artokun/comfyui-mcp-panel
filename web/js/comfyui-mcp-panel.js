@@ -36649,11 +36649,15 @@ function buildPanel() {
   modelChip.append(modelChipLabel, modelChipEffort, modelChipCaret);
 
   function refreshModelChip() {
-    const name = prefs.modelAuto ? tr("panel.auto", "Auto") : modelLabel(modelCatalog, prefs.model);
+    // Without a list from Ollama's server only a model that was chosen for Ollama counts,
+    // not one that is left from another provider.
+    const stray =
+      (connectedBackend || selectedBackend) === "ollama" && !settingsBackendState.modelsByBackend.ollama && prefs.model !== getSetting(SETTING_MODEL.ollama);
+    const name = prefs.modelAuto || stray ? tr("panel.auto", "Auto") : modelLabel(modelCatalog, prefs.model);
     const agent = BACKEND_LABELS[connectedBackend] || connectedBackend;
     // On Auto, name the model that is really running.
     const model = prefs.modelAuto && orchestratorCurrentModel ? modelLabel(modelCatalog, orchestratorCurrentModel) : name;
-    usingEl.textContent = agent ? `${agent} · ${model}` : "";
+    usingEl.textContent = !agent ? "" : stray ? agent : `${agent} · ${model}`;
     modelChipLabel.textContent = name;
     modelChipEffort.textContent = prefs.effort ? ` · ${effortMeta(prefs.effort).label}` : "";
     // The name ellipsises in a narrow panel, so the hover has to carry the full
@@ -36923,8 +36927,9 @@ function buildPanel() {
   // when the bridge is too old to scan, and then the picker lists Ollama's models as before.
   let ollamaInUse = null;
   const ollamaScans = new Map(); // cid -> resolve
-  /** What the server at this address has. The bridge asks: the browser often can't reach it. */
-  function scanOllama(address) {
+  /** What the server at this address has. The bridge asks: the browser often can't reach it.
+   *  A key the person entered for it goes along; the bridge keeps it, this page doesn't. */
+  function scanOllama(address, key) {
     const cid = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
     return new Promise((resolve) => {
       const done = (result) => {
@@ -36934,7 +36939,7 @@ function buildPanel() {
       };
       const timer = setTimeout(() => done(null), 20000);
       ollamaScans.set(cid, done);
-      if (!client.sendFrame({ type: "scan_model_server", cid, address })) done(null);
+      if (!client.sendFrame({ type: "scan_model_server", cid, address, ...(key ? { key } : {}) })) done(null);
     });
   }
   const modelServers = createModelServers({
@@ -36942,6 +36947,22 @@ function buildPanel() {
     scan: scanOllama,
     active: () => ollamaInUse,
     connected: () => client.isConnected(),
+    using: () => (connectedBackend || selectedBackend) === "ollama",
+    here: () =>
+      isOwnComputer("bridge", client.currentUrl())
+        ? tr("model_servers.this_computer", "This computer")
+        : tr("model_servers.agents_computer", "The agent's computer"),
+    keyGoesTo: () => {
+      const agent = client.currentUrl();
+      return isOwnComputer("bridge", agent)
+        ? ""
+        : tr("panel.secret_connection", "It goes to the agent at: {address}", { address: addressInSentence("bridge", agent) });
+    },
+    forget: (address) => {
+      client.sendFrame({ type: "forget_model_server", address });
+      saveRecents(loadRecents().filter((r) => !(r.provider === "ollama" && r.server && serverKey(r.server) === serverKey(address))));
+    },
+    say: (text) => appendSystem(text),
     known: () => (connectedBackend === "ollama" ? modelCatalog : settingsBackendState.modelsByBackend.ollama) ?? [],
     pinned: () => String(getSetting(SETTING_PREFERRED_MODELS) ?? "").split(",").map((id) => id.trim()),
     title: (name) => `Ollama · ${name}`,
@@ -36997,7 +37018,7 @@ function buildPanel() {
   // connected (its live catalog absent).
   const RECENTS_KEY = "comfyui-mcp.panel.modelRecents";
   const RECENTS_CAP = 8;
-  const recentKeyOf = (provider, id) => provider + " " + id;
+  const recentKeyOf = (provider, id, server) => provider + " " + id + (server === undefined ? "" : " " + serverKey(server));
   function loadRecents() {
     try {
       const arr = JSON.parse(window.localStorage.getItem(RECENTS_KEY) ?? "[]");
@@ -37017,20 +37038,35 @@ function buildPanel() {
   }
   function pushRecent(m) {
     if (!m || !m.provider || !m.id) return;
-    const key = recentKeyOf(m.provider, m.id);
-    const list = loadRecents().filter((r) => recentKeyOf(r.provider, r.id) !== key);
+    const key = recentKeyOf(m.provider, m.id, m.server);
+    const list = loadRecents().filter((r) => recentKeyOf(r.provider, r.id, r.server) !== key);
     list.unshift({
       provider: m.provider,
       providerLabel: m.providerLabel || BACKEND_LABELS[m.provider] || m.provider,
       id: m.id,
       label: m.label || m.id,
       small: m.small || "",
+      ...(m.server === undefined ? {} : { server: m.server, api: m.api, serverName: m.serverName }),
     });
     saveRecents(list);
   }
-  function removeRecent(provider, id) {
-    const key = recentKeyOf(provider, id);
-    saveRecents(loadRecents().filter((r) => recentKeyOf(r.provider, r.id) !== key));
+  function removeRecent({ provider, id, server }) {
+    const key = recentKeyOf(provider, id, server);
+    saveRecents(loadRecents().filter((r) => recentKeyOf(r.provider, r.id, r.server) !== key));
+  }
+  /** Those that can be picked now. A model for Ollama needs its server. */
+  function usableRecents() {
+    return loadRecents().flatMap((r) => {
+      if (r.provider !== "ollama") return [r];
+      if (ollamaInUse) {
+        const ok = r.server !== undefined && (!ollamaInUse.fixed || serverKey(r.server) === serverKey(ollamaInUse.address));
+        return ok ? [{ ...r, small: r.serverName || "" }] : [];
+      }
+      // An older bridge can't change servers from here.
+      if (r.server !== undefined && serverKey(r.server) !== serverKey(getSetting(SETTING_OLLAMA_BASE_URL))) return [];
+      const { server: _server, ...rest } = r;
+      return [rest];
+    });
   }
 
   /** The union of every connected/known provider's catalog, each row tagged with
@@ -37051,8 +37087,9 @@ function buildPanel() {
         rows.push({ ...m, provider: bk, providerLabel: plabel });
       }
     };
-    // Ollama's models come from its servers, if the bridge can scan them.
-    if (!(ollamaInUse && activeBk === "ollama")) add(activeBk, modelCatalog);
+    // Ollama's models come from its servers, if the bridge can scan them. Before there is a
+    // list from Ollama, the catalog is another provider's.
+    if (activeBk !== "ollama" || (!ollamaInUse && settingsBackendState.modelsByBackend.ollama)) add(activeBk, modelCatalog);
     for (const bk of Object.keys(settingsBackendState.modelsByBackend)) {
       if (bk === activeBk || (ollamaInUse && bk === "ollama")) continue;
       add(bk, settingsBackendState.modelsByBackend[bk]);
@@ -37074,12 +37111,18 @@ function buildPanel() {
     for (const m of all) {
       const id = String(m.id).toLowerCase();
       const label = String(m.label).toLowerCase();
-      const hay = id + " " + label + " " + String(m.providerLabel).toLowerCase() + " " + String(m.serverName ?? "").toLowerCase();
+      const hay = id + " " + label;
+      // The provider and the server match from the start of a word: "llama" isn't "Ollama".
+      const names = ` ${m.providerLabel} ${m.serverName ?? ""}`.toLowerCase();
       let ok = true;
       let score = 0;
       for (const t of terms) {
-        const at = hay.indexOf(t);
-        if (at < 0) { ok = false; break; }
+        let at = hay.indexOf(t);
+        if (at < 0) {
+          const inNames = names.search(new RegExp(`[^\\p{L}\\p{N}]${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "u"));
+          if (inNames < 0) { ok = false; break; }
+          at = hay.length + inNames;
+        }
         // Prefer earlier hits, prefix matches on id/label, and the active provider.
         score += at + (id.startsWith(t) || label.startsWith(t) ? 0 : 40);
       }
@@ -37140,7 +37183,7 @@ function buildPanel() {
       appendSystem(
         tr("panel.model_arrow_switching_to_provider", "Model → {model} · switching to {provider}…", {
           model: m.label,
-          provider: m.providerLabel,
+          provider: m.server ? `${m.providerLabel}, ${modelServers.nameIn(m.server)}` : m.providerLabel,
         }),
       );
       void connectBackend(m.provider);
@@ -37168,6 +37211,10 @@ function buildPanel() {
           { model: m.label, effort: effortMeta(prefs.effort).label },
         ),
       );
+    } else if (m.server) {
+      appendSystem(tr("model_servers.model_on", "Model → {model} on {server}.", { model: m.label, server: modelServers.nameIn(m.server) }));
+    } else if (m.server === "" && isOwnComputer("bridge", client.currentUrl())) {
+      appendSystem(tr("model_servers.model_here", "Model → {model} on this computer.", { model: m.label }));
     } else {
       appendSystem(tr("panel.model_arrow_model", "Model → {model}.", { model: m.label }));
     }
@@ -37227,7 +37274,7 @@ function buildPanel() {
     const x = iconBtn("pi-times", tr("panel.remove_from_recently_used", "Remove from recently used"));
     x.className = "cmcp-modelrecent-x";
     x.addEventListener("click", () => {
-      removeRecent(m.provider, m.id);
+      removeRecent(m);
       renderModelResults();
       modelSearchInput.focus();
     });
@@ -37239,8 +37286,7 @@ function buildPanel() {
    *  number of recents shown (0 when hidden — non-empty query or no recents). */
   function renderModelRecents(all) {
     modelRecents.textContent = "";
-    // Ollama's models are listed below, under their server.
-    const recents = loadRecents().filter((r) => !(ollamaInUse && r.provider === "ollama"));
+    const recents = usableRecents();
     if (modelQuery.trim() || !recents.length) {
       modelRecents.hidden = true;
       return 0;
@@ -37252,9 +37298,9 @@ function buildPanel() {
     modelRecents.appendChild(h);
     // Prefer the live aggregated row (fresh label/effort) when the provider is
     // connected; otherwise fall back to the stored display fields.
-    const byKey = new Map(all.map((m) => [recentKeyOf(m.provider, m.id), m]));
+    const byKey = new Map(all.map((m) => [recentKeyOf(m.provider, m.id, m.server), m]));
     for (const r of recents) {
-      const m = byKey.get(recentKeyOf(r.provider, r.id)) || { ...r };
+      const m = byKey.get(recentKeyOf(r.provider, r.id, r.server)) || { ...r };
       modelRecents.appendChild(buildRecentRow(m));
     }
     return recents.length;
@@ -37294,7 +37340,7 @@ function buildPanel() {
     } else {
       // Empty query: recommended list, minus anything already shown in Recently used
       // (so a model never appears twice).
-      const recentKeys = new Set(recentCount ? loadRecents().map((r) => recentKeyOf(r.provider, r.id)) : []);
+      const recentKeys = new Set(recentCount ? usableRecents().map((r) => recentKeyOf(r.provider, r.id)) : []);
       modelCurrentRows = recommendedModels(all).filter((m) => m.server === undefined && !recentKeys.has(recentKeyOf(m.provider, m.id)));
     }
     modelNavRows = [...modelCurrentRows, ...byServer.map(ollamaRow)];

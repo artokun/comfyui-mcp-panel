@@ -71,3 +71,11 @@ test("an address is confirmed when a model on it is picked, not when it is scann
   assert.match(body("useOllamaServer"), /confirmedAddresses\.confirm\("ollama", address\)/);
   assert.doesNotMatch(body("scanOllama"), /confirm/);
 });
+
+test("a key goes from its field to the bridge, and nowhere else", () => {
+  assert.match(PANEL, /type: "scan_model_server", cid, address, \.\.\.\(key \? \{ key \} : \{\}\)/);
+  const ui = readFileSync(new URL("../../web/js/cmcp-model-servers-ui.js", import.meta.url), "utf8");
+  assert.match(ui, /keyInput\.type = "password"/);
+  assert.doesNotMatch(ui, /(?:setItem|store\.\w+|console\.\w+)\([^)]*key(?:Input)?\b[^)]*\.value/);
+  assert.match(ui, /function drawAdd\(\) \{\n\s+if \(!field\?\.key\) keyInput\.value = "";/);
+});
