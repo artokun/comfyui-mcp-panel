@@ -66,13 +66,11 @@ test("an address that only looks like a result loads nothing", () => {
     `${PAGE}api/view?filename=a%26type%3Dinput%23.png&subfolder=&type=output`);
 });
 
-test("CivitAI pictures come through the panel's own route, no other host's do", () => {
-  const own = (transform, ext) => `${PAGE}api/comfyui_mcp_panel/civitai/media?${new URLSearchParams({ uuid: UUID, transform, ext })}`;
+test("CivitAI pictures come from its picture server, no other host's do", () => {
+  const own = (transform, ext) => `${CDN}/${UUID}/${transform}/x.${ext}`;
   assert.equal(ownMedia(`${CDN}/${UUID}/width=450/a%20cat.jpeg`, PAGE), own("width=450", "jpeg"));
   assert.equal(ownMedia(`${CDN}/${UUID}/anim=false,transcode=true/x.MP4?token=1`, PAGE), own("anim=false,transcode=true", "mp4"));
   assert.equal(ownMedia(`${CDN}/${UUID}/x`, PAGE), own("original=true", "jpeg"));
-  assert.equal(ownMedia("http://10.0.0.5:8188/comfyui_mcp_panel/civitai/media?uuid=a&url=https://other.example", PAGE),
-    `${PAGE}api/comfyui_mcp_panel/civitai/media?uuid=a`);
   for (const other of [`${CDN.replace("https", "http")}/${UUID}/width=450/x.jpeg`, `https://image.civitai.com:8443/xG1nkqKTMzGDvpLrqFT7WA/${UUID}/x.jpeg`,
     `https://image.civitai.com.other.example/xG1nkqKTMzGDvpLrqFT7WA/${UUID}/x.jpeg`, `https://image.civitai.com/other/${UUID}/x.jpeg`,
     `${CDN}/not-a-uuid/width=450/x.jpeg`, `${CDN}/${UUID}/width=450/x.svg`, `${CDN}/${UUID}/a%2Fb/c/x.jpeg`, `${CDN}/${UUID}/%zz/x.jpeg`,
@@ -81,13 +79,60 @@ test("CivitAI pictures come through the panel's own route, no other host's do", 
   }
 });
 
+test("the panel's former CivitAI address in an old chat leads to the same picture", () => {
+  const old = "/comfyui_mcp_panel/civitai/media";
+  for (const start of ["", "/api", "http://10.0.0.5:8188", "https://pod.example/api"]) {
+    assert.equal(ownMedia(`${start}${old}?uuid=${UUID}&transform=original%3Dtrue&ext=mp4`, PAGE), `${CDN}/${UUID}/original=true/x.mp4`);
+    // What that address meant without the other two values.
+    assert.equal(ownMedia(`${start}${old}?uuid=${UUID}&url=https://other.example`, PAGE), `${CDN}/${UUID}/width=450/x.jpeg`);
+  }
+  for (const query of ["", "?uuid=", "?uuid=a%2Fb", `?uuid=${UUID}&transform=a%2Fb`, `?uuid=${UUID}&ext=svg`]) {
+    assert.equal(ownMedia(`${old}${query}`, PAGE), null, query);
+  }
+});
+
+test("a CivitAI picture is asked for without a Referer, and that is set before the address", () => {
+  const img = fakeNode("IMG", { src: `${CDN}/${UUID}/width=450/a.jpeg`, referrerpolicy: "unsafe-url" });
+  const set = [];
+  img.setAttribute = (name, value) => { set.push(name); img.attrs[name] = value; };
+  clean(img);
+  assert.equal(img.attrs.referrerpolicy, "no-referrer");
+  assert.equal(img.attrs.src, `${CDN}/${UUID}/width=450/x.jpeg`);
+  assert.ok(set.indexOf("referrerpolicy") < set.indexOf("src"), set.join());
+  assert.equal(clean(fakeNode("IMG", { src: "/view?filename=a.png", referrerpolicy: "unsafe-url" })).attrs.referrerpolicy, undefined);
+});
+
+test("a CivitAI video gets no address, only a note of it for the private frame", () => {
+  const url = `${CDN}/${UUID}/original=true/x.mp4`;
+  const video = clean(fakeNode("VIDEO", { src: url, "data-cmcp-civitai-video": "https://forged.example/" }));
+  assert.deepEqual(video.attrs, { "data-cmcp-civitai-video": url, "data-cmcp-written": url });
+  assert.deepEqual(clean(fakeNode("VIDEO", { "data-cmcp-civitai-video": "https://forged.example/" })).attrs, {});
+
+  const player = fakeNode("VIDEO");
+  const source = fakeNode("SOURCE", { src: url });
+  source.closest = () => player;
+  clean(source);
+  assert.deepEqual(source.attrs, {});
+  assert.equal(player.attrs["data-cmcp-civitai-video"], url);
+  // A second source must not take the working player away.
+  const spare = fakeNode("SOURCE", { src: "https://other.example/a.webm" });
+  spare.closest = () => player;
+  clean(spare);
+  assert.equal(player.attrs.hidden, undefined);
+
+  // Sound always sends a Referer too, and has no private way.
+  const audio = clean(fakeNode("AUDIO", { src: url }));
+  assert.equal(audio.attrs.src, undefined);
+  assert.equal(audio.added[0].attrs.href, url);
+});
+
 test("data and blobs in the page stay as they are", () => {
   for (const own of ["blob:http://127.0.0.1:8188/x", "data:image/png;base64,AA=="]) assert.equal(ownMedia(own, PAGE), own);
 });
 
-test("if our server has no such file, the address from the text is shown as a link", () => {
+test("if the server has no such file, the address from the text is shown as a link", () => {
   let onError;
-  const box = { addEventListener: (type, fn, capture) => { assert.deepEqual([type, capture], ["error", true]); onError = fn; } };
+  const box = { querySelectorAll: () => [], addEventListener: (type, fn, capture) => { assert.deepEqual([type, capture], ["error", true]); onError = fn; } };
   showRichText({ sanitize: (html) => html }, box, "<b>x</b>");
   assert.equal(box.innerHTML, "<b>x</b>");
   const written = "http://10.0.0.5:8188/view?filename=gone.png&type=output";

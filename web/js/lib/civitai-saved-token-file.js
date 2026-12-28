@@ -1,18 +1,10 @@
-// Fetching a GATED CivitAI file with the token saved in the API Keys card.
+// Fetching a CivitAI workflow file that the browser could not read by itself.
 //
-// The CivitAI browser's own download route (`/comfyui_mcp_panel/civitai/download`)
-// runs inside ComfyUI and knows exactly one credential: the browser's OAuth
-// sign-in, stored on the ComfyUI host. The CivitAI token a user saves in the API
-// Keys card is somewhere else entirely — with the comfyui-mcp orchestrator, on the
-// machine that runs it — and that route never sees it. So a user who had saved a
-// token still got "sign in to CivitAI" for every gated workflow file, and on a
-// remote ComfyUI started without `--enable-cors-header` the sign-in it asked for
-// cannot complete at all (panel#2044).
-//
-// The fix keeps the token where it is. When the ComfyUI-side route answers 401 or
-// 403, the panel asks the orchestrator for the same file over the bridge; the
-// orchestrator downloads it with the saved token and sends back the bytes. The
-// token never travels to the ComfyUI host and never reaches this page.
+// A gated file needs an account, and the browser has none: the CivitAI tab's sign-in and
+// the token saved in the API Keys card are both with comfyui-mcp. CivitAI's storage does
+// not let a page read a file either. So the panel asks comfyui-mcp for the file over the
+// bridge. It tries the sign-in first, then the saved token, and sends back the bytes.
+// Neither credential ever reaches this page or the computer that ComfyUI runs on.
 //
 // TWO timeouts, because an orchestrator older than this feature drops the request
 // frame without a word. A new one answers at once with a receipt
@@ -31,7 +23,7 @@ export const CIVITAI_FILE_ACK_MS = 5000;
 export const CIVITAI_FILE_RESULT_MS = 120000;
 
 /**
- * A failed saved-token download. `code` is one of the orchestrator's reply codes
+ * A failed download. `code` is one of the orchestrator's reply codes
  * (`no_token`, `auth_required`, `too_large`, `http_error`, `unreachable`,
  * `disabled`, `bad_request`) or one raised here: `unsupported` (no orchestrator
  * that understands the request) and `timeout` (acknowledged, never answered).
@@ -130,7 +122,7 @@ export function requestCivitaiFile({
       },
     };
     entry.timer = setTimer(
-      () => expire("unsupported", "this comfyui-mcp does not fetch CivitAI files with the saved token (update it)"),
+      () => expire("unsupported", "this comfyui-mcp does not fetch CivitAI files (update it)"),
       ackMs,
     );
     pending.set(cid, entry);
@@ -175,12 +167,12 @@ export function routeCivitaiFileFrame(pending, msg, clearTimer = clearTimeout) {
 }
 
 /**
- * What the CivitAI modal should tell the user after the saved-token attempt failed.
+ * What the CivitAI modal should tell the user after comfyui-mcp could not fetch it.
  *
  *   "unsupported" — nothing that understands the request is reachable (no bridge,
- *                   or an older comfyui-mcp). Browser sign-in is the only way in.
- *   "no_token"    — the orchestrator has no CivitAI token saved.
- *   "refused"     — CivitAI turned the saved token down for this file.
+ *                   or an older comfyui-mcp).
+ *   "no_token"    — comfyui-mcp has neither a sign-in nor a saved token.
+ *   "refused"     — CivitAI turned what it has down for this file.
  *   "failed"      — anything else (network, size cap, a dropped bridge).
  *
  * @param {any} err

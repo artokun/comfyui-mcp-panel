@@ -6,9 +6,8 @@
 // reporter hunting for a bug in our code. It was a CivitAI-side outage of their
 // model-search backend, and their API said so in the response body:
 //     {"error":"Model search is temporarily overloaded — please retry."}
-// The Python proxy forwards that body verbatim with the upstream status; the
-// browser client then threw it away and built its Error from status/statusText
-// alone. Every bit of diagnostic value the proxy carried was lost at the last hop.
+// The browser client threw that body away and built its Error from status/statusText
+// alone.
 //
 // The bar these tests hold: the user must be able to tell an outage on the OTHER
 // side of the wire from a bug on ours — without the message ever pretending to a
@@ -16,27 +15,43 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { CivitaiClient, CIVITAI_REQUEST_TIMEOUT_MS } from "../../web/js/cmcp-civitai.js";
+import { CivitaiBridgeError } from "../../web/js/lib/civitai-bridge.js";
+import { createCivitaiDirect } from "../../web/js/lib/civitai-direct.js";
+import { answer } from "./_civitai-stub.mjs";
 
 // Control characters, written as escapes on purpose: a literal control byte in
 // a source file makes it git-BINARY and unreviewable.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
-/** A response double shaped like the one `fetchApi` hands back for a non-2xx
- *  proxy reply: the body is readable exactly once, via text(). */
-function errorResponse(status, statusText, bodyText) {
-  return { ok: false, status, statusText, text: async () => bodyText };
-}
+const errorResponse = (status, statusText, bodyText) => answer(status, bodyText, statusText);
 
-const clientReturning = (response) =>
-  new CivitaiClient({ fetchApi: async () => response, apiURL: (p) => p });
+/** The same answer both ways: straight from CivitAI, and handed on by comfyui-mcp. */
+const clientReturning = (res) => new CivitaiClient({
+  direct: async () => res,
+  request: async () => ({ status: res.status, statusText: res.statusText, body: new TextDecoder().decode(res.bytes) }),
+});
 
-const rejectionFrom = async (client, spec = { url: "https://civitai.red/api/v1/models" }) => {
+/** Tries again at once: the pauses between the tries of a 429 or 503 are real. */
+const rejectionFrom = async (client) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const turn = setInterval(() => mock.timers.tick(350), 0);
+  const failed = async (work) => {
+    try {
+      await work;
+    } catch (e) {
+      return e;
+    }
+    throw new Error("expected the request to reject");
+  };
   try {
-    await client._request(spec);
-  } catch (e) {
-    return e;
+    const err = await failed(client._public("models", {}));
+    const handedOn = await failed(client._private("image.getInfinite", {}));
+    assert.equal(handedOn.message, err.message, "who hands CivitAI's answer on makes no difference");
+    return err;
+  } finally {
+    clearInterval(turn);
+    mock.timers.reset();
   }
-  throw new Error("expected _request to reject");
 };
 
 // ── the reporter's exact failure ────────────────────────────────────────────
@@ -107,90 +122,31 @@ test("#705: a plain-text (non-JSON, non-HTML) body IS quoted", async () => {
 });
 
 // ── WHOSE words are these? ──────────────────────────────────────────────────
-// Attributing the panel proxy's own guard rails to CivitAI would be the same
-// misattribution #705 is about, pointed the other way. py/civitai_proxy.py tags
-// the bodies it authors with `source`; an untagged body is CivitAI's.
+// Attributing our own failures to CivitAI would be the same misattribution #705 is about,
+// pointed the other way. Ours are errors with a code and never a body, so a body is
+// always CivitAI's.
 
-test("#705: an unmarked body is attributed to CivitAI", async () => {
+test("#705: a body is attributed to CivitAI", async () => {
   const err = await rejectionFrom(
     clientReturning(errorResponse(503, "Service Unavailable", '{"error":"Model search is overloaded"}')),
   );
   assert.match(err.message, /CivitAI said/);
-  assert.doesNotMatch(err.message, /panel's CivitAI proxy said/);
 });
 
-test("#705: a body the panel's OWN proxy authored is not narrated as CivitAI's words", async () => {
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(502, "Bad Gateway",
-        '{"error":"CivitAI redirected the download to a host this proxy will not follow",' +
-        '"source":"comfyui-mcp-panel","retryable":false}'),
-    ),
-  );
-  assert.match(err.message, /panel's CivitAI proxy said/);
-  assert.doesNotMatch(err.message, /CivitAI said/);
-  assert.equal(err.detail, "CivitAI redirected the download to a host this proxy will not follow");
+test("#705: a failure of comfyui-mcp is not narrated as CivitAI's words", async () => {
+  for (const [code, retryable] of [["redirected", false], ["unreachable", true], ["timeout", true], ["unsupported", false]]) {
+    const client = new CivitaiClient({ request: async () => { throw new CivitaiBridgeError(code, retryable); } });
+    await assert.rejects(client.fetchFavorites(), (e) => {
+      assert.match(e.message, /comfyui-mcp/, code);
+      assert.doesNotMatch(e.message, /CivitAI said|CivitAI API/, code);
+      assert.equal(e.status, undefined, "no status that CivitAI never sent");
+      assert.equal(e.retryable, retryable, code);
+      return true;
+    });
+  }
 });
 
-test("#705: a proxy guard's PERMANENT refusal is never sold as a transient outage", async () => {
-  // Codex gate P2. upstreamFailureClass(502) says "transient", but the 502 here
-  // is OURS: the redirect allow-list refused, and it will refuse identically
-  // forever. Advising a retry would be the wrong-advice half of this very issue.
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(502, "Bad Gateway",
-        '{"error":"CivitAI redirected the download to a host this proxy will not follow",' +
-        '"source":"comfyui-mcp-panel","retryable":false}'),
-    ),
-  );
-  assert.equal(err.retryable, false);
-  assert.doesNotMatch(err.message, /retrying shortly may succeed/i);
-  assert.match(err.message, /will not help/i);
-  // And it must not put words in CivitAI's mouth about what CivitAI did.
-  assert.doesNotMatch(err.message, /CivitAI failed this request on its own side/);
-});
-
-test("#705: a proxy failure the proxy calls RETRYABLE keeps the retry advice", async () => {
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(502, "Bad Gateway",
-        '{"error":"could not reach CivitAI: connection reset",' +
-        '"source":"comfyui-mcp-panel","retryable":true}'),
-    ),
-  );
-  assert.equal(err.retryable, true);
-  assert.match(err.message, /retrying shortly may succeed/i);
-  assert.match(err.message, /panel's CivitAI proxy/);
-});
-
-test("#705: a proxy-authored 401 still points at sign-in, not at the proxy", async () => {
-  // Whoever produced the body, the ACTION for a 401 is the same.
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(401, "Unauthorized",
-        '{"error":"sign-in required to download this file",' +
-        '"source":"comfyui-mcp-panel","retryable":false}'),
-    ),
-  );
-  assert.match(err.message, /sign in|sign-in|signed-in/i);
-  assert.equal(err.retryable, false);
-});
-
-test("#705: a proxy body with no readable message is not attributed to CivitAI either", async () => {
-  // Codex gate round 3: the "JSON with no error message" note hardcoded CivitAI,
-  // so a marked body that carried no readable message described OUR reply as
-  // CivitAI's while the advice beside it named the proxy.
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(502, "Bad Gateway", '{"source":"comfyui-mcp-panel","retryable":false}'),
-    ),
-  );
-  assert.doesNotMatch(err.message, /CivitAI's response body/);
-  assert.match(err.message, /panel's CivitAI proxy returned JSON with no error message/);
-  assert.equal(err.retryable, false);
-});
-
-test("#705: an UNMARKED body with no readable message is still attributed to CivitAI", async () => {
+test("#705: a body with no readable message is attributed to CivitAI", async () => {
   const err = await rejectionFrom(clientReturning(errorResponse(502, "Bad Gateway", '{"traceId":"x"}')));
   assert.match(err.message, /CivitAI's response body was JSON with no error message/);
 });
@@ -275,7 +231,7 @@ test("#705: newlines and control bytes are flattened out of the message", async 
 });
 
 test("#705: a credential echoed back by the upstream is never re-displayed", async () => {
-  // The proxy injects the CivitAI OAuth bearer server-side. An upstream that
+  // comfyui-mcp adds the CivitAI sign-in to its requests. An upstream that
   // echoes the request's auth header into its error body must not turn our own
   // error card (or the ComfyUI console) into a token leak.
   // NOTE: the values below are deliberately NOT real-token-shaped secrets.
@@ -316,26 +272,8 @@ test("#705: ordinary prose containing 'token' or 'API key' is NOT redacted away"
   }
 });
 
-test("#705: a proxy body that does NOT declare retryability claims neither outcome", async () => {
-  // Codex gate round 2. A proxy older than this panel JS sends `source` without
-  // `retryable`. Falling back to the status would read OUR 502 as CivitAI's and
-  // print "the panel's proxy said …" immediately followed by "CivitAI failed
-  // this on its own side" — two contradictory claims in one sentence.
-  const err = await rejectionFrom(
-    clientReturning(
-      errorResponse(502, "Bad Gateway", '{"error":"redirect blocked","source":"comfyui-mcp-panel"}'),
-    ),
-  );
-  assert.equal(err.retryable, null);
-  assert.doesNotMatch(err.message, /CivitAI failed this request on its own side/);
-  assert.doesNotMatch(err.message, /retrying shortly may succeed/i);
-  assert.doesNotMatch(err.message, /will not help/i);
-  assert.match(err.message, /came from the panel's CivitAI proxy/);
-});
-
-test("#705: a `retryable` field on a body we did NOT author is ignored", async () => {
-  // Only the panel's own proxy gets to declare this; an upstream body claiming
-  // `retryable` must not steer our advice.
+test("#705: a `retryable` field in CivitAI's body is ignored", async () => {
+  // An upstream body claiming `retryable` must not steer our advice.
   const err = await rejectionFrom(
     clientReturning(errorResponse(400, "Bad Request", '{"error":"nope","retryable":true}')),
   );
@@ -360,7 +298,7 @@ test("#705: content dropped by the redaction window is never silently lost", asy
 });
 
 test("#705: redaction of a huge hostile body stays fast (bounded window)", async () => {
-  // The /api cap allows megabytes through, and the credential patterns have
+  // The size cap allows megabytes through, and the credential patterns have
   // adjacent overlapping quantifiers. Redacting the whole body would be wasted
   // polynomial work on text that is discarded by the cap regardless.
   const hostile = "token" + " ".repeat(200000) + "=".repeat(200000);
@@ -383,17 +321,24 @@ test("#705: a JWT-shaped string in the body is redacted even without a label", a
 
 // ── reading the body must never MASK the failure it is describing ───────────
 
+/** A frame that has answered with the status and then does `rest` with the body. */
+const headThen = (rest) => createCivitaiDirect({ open() {
+  const port = {
+    postMessage(message) {
+      if (message.stop) return;
+      port.onmessage({ data: { id: message.id, status: 503, statusText: "Service Unavailable" } });
+      rest(message.id, port);
+    },
+    close() {},
+  };
+  return { port, ready: Promise.resolve(), alive: () => true, close() {} };
+} });
+
 test("#705: a body that cannot be read still yields the status message", async () => {
-  const err = await rejectionFrom(
-    clientReturning({
-      ok: false,
-      status: 503,
-      statusText: "Service Unavailable",
-      text: async () => {
-        throw new TypeError("body stream already read");
-      },
-    }),
-  );
+  const client = new CivitaiClient({ direct: headThen((id, port) =>
+    port.onmessage({ data: { id, error: "no_answer", detail: "body stream already read" } })) });
+  client.request = async () => ({ status: 503, statusText: "Service Unavailable", body: "" });
+  const err = await rejectionFrom(client);
   assert.match(err.message, /CivitAI API 503: Service Unavailable/);
   assert.equal(err.status, 503);
   assert.equal(err.detail, "");
@@ -402,33 +347,15 @@ test("#705: a body that cannot be read still yields the status message", async (
 });
 
 test("#705: a body that NEVER SETTLES must not turn a known 503 into a hang", async () => {
-  // Codex gate P1. Headers can arrive and the body then never finish. Reading it
-  // after the #417 abort budget was cleared would leave _request pending
-  // forever — _loadMore never reaching its catch/finally, the grid frozen on
-  // {loading:true, total:0, error:null}: the exact defect #417 removed,
-  // reintroduced by the fix for #705. The read happens INSIDE the budget, so the
-  // abort fires, the body read is abandoned, and the status is still reported.
+  // Headers can arrive and the body then never finish. Reading it outside the #417
+  // budget would leave the read pending forever: the grid frozen on
+  // {loading:true, total:0, error:null}. The read is inside the budget, so the abort
+  // fires, the body is abandoned, and the status is still reported.
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const client = new CivitaiClient({
-      fetchApi: async (_path, opts) => ({
-        ok: false,
-        status: 503,
-        statusText: "Service Unavailable",
-        // Real fetch errors a pending body read when its signal aborts.
-        text: () =>
-          new Promise((_resolve, reject) => {
-            opts.signal.addEventListener("abort", () => {
-              const e = new Error("The operation was aborted");
-              e.name = "AbortError";
-              reject(e);
-            });
-          }),
-      }),
-      apiURL: (p) => p,
-    });
-    const pending = client._request({ url: "https://civitai.red/api/v1/models" });
-    await Promise.resolve(); // let the fetch resolve and the body read start
+    const client = new CivitaiClient({ direct: headThen(() => {}) });
+    const pending = client._public("models", {});
+    await new Promise((resolve) => setImmediate(resolve)); // the head has arrived
     mock.timers.tick(CIVITAI_REQUEST_TIMEOUT_MS + 1);
     await assert.rejects(pending, (e) => {
       assert.equal(e.status, 503);
@@ -441,44 +368,10 @@ test("#705: a body that NEVER SETTLES must not turn a known 503 into a hang", as
   }
 });
 
-test("#705: a response with no text() at all degrades to the status message", async () => {
-  const err = await rejectionFrom(clientReturning({ ok: false, status: 503, statusText: "Service Unavailable" }));
-  assert.match(err.message, /CivitAI API 503: Service Unavailable/);
-  assert.equal(err.detail, "");
-});
-
-// ── the success path is untouched ───────────────────────────────────────────
-
-test("#705: a 2xx still returns the normalized body and never touches text()", async () => {
-  let textCalls = 0;
-  const client = new CivitaiClient({
-    fetchApi: async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ items: [1, 2, 3] }),
-      text: async () => {
-        textCalls++;
-        return "{}";
-      },
-    }),
-    apiURL: (p) => p,
-  });
-  assert.deepEqual(await client._request({ url: "https://civitai.red/api/v1/models" }), { items: [1, 2, 3] });
-  assert.equal(textCalls, 0, "the success path must not read the body twice");
-});
-
-// ── the OTHER call site with the same swallow: the download route ───────────
+// ── the OTHER call site: workflow files ─────────────────────────────────────
 
 test("#705: downloadVersionFile carries the upstream reason and status", async () => {
-  // The body below is the one py/civitai_proxy.py really sends for a gated file
-  // (see _proxy_error / _is_auth_redirect); all of it was dropped for a bare
-  // `civitai download 401`.
-  const client = new CivitaiClient({
-    fetchApi: async () =>
-      errorResponse(401, "Unauthorized",
-        '{"error":"sign-in required to download this file","source":"comfyui-mcp-panel","retryable":false}'),
-    apiURL: (p) => p,
-  });
+  const client = clientReturning(errorResponse(401, "Unauthorized", '{"error":"sign-in required to download this file"}'));
   await assert.rejects(
     () => client.downloadVersionFile(1),
     (e) => {
@@ -486,26 +379,6 @@ test("#705: downloadVersionFile carries the upstream reason and status", async (
       assert.match(e.message, /401/);
       assert.ok(e.message.includes("sign-in required to download this file"));
       assert.equal(e.detail, "sign-in required to download this file");
-      return true;
-    },
-  );
-});
-
-test("#705: a download blocked by the proxy's own guard names the guard, and names WHO blocked it", async () => {
-  const client = new CivitaiClient({
-    fetchApi: async () =>
-      errorResponse(502, "Bad Gateway",
-        '{"error":"CivitAI redirected the download to a host this proxy will not follow",' +
-        '"source":"comfyui-mcp-panel","retryable":false}'),
-    apiURL: (p) => p,
-  });
-  await assert.rejects(
-    () => client.downloadVersionFile(1),
-    (e) => {
-      assert.ok(e.message.includes("this proxy will not follow"));
-      assert.match(e.message, /panel's CivitAI proxy said/);
-      // The guard is deterministic: retrying it unchanged can never work.
-      assert.equal(e.retryable, false);
       return true;
     },
   );

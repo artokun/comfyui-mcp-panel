@@ -216,21 +216,21 @@ test("each failure maps to the advice that fits it", () => {
 // client routes its frames. Both live in files that need a DOM to import, so the
 // join is asserted on their text.
 
-test("the modal tries the saved token before telling the user to sign in", () => {
+test("the modal asks comfyui-mcp before telling the user what is missing", () => {
   const ui = read("web/js/cmcp-civitai-ui.js");
   const at = ui.indexOf("async function loadVersionWorkflow(");
   assert.ok(at > -1, "loadVersionWorkflow moved or was renamed — re-point this test");
   const body = ui.slice(at, at + 1800);
-  const fallback = body.indexOf("downloadWithSavedToken(version, file, setStatus)");
-  assert.ok(fallback > -1, "a 401/403 no longer falls back to the saved token");
+  const fallback = body.indexOf("downloadThroughBridge(version, file, setStatus)");
+  assert.ok(fallback > -1, "a 401/403 no longer falls back to comfyui-mcp");
   assert.ok(
-    body.indexOf("e.status !== 401 && e.status !== 403") < fallback,
-    "the fallback must be reserved for a 401/403 from the ComfyUI-side route",
+    body.indexOf("e.status !== 401 && e.status !== 403 && e.code !== \"redirected\"") < fallback,
+    "the fallback must be reserved for a file that this browser may not read",
   );
-  assert.ok(ui.includes("ctx.civitaiFileWithSavedToken(version.id, file)"), "the modal no longer asks the bridge");
+  assert.ok(ui.includes("ctx.civitaiFile(version.id, file)"), "the modal no longer asks the bridge");
   // Advice that names where the token goes must name the API Keys card by its own
   // translated label, never a Settings entry.
-  const report = ui.slice(ui.indexOf("function reportGatedDownload("), at);
+  const report = ui.slice(ui.indexOf("function reportBridgeDownload("), at);
   assert.ok(report.includes('tr("panel.api_keys", "API Keys")'));
   assert.equal(/Set CivitAI token|panel\.set_civitai_token/.test(ui), false, "the modal names the removed Settings button");
 });
@@ -240,11 +240,11 @@ test("the bridge client sends the request and routes both of its frames", () => 
   assert.ok(panel.includes("if (routeCivitaiFileFrame(pendingCalls, msg)) return;"), "inbound frames are not routed");
   assert.ok(panel.includes("civitaiFile(versionId, file) {"), "the client method is gone");
   assert.ok(
-    panel.includes("civitaiFileWithSavedToken: (versionId, file) =>"),
+    panel.includes("civitaiFile: (versionId, file) =>"),
     "the side-panel context no longer exposes the request to the CivitAI tab",
   );
-  // With no bridge at all the modal must get `unsupported`, so it gives the sign-in
+  // With no bridge at all the modal must get `unsupported`, so it gives the
   // advice instead of a download error.
-  const ctxAt = panel.indexOf("civitaiFileWithSavedToken: (versionId, file) =>");
+  const ctxAt = panel.indexOf("civitaiFile: (versionId, file) =>");
   assert.ok(panel.slice(ctxAt, ctxAt + 300).includes('new CivitaiFileError("unsupported"'));
 });

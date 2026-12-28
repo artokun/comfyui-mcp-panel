@@ -17,12 +17,9 @@ import {
   summarizeClearHighlight,
   summarizeOpenCivitai,
 } from "../../web/js/lib/civitai-tabs.js";
-import {
-  CIVITAI_MEDIA_PROXY_PATH,
-  civitaiPageUrl,
-  civitaiProxyMediaPath,
-  normalizeCivitaiResultUrls,
-} from "../../web/js/lib/civitai-sample-urls.js";
+import { civitaiPageUrl } from "../../web/js/lib/civitai-page-url.js";
+import { civitaiPicture, civitaiPictureParts } from "../../web/js/lib/civitai-direct.js";
+import { stubClient } from "./_civitai-stub.mjs";
 import { serializeCivitaiResults } from "../../web/js/cmcp-civitai-ui.js";
 
 const uiSrc = () => readFile(new URL("../../web/js/cmcp-civitai-ui.js", import.meta.url), "utf8");
@@ -103,76 +100,40 @@ test("WIRING: driveSwitchTab resolves aliases via resolveCivitaiTab", async () =
 
 // ── 2. Sample URLs the orchestrator can actually fetch ─────────────────────
 
-test("#1958 api.apiURL-prefixed proxy paths collapse to the exact media route", () => {
-  const q = "uuid=abc&transform=width%3D450&ext=jpeg";
-  const want = `${CIVITAI_MEDIA_PROXY_PATH}?${q}`;
-  assert.equal(
-    civitaiProxyMediaPath(`/api/comfyui_mcp_panel/civitai/media?${q}`),
-    want,
-  );
-  assert.equal(
-    civitaiProxyMediaPath(`http://127.0.0.1:8188/api/comfyui_mcp_panel/civitai/media?${q}`),
-    want,
-  );
-  assert.equal(
-    civitaiProxyMediaPath(`http://127.0.0.1:8188/comfyui_mcp_panel/civitai/media?${q}`),
-    want,
-  );
-  assert.equal(civitaiProxyMediaPath(want), want);
+test("#1958 results carry the picture server's own address, and a civitai.com pageUrl", async () => {
+  const uuid = "c8f0b4d6-056b-4115-9698-2964d2c54b89";
+  const url = `https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/${uuid}/original=true/a cat.png`;
+  const { client } = stubClient({ items: [
+    { id: 42, name: "ESRGAN 4x", type: "Upscaler", creator: { username: "x" }, modelVersions: [{ images: [{ url, nsfwLevel: 1 }] }] },
+  ], metadata: {} });
+  const { models } = await client.fetchModels({ type: "Upscaler" });
+  const [model] = serializeCivitaiResults(models, { model: true }).items;
+  assert.deepEqual(model.urls, [civitaiPicture(uuid, "width=450", "jpeg")]);
+  assert.equal(model.pageUrl, "https://civitai.com/models/42");
+  assert.equal(model.gated, false);
+
+  for (const type of ["image", "video"]) {
+    const { client: feed } = stubClient({ items: [{ id: 7, url, type, nsfwLevel: 1 }], metadata: {} });
+    const [item] = serializeCivitaiResults((await feed.fetchFeed({ type })).items).items;
+    assert.equal(item.urls.length, 2);
+    for (const address of item.urls) assert.ok(civitaiPictureParts(address), address);
+    assert.equal(civitaiPictureParts(item.urls[0]).ext, "jpeg", "the first one is a still, also for a video");
+    assert.equal(item.gated, false);
+  }
 });
 
-test("#1958 non-proxy thumbs pass through so existing urls stay intact", () => {
-  assert.equal(civitaiProxyMediaPath("/proxy/thumb/101.jpeg"), "/proxy/thumb/101.jpeg");
-  assert.equal(civitaiProxyMediaPath(""), null);
-  assert.equal(civitaiProxyMediaPath(null), null);
+test("#1958 a result without a usable picture has no address and counts as gated", async () => {
+  const { client } = stubClient({ items: [{ id: 7, url: "https://other.example/a/b?c/x.png", nsfwLevel: 1 }], metadata: {} });
+  const [item] = serializeCivitaiResults((await client.fetchFeed()).items).items;
+  assert.deepEqual(item.urls, []);
+  assert.equal(item.gated, true);
 });
 
-test("#1958 protocol-relative and backslash URLs are not rewritten into a fetchable path", () => {
-  // The orchestrator refuses these for SSRF. Rewriting them into the proxy
-  // path would launder a hostile URL into a same-origin fetch.
-  assert.equal(civitaiProxyMediaPath("//evil.example/x"), null);
-  assert.equal(civitaiProxyMediaPath("/\\evil.example/x"), null);
-});
-
-test("#1958 serializeCivitaiResults emits fetchable proxy paths + a civitai.com pageUrl", () => {
-  const q = "uuid=a&ext=jpeg";
-  const out = serializeCivitaiResults(
-    [{
-      id: 42, name: "ESRGAN 4x", creator: "x", type: "Upscaler",
-      coverUrl: `http://127.0.0.1:8188/api/comfyui_mcp_panel/civitai/media?${q}`,
-    }],
-    { model: true },
-  );
-  assert.deepEqual(out.items[0].urls, [`${CIVITAI_MEDIA_PROXY_PATH}?${q}`]);
-  assert.equal(out.items[0].pageUrl, "https://civitai.com/models/42");
-  assert.equal(out.items[0].gated, false);
-});
-
-test("#1958 pageUrl is the public civitai.com page, not a proxy thumb", () => {
+test("#1958 pageUrl is the public civitai.com page, not a thumbnail", () => {
   assert.equal(civitaiPageUrl({ kind: "model", id: 5 }), "https://civitai.com/models/5");
   assert.equal(civitaiPageUrl({ kind: "image", id: 101 }), "https://civitai.com/images/101");
   assert.equal(civitaiPageUrl({ kind: "video", id: 102 }), "https://civitai.com/images/102");
   assert.equal(civitaiPageUrl({ kind: "model", id: null }), null);
-});
-
-test("#1958 gated:false + proxy thumb is the shape the orchestrator will fetch", () => {
-  // Regression for the QA: images:2, gated:false, and still no IMAGE blocks —
-  // because urls[0] was an origin+/api URL the orchestrator skipped.
-  const urls = normalizeCivitaiResultUrls([
-    "http://127.0.0.1:8188/api/comfyui_mcp_panel/civitai/media?uuid=a&ext=jpeg",
-    "http://127.0.0.1:8188/api/comfyui_mcp_panel/civitai/media?uuid=a&ext=jpeg&full=1",
-  ]);
-  assert.equal(urls[0].startsWith("/"), true);
-  assert.equal(urls[0].startsWith("/comfyui_mcp_panel/civitai/media?"), true);
-  assert.equal(urls[0].includes("/api/"), false);
-});
-
-test("WIRING: serializeCivitaiResults actually calls the URL helpers", async () => {
-  const src = await uiSrc();
-  const fn = src.slice(src.indexOf("export function serializeCivitaiResults"));
-  const body = fn.slice(0, fn.indexOf("export function civitaiErrorState"));
-  assert.match(body, /normalizeCivitaiResultUrls\(/);
-  assert.match(body, /civitaiPageUrl\(\{ kind/);
 });
 
 // ── 3. open / clear echo state ─────────────────────────────────────────────

@@ -101,7 +101,7 @@ import {
 // it is how this repo keeps producing near-duplicate bugs, per that file's own header.
 import { withTimeout } from "./lib/bounded-step.js";
 import { CivitaiFileError, requestCivitaiFile, routeCivitaiFileFrame } from "./lib/civitai-saved-token-file.js";
-import { requestLocalReturn, routeLocalReturnFrame } from "./lib/civitai-local-return.js";
+import { CivitaiBridgeError, requestCivitai, routeCivitaiRequestFrame } from "./lib/civitai-bridge.js";
 import { RecoverSaveError, requestRecoverSave, routeRecoverSaveFrame } from "./lib/workflow-recover-save.js";
 import { createChatScrollStabilizer } from "./lib/chat-scroll-stabilizer.js";
 import {
@@ -30290,6 +30290,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
   // orchestrator's call_tool handler + whitelist already exist server-side.
   const pendingCalls = new Map(); // cid -> { resolve, reject, timer }
   let cidSeq = 0;
+  let civitaiTooOld = null; // the socket whose comfyui-mcp dropped a civitai_request
   const sendRequestFrame = (frame) => sock.send(JSON.stringify(frame));
   // De-duped status emitter. The pill only ever needs TRANSITIONS, so collapsing
   // consecutive repeats is a guard against any path double-emitting the same state
@@ -31728,7 +31729,10 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       }
       // Receipt and reply for a direct civitaiFile() request (cid-correlated).
       if (routeCivitaiFileFrame(pendingCalls, msg)) return;
-      if (routeLocalReturnFrame(pendingCalls, msg)) return;
+      if (routeCivitaiRequestFrame(pendingCalls, msg)) {
+        civitaiTooOld = null; // it does answer, only late
+        return;
+      }
       if (routeRecoverSaveFrame(pendingCalls, msg)) return;
       // Reply to a direct uploadMedia() request (cid-correlated).
       if (msg && msg.type === "media_uploaded" && typeof msg.cid === "string") {
@@ -32815,26 +32819,33 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         }
       });
     },
-    /** A way to receive CivitAI's 127.0.0.1 return on this computer, or null when
-     *  comfyui-mcp is not running beside this browser. See
-     *  lib/civitai-local-return.js. */
-    civitaiLocalReturn() {
-      if (!sock || sock.readyState !== WebSocket.OPEN || !isLoopbackUrl(sock.url)) return null;
-      const tabId = bridgeRouteId();
-      if (!tabId) return null;
-      return (onAddress) => requestLocalReturn({
-        pending: pendingCalls,
-        cid: `cr-${Date.now()}-${cidSeq++}`,
-        tabId,
-        send: (frame) => sock.send(JSON.stringify(frame)),
-        onAddress,
-      });
+    /** Whether comfyui-mcp runs beside this browser, as far as its address tells. */
+    isLocal: () => !!sock && isLoopbackUrl(sock.url),
+    /** Ask comfyui-mcp for the CivitAI sign-in or a private call. See lib/civitai-bridge.js. */
+    async civitaiRequest(op, fields) {
+      const asked = sock;
+      const tabId = asked?.readyState === WebSocket.OPEN ? bridgeRouteId() : null;
+      if (!tabId) throw new CivitaiBridgeError("not_connected");
+      if (asked === civitaiTooOld) throw new CivitaiBridgeError("unsupported");
+      try {
+        return await requestCivitai({
+          pending: pendingCalls,
+          cid: `cq-${Date.now()}-${cidSeq++}`,
+          tabId,
+          send: sendRequestFrame,
+          op,
+          fields,
+        });
+      } catch (e) {
+        if (e.code === "unsupported") civitaiTooOld = asked;
+        throw e;
+      }
     },
-    /** Download a GATED CivitAI model-version file with the CivitAI token saved in
-     *  the API Keys card. The ORCHESTRATOR does the download, on its own machine,
-     *  and sends back the bytes — the token is never sent to the ComfyUI host and
-     *  never reaches this page. Resolves a Uint8Array; rejects a CivitaiFileError
-     *  whose `code` says why (`unsupported` when there is no bridge, or a
+    /** Download a CivitAI model-version file that this browser may not read, with the
+     *  CivitAI sign-in or the token saved in the API Keys card. The ORCHESTRATOR
+     *  does the download, on its own machine, and sends back the bytes. Neither credential
+     *  reaches the ComfyUI host or this page. Resolves a Uint8Array; rejects a
+     *  CivitaiFileError whose `code` says why (`unsupported` when there is no bridge, or a
      *  comfyui-mcp too old to answer). See lib/civitai-saved-token-file.js. */
     civitaiFile(versionId, file) {
       if (!sock || sock.readyState !== WebSocket.OPEN) {
@@ -34726,6 +34737,8 @@ function renderRichText(el, text) {
 // clean 1005 closes). Tracking the live client at module scope and tearing down
 // any prior one before creating a new one makes the storm structurally impossible.
 let liveBridgeClient = null;
+/** Who wants to know that comfyui-mcp connected. Told again on every models handshake. */
+const bridgeConnected = new Set();
 // RunPod host indicator/control bridge: the toolbar closure publishes handlers
 // here so the (separately-scoped) createBridgeClient callbacks can forward
 // `runpod_status` / `comfyui_target` frames to the host pill + open modal.
@@ -37804,10 +37817,18 @@ function buildPanel() {
       // handler → the CONNECTED ComfyUI (the pod when on one), not the local
       // /upload/image (#125).
       uploadMedia: (b, n) => liveBridgeClient?.uploadMedia(b, n),
-      // Civitai tab: a gated workflow file the ComfyUI-side proxy refused is fetched
-      // by the orchestrator with the token saved in the API Keys card.
-      civitaiLocalReturn: () => liveBridgeClient?.civitaiLocalReturn?.() ?? null,
-      civitaiFileWithSavedToken: (versionId, file) =>
+      // Civitai tab: its sign-in, its private calls and the workflow files that this
+      // browser may not read go through comfyui-mcp.
+      civitaiRequest: async (op, fields) => {
+        if (!liveBridgeClient) throw new CivitaiBridgeError("not_connected");
+        return liveBridgeClient.civitaiRequest(op, fields);
+      },
+      civitaiBridgeIsLocal: () => liveBridgeClient?.isLocal() === true,
+      onBridgeConnected(listener) {
+        bridgeConnected.add(listener);
+        return () => bridgeConnected.delete(listener);
+      },
+      civitaiFile: (versionId, file) =>
         liveBridgeClient
           ? liveBridgeClient.civitaiFile(versionId, file)
           : Promise.reject(new CivitaiFileError("unsupported", "bridge not connected")),
@@ -43065,6 +43086,7 @@ function buildPanel() {
       // emitStatus, which cannot see `onboard`. try/catch still guards the genuine case the
       // original comment described: a status arriving before the card is built.
       if (state === "connected") { try { onboard.hidden = true; } catch {} launcherNote?.remove(); }
+      if (state === "connected") for (const told of bridgeConnected) told();
       // #2218 — a card painted on a replacement WebSocket remains answerable when the
       // replacement proves the SAME bridge URL + server-issued session epoch. A status
       // string or socket id cannot make that distinction: `"connected"` re-fires on

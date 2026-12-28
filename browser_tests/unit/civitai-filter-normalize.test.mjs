@@ -12,7 +12,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  CivitaiClient,
   normalizeModelSort,
   normalizeImageSort,
   normalizePeriod,
@@ -20,6 +19,7 @@ import {
   IMAGE_SORTS,
   PERIODS,
 } from "../../web/js/cmcp-civitai.js";
+import { stubClient } from "./_civitai-stub.mjs";
 
 test("normalizeModelSort clamps out-of-vocab / cross-tab values to the default", () => {
   // Cross-tab: an IMAGE sort is NOT a valid model sort → 400 on /v1/models.
@@ -47,24 +47,13 @@ test("normalizePeriod clamps out-of-vocab values to Week", () => {
 });
 
 // Capture the exact URL the client would dispatch, without a real network call.
-function captureClient() {
-  const calls = [];
-  const client = new CivitaiClient({
-    fetchApi: async (_route, opts) => {
-      const { url } = JSON.parse(opts.body);
-      calls.push(url);
-      return { ok: true, status: 200, json: async () => ({ items: [], metadata: {} }) };
-    },
-    apiURL: (p) => p,
-  });
-  return { client, calls };
-}
+const captureClient = () => stubClient({ items: [], metadata: {} });
 
 test("fetchModels never dispatches an invalid model sort/period (the #459 400)", async () => {
   const { client, calls } = captureClient();
   // The exact failing shape: an image sort + a period, on the LoRA (model) tab.
   await client.fetchModels({ type: "LORA", sort: "Most Reactions", period: "Forever", levels: [1, 2, 4, 8, 16] });
-  const u = new URL(calls[0]);
+  const u = new URL(calls[0].url);
   assert.equal(u.searchParams.get("sort"), "Most Downloaded"); // clamped, not "Most Reactions"
   assert.equal(u.searchParams.get("period"), "Week"); // clamped, not "Forever"
 });
@@ -72,21 +61,21 @@ test("fetchModels never dispatches an invalid model sort/period (the #459 400)",
 test("fetchModels defaults a keyword search to AllTime but honors an explicit period", async () => {
   const { client, calls } = captureClient();
   await client.fetchModels({ type: "LORA", query: "game asset" });
-  assert.equal(new URL(calls[0]).searchParams.get("period"), "AllTime");
+  assert.equal(new URL(calls[0].url).searchParams.get("period"), "AllTime");
 
   calls.length = 0;
   await client.fetchModels({ type: "LORA", query: "game asset", period: "Month" });
-  assert.equal(new URL(calls[0]).searchParams.get("period"), "Month");
+  assert.equal(new URL(calls[0].url).searchParams.get("period"), "Month");
 
   calls.length = 0;
   await client.fetchModels({ type: "LORA" });
-  assert.equal(new URL(calls[0]).searchParams.get("period"), "Week");
+  assert.equal(new URL(calls[0].url).searchParams.get("period"), "Week");
 });
 
 test("fetchFeed never dispatches an invalid image sort/period", async () => {
   const { client, calls } = captureClient();
   await client.fetchFeed({ type: "image", sort: "Most Downloaded", period: "Nope" });
-  const u = new URL(calls[0]);
+  const u = new URL(calls[0].url);
   assert.equal(u.searchParams.get("sort"), "Most Reactions"); // clamped from the model sort
   assert.equal(u.searchParams.get("period"), "Week");
 });
@@ -94,7 +83,7 @@ test("fetchFeed never dispatches an invalid image sort/period", async () => {
 test("valid filters are dispatched unchanged", async () => {
   const { client, calls } = captureClient();
   await client.fetchModels({ type: "LORA", sort: "Most Liked", period: "AllTime", levels: [1] });
-  const u = new URL(calls[0]);
+  const u = new URL(calls[0].url);
   assert.equal(u.searchParams.get("sort"), "Most Liked");
   assert.equal(u.searchParams.get("period"), "AllTime");
 });

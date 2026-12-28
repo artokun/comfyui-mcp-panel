@@ -4,23 +4,8 @@
 // query the explorer makes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CivitaiClient, DEFAULT_FILTERS, filtersDirty, parseCreatorQuery } from "../../web/js/cmcp-civitai.js";
-
-/** Client whose proxy calls are captured. `payload` may be a single response
- *  (every call resolves it) or an array consumed one per call (last repeats). */
-const stub = (payload) => {
-  const calls = [];
-  const pages = Array.isArray(payload) ? [...payload] : null;
-  const client = new CivitaiClient({
-    fetchApi: async (_path, opts) => {
-      calls.push(JSON.parse(opts.body));
-      const body = pages ? (pages.length > 1 ? pages.shift() : pages[0]) : payload;
-      return { ok: true, json: async () => body };
-    },
-    apiURL: (p) => p,
-  });
-  return { client, calls };
-};
+import { DEFAULT_FILTERS, filtersDirty, parseCreatorQuery } from "../../web/js/cmcp-civitai.js";
+import { stubClient as stub } from "./_civitai-stub.mjs";
 
 /** A minimal /v1/models item whose cover survives _modelFromJson at PG. */
 const modelItem = (name) => ({
@@ -48,15 +33,14 @@ test("fetchFeed threads username into /v1/images", async () => {
 test("searchMedia threads username into the semantic search usernames filter", async () => {
   const { client, calls } = stub({ result: { data: { json: { items: [], nextCursor: null } } } });
   await client.searchMedia("cat", { username: 'we"ird\\name' });
-  const url = new URL(calls[0].url);
-  assert.equal(url.pathname, "/api/trpc/semanticImageSearch.search");
-  const input = JSON.parse(url.searchParams.get("input")).json;
+  assert.equal(calls[0].call, "semanticImageSearch.search");
+  const input = calls[0].input.json;
   // Sent as a JSON value, not spliced into a filter string — no escaping to get wrong.
   assert.deepEqual(input.usernames, ['we"ird\\name']);
   assert.equal(input.query, "cat");
   calls.length = 0;
   await client.searchMedia("cat", {});
-  assert.equal("usernames" in JSON.parse(new URL(calls[0].url).searchParams.get("input")).json, false);
+  assert.equal("usernames" in calls[0].input.json, false);
 });
 
 test("searchMedia maps type/levels/cursor and returns the server cursor", async () => {
@@ -64,10 +48,8 @@ test("searchMedia maps type/levels/cursor and returns the server cursor", async 
     result: { data: { json: { items: [{ id: 7, url: "c8f0b4d6-056b-4115-9698-2964d2c54b89", type: "video", nsfwLevel: 1, user: { username: "u" } }], nextCursor: 104 } } },
   });
   const page = await client.searchMedia("dance", { type: "video", levels: [1, 2], cursor: 3 });
-  const spec = calls[0];
-  assert.equal(spec.method, "GET");
-  assert.equal(spec.auth, true, "signed-in browsing level must apply");
-  const input = JSON.parse(new URL(spec.url).searchParams.get("input")).json;
+  assert.equal(calls[0].op, "api", "signed-in browsing level must apply");
+  const input = calls[0].input.json;
   assert.deepEqual(input.types, ["video"]);
   assert.equal(input.browsingLevel, 3);
   assert.equal(input.cursor, 3);
@@ -242,7 +224,7 @@ test("parseCreatorQuery: empty/whitespace input", () => {
   assert.deepEqual(parseCreatorQuery(""), { creator: null, query: "" });
 });
 
-test("search and generation data request the server-held session when available (#2377)", async () => {
+test("search and generation data go where the sign-in is kept (#2377)", async () => {
   const { client, calls } = stub([
     { result: { data: { json: { items: [] } } } },
     { result: { data: { json: { meta: { steps: 28 }, resources: [{}] } } } },
@@ -251,8 +233,9 @@ test("search and generation data request the server-held session when available 
   const result = await client.getGenerationData(55);
   assert.equal(result.meta.steps, 28);
   assert.equal(result.resourceCount, 1);
-  assert.deepEqual(calls.map((c) => [new URL(c.url).pathname, c.auth, c.method]), [
-    ["/api/trpc/semanticImageSearch.search", true, "GET"],
-    ["/api/trpc/image.getGenerationData", true, "GET"],
+  assert.deepEqual(calls.map((c) => [c.op, c.call]), [
+    ["api", "semanticImageSearch.search"],
+    ["api", "image.getGenerationData"],
   ]);
+  assert.deepEqual(calls[1].input, { json: { id: 55 } });
 });

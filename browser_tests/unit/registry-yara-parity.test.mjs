@@ -196,8 +196,8 @@ test("#1886 one finding per (rule, file); line numbers are not the identity", ()
 });
 
 test("#1886 a bare-name aiohttp import is not $http5; the dotted form is", () => {
-  const bare = flags([{ file: "py/civitai_proxy.py", text: "from aiohttp import ClientSession\n" }]);
-  const dotted = flags([{ file: "py/civitai_proxy.py", text: HTTP }]);
+  const bare = flags([{ file: "py/model_download.py", text: "from aiohttp import ClientSession\n" }]);
+  const dotted = flags([{ file: "py/model_download.py", text: HTTP }]);
   assert.equal(bare.byFile.size, 0);
   assert.equal(dotted.findings[0].rule, "$http5");
 });
@@ -222,7 +222,6 @@ test("the shipped pack matches exactly the accepted exceptions", () => {
     ["py/training_routes.py", env],
     ["__init__.py", net],
     ["py/apps_routes.py", net],
-    ["py/civitai_proxy.py", net],
     ["py/model_download.py", net],
   ]);
   for (const entry of EXCEPTIONS) {

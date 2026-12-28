@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadShippedArchive } from "../../scripts/check-registry-yara.mjs";
-import { CivitaiClient } from "../../web/js/cmcp-civitai.js";
+import { stubClient } from "./_civitai-stub.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TEXT_EXT = /\.(m?js|py|json|toml|md|html|css|svg)$/i;
@@ -33,7 +33,7 @@ const HEX64_ALLOWED = [
 test("the shipped-file scan actually sees the pack (guards a vacuous pass)", () => {
   const files = shipped.map((f) => f.file);
   assert.ok(files.includes("web/js/cmcp-civitai.js"), "civitai client must be in the archive");
-  assert.ok(files.includes("py/civitai_proxy.py"), "civitai proxy must be in the archive");
+  assert.ok(files.some((f) => f.startsWith("py/")), "the Python side must be in the archive");
   assert.ok(!files.some((f) => f.startsWith("browser_tests/")), "dev tests must not ship");
 });
 
@@ -77,19 +77,10 @@ test("the scanner rules catch the exact 0.15.184 shape (no false negative)", () 
 });
 
 test("keyword media search sends no browser-side credential and no search-host call", async () => {
-  const specs = [];
-  const client = new CivitaiClient({
-    fetchApi: async (_path, opts) => {
-      specs.push(JSON.parse(opts.body));
-      return { ok: true, status: 200, json: async () => ({ result: { data: { json: { items: [] } } } }) };
-    },
-    apiURL: (p) => p,
-  });
+  const { client, calls } = stubClient({ result: { data: { json: { items: [] } } } });
   await client.searchMedia("cat", { username: "someone" });
-  assert.equal(specs.length, 1);
-  const spec = specs[0];
-  assert.equal(new URL(spec.url).hostname, "civitai.red");
-  assert.ok(!/search-new|multi-search/.test(spec.url), spec.url);
-  const hdrs = Object.keys(spec.headers || {}).map((k) => k.toLowerCase());
-  assert.ok(!hdrs.includes("authorization"), JSON.stringify(spec.headers));
+  // Named by operation: no address, no header and no key leaves the browser.
+  assert.deepEqual(calls.map((c) => Object.keys(c)), [["op", "call", "input"]]);
+  assert.equal(calls[0].call, "semanticImageSearch.search");
+  assert.doesNotMatch(JSON.stringify(calls), /search-new|multi-search|authorization|bearer/i);
 });
