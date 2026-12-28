@@ -23,6 +23,9 @@
  *   - { type: "user_message", text, context?, images?, mid? }
  *   - { type: "title" | "set_options" | "interrupt" | ... }  control frames
  *   - { rid, ok, result|error }                            command replies
+ *   - { type: "civitai_request", cid, op, ... }            the CivitAI tab; answered
+ *       { civitai_request_ack, cid } and { civitai_request_result, cid, ok, ... } once a
+ *       spec called onCivitai(). Without that it is ignored, as an older bridge does.
  */
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -72,6 +75,16 @@ const DEFAULT_MODELS: MockModel[] = [
 type UserMessageCb = (msg: UserMessage) => void
 type FrameCb = (frame: Record<string, unknown>) => void
 
+export interface CivitaiFrame extends Record<string, unknown> {
+  op: string
+  call?: string
+  input?: any
+  attempt?: string
+  address?: string
+}
+/** The fields of the result, or { code } for a refusal. */
+type CivitaiCb = (frame: CivitaiFrame) => Record<string, unknown> | Promise<Record<string, unknown>>
+
 export class MockBridge {
   private wss: WebSocketServer | null = null
   private readonly opts: Required<Omit<MockBridgeOptions, 'greeting'>> & {
@@ -81,6 +94,7 @@ export class MockBridge {
   private connectionsAccepted = 0
   private readonly userMessageCbs = new Set<UserMessageCb>()
   private readonly frameCbs = new Set<FrameCb>()
+  private civitaiCb: CivitaiCb | null = null
   private readonly userMessages: UserMessage[] = []
   private readonly userMessageWaiters: Array<(m: UserMessage) => void> = []
   /** Commands that change WHICH workflow is active, so a cached identity for the
@@ -168,6 +182,10 @@ export class MockBridge {
         this.sendHandshake(sock)
         return
       }
+      if (frame.type === 'civitai_request') {
+        if (this.civitaiCb) void this.answerCivitai(frame as CivitaiFrame, this.civitaiCb, sock)
+        return
+      }
       if (frame.type === 'user_message') {
         const msg: UserMessage = {
           text: typeof frame.text === 'string' ? frame.text : '',
@@ -192,6 +210,13 @@ export class MockBridge {
         this.send({ rid: frame.rid, ok: true, result: { mock: true } }, sock)
       }
     })
+  }
+
+  private async answerCivitai(frame: CivitaiFrame, answer: CivitaiCb, sock: WebSocket) {
+    const { cid } = frame
+    this.send({ type: 'civitai_request_ack', cid }, sock)
+    const result = await answer(frame)
+    this.send({ type: 'civitai_request_result', cid, ok: !result.code, ...result }, sock)
   }
 
   /** The full HELLO handshake the panel expects: models (flips to "connected"),
@@ -224,6 +249,11 @@ export class MockBridge {
   onFrame(cb: FrameCb): () => void {
     this.frameCbs.add(cb)
     return () => this.frameCbs.delete(cb)
+  }
+
+  /** Take the CivitAI tab's sign-in and private calls, or with null be an older bridge. */
+  onCivitai(answer: CivitaiCb | null): void {
+    this.civitaiCb = answer
   }
 
   /** Resolve with the NEXT user_message the panel sends. */

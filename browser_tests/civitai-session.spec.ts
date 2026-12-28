@@ -1,67 +1,61 @@
-import type { Page, Route } from '@playwright/test'
-import { MockBridge } from './fixtures/MockBridge'
+import type { Page } from '@playwright/test'
+import { MockBridge, type CivitaiFrame } from './fixtures/MockBridge'
 import { PanelPage } from './fixtures/PanelPage'
+import { stubPublicCivitai, trpc } from './fixtures/civitai'
 import { test, expect, isolatePanelPage } from './fixtures/panelTest'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 const collectionKey = 'comfyui-mcp.civitai.likesCollection'
 const click = (node: HTMLElement) => node.click()
 
-// The production browser talks only to ComfyUI. Hold individual responses until
-// after logout so a fast localhost server can't hide an account-change race.
+// Hold individual answers until after logout so a fast bridge can't hide an
+// account-change race.
 async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '',
   session = { signedIn: true, offline: false }) {
   await routeWorktreeSource(page.context())
+  await stubPublicCivitai(page)
   let release!: () => void
   const blocked = new Promise<void>(resolve => { release = resolve })
   const calls: string[] = []
+  const answered: string[] = []
   const saves: unknown[] = []
-  const json = (route: Route, value: unknown) =>
-    route.fulfill({ json: { result: { data: { json: value } } } })
-  await page.route('**/comfyui_mcp_panel/civitai/**', async route => {
-    const request = route.request()
-    const path = new URL(request.url()).pathname
-    if (path.endsWith('/oauth/status')) return session.offline
-      ? route.fulfill({ status: 503 })
-      : route.fulfill({ json: { signed_in: session.signedIn } })
-    if (path.endsWith('/oauth/logout')) {
-      session.signedIn = false
-      return route.fulfill({ json: { ok: true } })
-    }
-    if (!path.endsWith('/api')) return route.fulfill({ status: 204 })
-    const method = new URL(request.postDataJSON().url).pathname.split('/').pop()!
+  const signIn = { code: 'not_signed_in' }
+  const answer = async ({ call: method = '', input }: CivitaiFrame) => {
     const authorized = session.signedIn
     calls.push(method)
     if (method === hold && calls.indexOf(method) === calls.length - 1) await blocked
-    if (method === 'collection.upsert' && !authorized) {
-      return route.fulfill({ status: 401, json: { error: 'Sign in' } })
-    }
+    if (method === 'collection.upsert' && !authorized) return signIn
     if (method === 'collection.saveItem') {
-      saves.push(request.postDataJSON().body.json)
-      if (!session.signedIn || hold === 'denied-save') {
-        return route.fulfill({ status: 401, json: { error: 'Sign in' } })
-      }
+      saves.push(input.json)
+      if (!session.signedIn || hold === 'denied-save') return signIn
     }
-    if (!authorized && method === 'reaction.toggle') {
-      return route.fulfill({ status: 401, json: { error: 'Sign in' } })
-    }
+    if (!authorized && method === 'reaction.toggle') return signIn
     if (method === 'image.getGenerationData') {
-      if (!authorized || hold === 'denied') return route.fulfill({ status: 401, json: { error: 'Sign in' } })
-      return json(route, { meta: { prompt: 'private prompt' } })
+      if (!authorized || hold === 'denied') return signIn
+      return trpc({ meta: { prompt: 'private prompt' } })
     }
-    if (method === 'collection.getAllUser') return json(route, [{ id: 81, name: 'Favorites' }])
-    if (request.postDataJSON().method === 'POST') return json(route, null)
+    if (method === 'collection.getAllUser') return trpc([{ id: 81, name: 'Favorites' }])
+    if (/^(reaction|collection)\./.test(method)) return trpc(null)
     const item = { id: 54, type: 'image', username: 'test', url: 'fixture', width: 240, height: 160, nsfwLevel: 1 }
     if (hold === 'more' && method === 'semanticImageSearch.search') {
-      const params = new URL(request.postDataJSON().url).searchParams
-      if (JSON.parse(params.get('input')!).json.cursor) {
+      if (input.json.cursor) {
         await blocked
-        return json(route, { items: [{ ...item, id: 94 }], nextCursor: null })
+        return trpc({ items: [{ ...item, id: 94 }], nextCursor: null })
       }
       const items = Array.from({ length: 40 }, (_, i) => ({ ...item, id: 54 + i }))
-      return json(route, { items, nextCursor: 'more' })
+      return trpc({ items, nextCursor: 'more' })
     }
-    return json(route, { items: [item], nextCursor: null })
+    return trpc({ items: [item], nextCursor: null })
+  }
+  bridge.onCivitai(async frame => {
+    if (frame.op === 'status') return session.offline ? { code: 'storage' } : { signed_in: session.signedIn }
+    if (frame.op === 'signout') {
+      session.signedIn = false
+      return {}
+    }
+    const result = await answer(frame)
+    setTimeout(() => answered.push(frame.call!), 0) // after the bridge sent it
+    return result
   })
   await panel.goto()
   await panel.setBridgeUrl(bridge.url)
@@ -77,16 +71,16 @@ async function browse(page: Page, panel: PanelPage, bridge: MockBridge, hold = '
     await expect(page.getByText('Signed out of CivitAI.', { exact: true })).toBeVisible()
   }
   const count = (method: string) => calls.filter(m => m === method).length
+  const answers = (method: string) => answered.filter(m => m === method).length
   const finish = async () => {
-    const response = page.waitForResponse(r => r.url().endsWith('/civitai/api') &&
-      r.request().postDataJSON().url.includes(hold))
+    const before = answers(hold)
     release()
-    await (await response).finished()
+    await expect.poll(() => answers(hold)).toBeGreaterThan(before)
     // Let the response handler run, including any second network write.
     await page.evaluate(() => new Promise<void>(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   }
-  return { card, heart, count, saves, logout, release, finish }
+  return { card, heart, count, answers, saves, logout, release, finish }
 }
 
 test('opening the final post once fetches generation data once', async ({ page, panel, mockBridge }) => {
@@ -139,10 +133,8 @@ for (const logout of [false, true]) {
       await fx.card.evaluate(click)
       const heart = page.locator('.cmcp-cv-lb .cmcp-cv-like')
       await expect(heart).toHaveClass(/\bon\b/)
-      const unlike = page.waitForResponse(r => r.url().endsWith('/civitai/api') &&
-        r.request().postDataJSON().url.endsWith('/reaction.toggle'))
       await heart.evaluate(click)
-      await (await unlike).finished()
+      await expect.poll(() => fx.answers('reaction.toggle')).toBe(2)
       await expect(heart).not.toHaveClass(/\bon\b/)
       if (logout) {
         await page.keyboard.press('Escape')
@@ -350,10 +342,6 @@ for (const logout of [false, true]) {
     let release!: () => void
     const blocked = new Promise<void>(resolve => { release = resolve })
     let uploads = 0
-    await page.route('**/civitai/media*', route => route.fulfill({
-      contentType: 'image/png',
-      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
-    }))
     await page.route('**/upload/image', async route => {
       uploads++
       await blocked
@@ -384,3 +372,40 @@ for (const logout of [false, true]) {
     } finally { release() }
   })
 }
+
+test('a comfyui-mcp that connects while the tab is open is asked for the account again', async ({ page, panel, mockBridge }) => {
+  const session = { signedIn: false, offline: true }
+  await routeWorktreeSource(page.context())
+  await stubPublicCivitai(page)
+  mockBridge.onCivitai(({ op }) => {
+    if (op !== 'status') return trpc({ items: [], nextCursor: null })
+    return session.offline ? { code: 'storage' } : { signed_in: session.signedIn }
+  })
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await mockBridge.command('open_civitai', { tab: 'favorites', dock: true })
+  // Nobody said "signed out", so neither does the tab.
+  await expect(page.getByText(/could not read, save or remove the CivitAI sign-in/)).toBeVisible()
+  await expect(page.getByText('Sign in to see your favorites.', { exact: true })).toHaveCount(0)
+  session.offline = false
+  mockBridge.disconnectClients()
+  await expect(page.getByText('Sign in to see your favorites.', { exact: true })).toBeVisible({ timeout: 20_000 })
+})
+
+test('with an older comfyui-mcp the account sheet says so and offers no sign-in', async ({ page, panel, mockBridge }) => {
+  await routeWorktreeSource(page.context())
+  const asked = await stubPublicCivitai(page)
+  await panel.goto()
+  await panel.setBridgeUrl(mockBridge.url)
+  await panel.openSidebar()
+  await panel.connect()
+  await mockBridge.command('open_civitai', { dock: true })
+  await expect.poll(() => asked.some(url => url.startsWith('https://civitai.red/api/v1/'))).toBe(true)
+  await page.waitForTimeout(6_000) // the panel waits 5 s for a receipt, once
+  await page.getByTitle('CivitAI account', { exact: true }).first().evaluate(click)
+  await expect(page.getByText(/Update comfyui-mcp and connect again/)).toBeVisible({ timeout: 2_000 })
+  await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0)
+})

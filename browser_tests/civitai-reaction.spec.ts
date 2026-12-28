@@ -1,3 +1,4 @@
+import { answerCivitai, stubPublicCivitai, trpc } from './fixtures/civitai'
 import { test, expect } from './fixtures/panelTest'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
@@ -7,19 +8,15 @@ test('CivitAI sends one Like at a time and offers sign-in when renewal is no lon
   await routeWorktreeSource(context)
   let signedIn = true
   const writes: unknown[] = []
-  await page.route('**/comfyui_mcp_panel/civitai/**', route => {
-    const request = route.request()
-    const path = new URL(request.url()).pathname
-    if (path.endsWith('/oauth/status')) return route.fulfill({ json: { signed_in: signedIn } })
-    if (!path.endsWith('/api')) return route.fulfill({ status: 204 })
-    const spec = request.postDataJSON()
-    if (spec.method === 'POST') {
-      writes.push(spec)
+  await stubPublicCivitai(page)
+  answerCivitai(mockBridge, () => signedIn, ({ call, input }) => {
+    if (call === 'reaction.toggle') {
+      writes.push({ call, input })
       signedIn = false
-      return route.fulfill({ status: 401, json: { error: 'Sign in to CivitAI before reacting.' } })
+      return { code: 'not_signed_in' }
     }
     const item = { id: 54, type: 'image', url: 'fixture', width: 240, height: 160, nsfwLevel: 1 }
-    return route.fulfill({ json: { result: { data: { json: { items: [item], nextCursor: null } } } } })
+    return trpc({ items: [item], nextCursor: null })
   })
   await panel.goto()
   await panel.setBridgeUrl(mockBridge.url)
@@ -35,7 +32,6 @@ test('CivitAI sends one Like at a time and offers sign-in when renewal is no lon
   await like.evaluate((button: HTMLButtonElement) => button.click())
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toBeVisible()
   expect(writes).toEqual([{
-    auth: true, method: 'POST', url: 'https://civitai.red/api/trpc/reaction.toggle',
-    body: { json: { entityType: 'image', entityId: 54, reaction: 'Like' } }
+    call: 'reaction.toggle', input: { json: { entityType: 'image', entityId: 54, reaction: 'Like' } }
   }])
 })

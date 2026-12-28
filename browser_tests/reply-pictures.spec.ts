@@ -1,9 +1,10 @@
 /**
  * Which pictures and videos in an agent's reply load by themselves: this ComfyUI's own
- * files and the panel's CivitAI pictures. One from any other address is a link.
+ * files and CivitAI's pictures and videos. One from any other address is a link.
  */
 import type { Page } from '@playwright/test'
 
+import { watchCivitaiHeaders } from './fixtures/civitai'
 import { expect, test } from './fixtures/panelTest'
 import { COMFY_BASE_URL } from './global-workflow-litter'
 
@@ -63,15 +64,22 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
 
     test('own results, CivitAI pictures and attached files load; a foreign picture is a link', async ({ context, page, panel, mockBridge }) => {
       const made = await results()
+      const clip = Buffer.from(await (await fetch(`${HERE}${made.video}`)).arrayBuffer())
       const foreign: { url: string, headers: Record<string, string> }[] = []
       await context.route(`${FOREIGN}/**`, async (route) => {
         foreign.push({ url: route.request().url(), headers: await route.request().allHeaders() })
         await route.fulfill({ contentType: 'text/html', body: '<title>foreign</title>' })
       })
       const cdn: string[] = []
-      context.on('request', (request) => void (request.url().includes('image.civitai.com/') && cdn.push(request.url())))
+      const naming = watchCivitaiHeaders(context, () => page.url())
+      await context.route('https://image.civitai.com/**', (route) => {
+        cdn.push(route.request().url())
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          ...(/\.mp4$/.test(route.request().url()) ? { contentType: 'video/webm', body: clip } : { contentType: 'image/png', body: PNG })
+        })
+      })
       if (base !== HERE) await servedAs(base, page)
-      await page.route('**/comfyui_mcp_panel/civitai/media*', (route) => route.fulfill({ contentType: 'image/png', body: PNG }))
       await panel.goto()
       await panel.setBridgeUrl(mockBridge.url)
       await panel.openSidebar()
@@ -91,7 +99,8 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
         `![result](${made.picture})`,
         `![full address](${base}/api${made.picture})`,
         `<video controls src="${made.video}"></video>`,
-        '![civitai](/comfyui_mcp_panel/civitai/media?uuid=a)',
+        '![civitai](/comfyui_mcp_panel/civitai/media?uuid=a)', // how an older chat names it
+        `<video muted src="${CDN}/original=true/cat.mp4"></video>`,
         `![attached](/view?filename=${encodeURIComponent(file)}&type=input)`,
         `![civitai cdn](${CDN}/width=450/cat.jpeg)`,
         `![gone](${FOREIGN}/view?filename=gone.png&type=output)`,
@@ -110,8 +119,14 @@ for (const [where, base] of [['this computer', HERE], ['the network', LAN], ['a 
       await expect(link).toHaveAttribute('href', `${FOREIGN}/cat.png`)
       await expect(reply.getByRole('link', { name: `${FOREIGN}/cat.mp4` })).toBeVisible()
       await expect(reply.getByRole('link', { name: 'gone' })).toHaveAttribute('href', `${FOREIGN}/view?filename=gone.png&type=output`)
+      const clipHere = reply.locator('video[muted]')
+      await clipHere.scrollIntoViewIfNeeded()
+      await expect.poll(() => clipHere.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(64)
+      expect(await clipHere.evaluate((el: HTMLVideoElement) => el.src)).toMatch(/^blob:/)
       await page.waitForTimeout(1000)
-      expect(cdn).toEqual([])
+      expect(new Set(cdn)).toEqual(new Set([
+        `${CDN.replace(/[^/]+$/, 'a')}/width=450/x.jpeg`, `${CDN}/width=450/x.jpeg`, `${CDN}/original=true/x.mp4`]))
+      expect(naming, 'CivitAI does not learn where this ComfyUI is').toEqual([])
       expect(foreign, 'nothing is loaded before the click').toEqual([])
 
       const opened = context.waitForEvent('page')
