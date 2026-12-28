@@ -56,8 +56,6 @@ export function civitaiPictureParts(address) {
 export function civitaiFrame(address, scope, get) {
   function serve(port) {
     const running = new Map();
-    let blocked = false; // by the page's own rules, which hold in this frame too
-    scope.document?.addEventListener("securitypolicyviolation", () => { blocked = true; });
     async function read(res, limit) {
       if (Number(res.headers.get("content-length")) > limit) return null;
       const chunks = [];
@@ -79,8 +77,13 @@ export function civitaiFrame(address, scope, get) {
       const stop = new AbortController();
       running.set(id, stop);
       const say = (message, move = []) => port.postMessage({ id, ...message }, move);
+      const to = address(kind, values);
+      let blocked = false; // this request, by the page's own rules, which hold in this frame too
+      const onBlocked = ({ blockedURI }) => {
+        if (to && String(blockedURI).startsWith(new URL(to.url).origin)) blocked = true;
+      };
+      scope.document?.addEventListener("securitypolicyviolation", onBlocked);
       try {
-        const to = address(kind, values);
         if (!to) { say({ error: "bad_request" }); return; }
         const how = {
           method: "GET", mode: "cors", credentials: "omit", referrerPolicy: "no-referrer",
@@ -112,6 +115,7 @@ export function civitaiFrame(address, scope, get) {
         say({ error: blocked ? "blocked" : "no_answer", detail: String(error?.message ?? error) });
       } finally {
         running.delete(id);
+        scope.document?.removeEventListener("securitypolicyviolation", onBlocked);
       }
     }
     port.onmessage = ({ data }) => {
@@ -145,12 +149,12 @@ function openFrame() {
 function why(code, detail) {
   if (code === "frame") {
     return tr("civitai_direct.frame",
-      "The panel could not start its private loader for CivitAI, so nothing was requested. Reload this page and try again.");
+      "This browser did not start the loader that the panel uses for CivitAI, so nothing was requested. A browser extension or a rule of the server in front of ComfyUI may stop it. Try again without extensions or in another browser.");
   }
   if (code === "too_large") return tr("civitai_direct.too_large", "CivitAI's answer is larger than the panel accepts.");
   if (code === "blocked") {
     return tr("civitai_direct.blocked",
-      "This ComfyUI doesn't let its page load anything from other sites, so the browser can't reach CivitAI. That is so when ComfyUI was started with --disable-api-nodes.");
+      "This ComfyUI doesn't let its page load anything from other sites, so the browser can't reach CivitAI. If ComfyUI was started with --disable-api-nodes, start it without that option to browse here. With comfyui-mcp connected, you can also ask the agent to find a model.");
   }
   if (code === "redirected") {
     return tr("civitai_direct.redirected", "CivitAI sent the browser to an address it may not read.");

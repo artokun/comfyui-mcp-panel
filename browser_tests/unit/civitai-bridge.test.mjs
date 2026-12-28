@@ -38,11 +38,11 @@ test("the frame names the operation, and its fields can't replace the envelope",
   assert.deepEqual(clock(), []);
 });
 
-test("no receipt means an older comfyui-mcp", async () => {
+test("no receipt: an older comfyui-mcp or a busy one, and the sentence claims neither", async () => {
   const { ask, expire, pending } = harness();
   const work = ask("status");
   expire();
-  await assert.rejects(work, { code: "unsupported", retryable: false });
+  await assert.rejects(work, { code: "unsupported", retryable: false, message: /did not answer.*may be busy, or older/ });
   assert.equal(pending.size, 0);
 });
 
@@ -58,20 +58,19 @@ test("after the receipt each operation has its own time, which a second receipt 
   }
 });
 
-test("a change that was handed over and never answered may have been made", async () => {
+test("a change that was sent and never answered may have been made, also without a receipt", async () => {
   for (const call of ["reaction.toggle", "collection.saveItem", "collection.upsert"]) {
-    for (const end of ["expire", "drop"]) {
+    for (const [receipt, end] of [[true, "expire"], [true, "drop"], [false, "expire"], [false, "drop"]]) {
       const { ask, route, expire, pending } = harness();
       const work = ask("api", { call, input: {} });
-      route({ type: "civitai_request_ack", cid: "cq-0" });
+      if (receipt) route({ type: "civitai_request_ack", cid: "cq-0" });
       if (end === "expire") expire(); else pending.get("cq-0").reject(new Error("bridge connection lost"));
       await assert.rejects(work, { code: "not_confirmed", retryable: false });
     }
   }
-  const { ask, expire } = harness();
-  const work = ask("api", { call: "reaction.toggle", input: {} });
-  expire();
-  await assert.rejects(work, { code: "unsupported" }, "never taken, so never made");
+  const { ask } = harness();
+  const work = ask("api", { call: "reaction.toggle", input: {} }, { send() { throw new Error("closed"); } });
+  await assert.rejects(work, { code: "not_connected" }, "never sent, so never made");
 });
 
 test("a lost connection and a failing socket are not_connected", async () => {
@@ -86,11 +85,11 @@ test("a lost connection and a failing socket are not_connected", async () => {
 
 test("every code has its own English sentence, and an unknown one still has one", async () => {
   const codes = ["bad_request", "disabled", "not_signed_in", "not_confirmed", "unreachable", "redirected", "too_large",
-    "wrong_address", "signin_failed", "no_callback", "storage", "unsupported", "not_connected", "timeout"];
+    "wrong_address", "signin_failed", "no_callback", "replaced", "other_comfyui", "storage", "unsupported", "not_connected", "timeout"];
   const sentences = codes.map((code) => new CivitaiBridgeError(code).message);
   assert.equal(new Set(sentences).size, codes.length);
   for (const text of sentences) assert.match(text, /^[^{}]{15,}\.$/, text);
-  assert.match(new CivitaiBridgeError("unsupported").message, /Update comfyui-mcp/);
+  assert.match(new CivitaiBridgeError("unsupported").message, /update comfyui-mcp/);
   assert.match(new CivitaiBridgeError("not_connected").message,
     /Search in pictures, favorites, likes, generation data and sign-in need a connection to comfyui-mcp\. Browsing works without/);
   assert.ok(new CivitaiBridgeError("something new").message);
@@ -102,7 +101,7 @@ test("every code has its own English sentence, and an unknown one still has one"
 });
 
 test("the sheet offers no sign-in only when comfyui-mcp can't be asked at all", () => {
-  for (const code of ["not_connected", "unsupported", "disabled"]) assert.equal(cannotAsk(new CivitaiBridgeError(code)), true, code);
+  for (const code of ["not_connected", "unsupported", "disabled", "other_comfyui"]) assert.equal(cannotAsk(new CivitaiBridgeError(code)), true, code);
   for (const code of ["timeout", "unreachable", "storage"]) assert.equal(cannotAsk(new CivitaiBridgeError(code)), false, code);
   assert.equal(cannotAsk(null), false);
 });

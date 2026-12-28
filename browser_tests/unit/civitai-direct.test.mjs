@@ -110,12 +110,16 @@ test("a file that is too large is refused, whether announced or not, and never c
 });
 
 test("a page that may not load from other sites says so, also when the event comes late", async (t) => {
-  const { direct, close, page } = harness(async () => {
-    setTimeout(() => page.dispatchEvent(new Event("securitypolicyviolation")), 0);
+  const violation = (blockedURI) => Object.assign(new Event("securitypolicyviolation"), { blockedURI });
+  const { direct, close, page } = harness(async (url) => {
+    if (url.endsWith("/1")) setTimeout(() => page.dispatchEvent(violation(url)), 0);
+    if (url.endsWith("/3")) page.dispatchEvent(violation("https://elsewhere.example/x"));
     throw new TypeError("Failed to fetch");
   });
   t.after(close);
-  await assert.rejects(direct("model", { id: 1 }), { code: "blocked" });
+  await assert.rejects(direct("model", { id: 1 }), { code: "blocked", message: /start it without that option.*ask the agent/ });
+  await assert.rejects(direct("model", { id: 2 }), { code: "no_answer" }, "a later failure has its own reason");
+  await assert.rejects(direct("model", { id: 3 }), { code: "no_answer" }, "another address was blocked");
 });
 
 test("a download that the browser may not read is told apart from no answer", async (t) => {

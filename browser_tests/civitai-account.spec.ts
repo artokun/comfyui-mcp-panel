@@ -26,7 +26,7 @@ async function open(page: Page, host: string, status: string | boolean, tab = 'i
         bridge.ops.push(op)
         if (typeof bridge.status === 'string') throw new CivitaiBridgeError(bridge.status)
         if (op === 'api') return { status: 200, body: '{"result":{"data":{"json":{"items":[],"nextCursor":null}}}}' }
-        return { signed_in: bridge.status }
+        return { signed_in: bridge.status, ...(bridge.status ? {} : { never: (window as any).never === true }) }
       },
       civitaiFile: () => Promise.reject(Object.assign(new Error('no file'), { code: 'no_token' }))
     }, { tab })
@@ -43,8 +43,9 @@ const account = (page: Page) => page.getByTitle('CivitAI account', { exact: true
 
 for (const [code, sentence] of [
   ['not_connected', /need a connection to comfyui-mcp\. Browsing works without it\./],
-  ['unsupported', /Update comfyui-mcp and connect again/],
-  ['disabled', /CivitAI is switched off in comfyui-mcp/]
+  ['unsupported', /update comfyui-mcp and connect again/],
+  ['disabled', /CivitAI is switched off in comfyui-mcp/],
+  ['other_comfyui', /works with another ComfyUI/]
 ] as const) {
   test(`${code}: browsing works, and the sheet says why there is no sign-in`, async ({ page, host }) => {
     const asked = await open(page, host, code)
@@ -58,7 +59,7 @@ for (const [code, sentence] of [
 
 test('an account that could not be read is not called signed out, and is read again on connect', async ({ page, host }) => {
   await open(page, host, 'storage', 'favorites')
-  await expect(page.getByText(/could not read, save or remove the CivitAI sign-in/)).toBeVisible()
+  await expect(page.getByText(/could not use the folder ~\/\.comfyui-mcp/)).toBeVisible()
   const signedOut = page.getByText('Sign in to see your favorites.', { exact: true })
   await expect(signedOut).toHaveCount(0)
   await connect(page, false)
@@ -69,6 +70,33 @@ test('an account that could not be read is not called signed out, and is read ag
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
 })
 
+test('someone who was signed in before comfyui-mcp kept the sign-in is told once', async ({ page, host }) => {
+  const line = page.getByText('Sign in to CivitAI again. The sign-in is now kept by ComfyUI-MCP.')
+  const visit = async (never: boolean, collection: boolean) => {
+    await page.goto(host)
+    await page.evaluate((collection) => {
+      if (collection) localStorage.setItem('comfyui-mcp.civitai.likesCollection', '{"id":5,"name":"Likes"}')
+      else localStorage.removeItem('comfyui-mcp.civitai.likesCollection')
+    }, collection)
+    await page.addInitScript((never) => { (window as any).never = never }, never)
+    await open(page, host, false)
+    await expect.poll(() => page.evaluate(() => (window as any).bridge.ops)).toContain('status')
+    await page.waitForTimeout(200)
+  }
+  await visit(true, false) // never signed in here
+  await expect(line).toHaveCount(0)
+  await visit(false, true) // comfyui-mcp had a sign-in already
+  await expect(line).toHaveCount(0)
+  await visit(true, true)
+  await expect(line).toBeVisible()
+  await page.locator('[role=status]').filter({ has: line }).getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toBeVisible()
+  await connect(page, true)
+  await expect(line).toHaveCount(0)
+  await visit(true, true) // once
+  await expect(line).toHaveCount(0)
+})
+
 test('a sheet that is open when the answer changes is replaced', async ({ page, host }) => {
   await open(page, host, false)
   await account(page)
@@ -77,14 +105,15 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
   await page.evaluate(() => { (window as any).bridge.status = 'unsupported' })
   await page.context().route('https://auth.civitai.com/**', (route) => route.abort())
   await page.getByRole('button', { name: 'Continue to CivitAI' }).click()
-  await expect(page.getByText(/Update comfyui-mcp and connect again/)).toBeVisible()
+  await expect(page.getByText(/update comfyui-mcp and connect again/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toHaveCount(0)
 })
 
 for (const [status, sentence] of [
   [false, /Sign in to CivitAI \(the account/],
   // An older comfyui-mcp has no sign-in to send the user to.
-  ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/]
+  ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/],
+  ['other_comfyui', /Open the CivitAI tab in that ComfyUI/]
 ] as const) {
   test(`a workflow file that nobody could get names the way that works (${status})`, async ({ page, host }) => {
     const headers = { 'access-control-allow-origin': '*' }

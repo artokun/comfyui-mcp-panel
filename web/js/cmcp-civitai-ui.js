@@ -85,6 +85,18 @@ function setLikesCollection(c) {
   } catch { /* non-persistent is fine */ }
 }
 
+// ComfyUI kept the CivitAI sign-in before comfyui-mcp did. A likes collection remembered
+// here means that this browser was signed in then: a sign-out or an expiry clears it.
+// The answer to "was the user told" is remembered too, so this is said once.
+const TOLD_KEY = "comfyui-mcp.civitai.toldSignInMoved";
+function signInMoved() {
+  try {
+    if (!likesCollection() || localStorage.getItem(TOLD_KEY)) return false;
+    localStorage.setItem(TOLD_KEY, "1");
+    return true;
+  } catch { return false; }
+}
+
 /** The collection the likes feed reads from: the picked "likes collection"
  *  when set, else a one-time auto-detect persisted for next time (the web's ❤
  *  saves into a COLLECTION — reactions only hold in-app hearts, so reading
@@ -599,6 +611,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   const progress = el("div", "cmcp-cv-progress");
   const grid = el("div", "cmcp-cv-grid");
   const sentinel = el("div", "cmcp-cv-loading");
+  let movedNote = null;
   const searchOverlay = el("div", "cmcp-cv-searching");
   searchOverlay.appendChild(el("div", "cmcp-cv-spinner"));
   searchOverlay.style.display = "none";
@@ -1458,7 +1471,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   async function downloadThroughBridge(version, file, setStatus) {
     if (typeof ctx.civitaiFile !== "function") return { outcome: "unsupported" };
     setStatus(tr("civitai_ui.asking_comfyui_mcp_for_the_file",
-      "CivitAI doesn't let this browser read the file by itself — asking comfyui-mcp for it…"), "info");
+      "This browser can't read the file by itself — asking comfyui-mcp for it…"), "info");
     try {
       return { bytes: await ctx.civitaiFile(version.id, file) };
     } catch (e) {
@@ -1479,11 +1492,13 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         { card }), "warn");
     } else if (outcome === "no_token" && !cannotAsk(statusError)) { // an older comfyui-mcp has no sign-in
       say(tr("civitai_ui.this_file_needs_a_sign_in_or_token",
-        "CivitAI doesn't let this browser read the file by itself. Sign in to CivitAI (the account 👤 button) or add your CivitAI token in “{card}” (the panel's Connect menu), then try again.",
+        "This browser can't read the file by itself. Sign in to CivitAI (the account 👤 button) or add your CivitAI token in “{card}” (the panel's Connect menu), then try again.",
         { card }), "warn");
+    } else if (outcome === "no_token" && statusError.code === "other_comfyui") {
+      say(statusError.message, "warn");
     } else {
       say(tr("civitai_ui.this_file_needs_comfyui_mcp",
-        "CivitAI doesn't let this browser read the file by itself, and no comfyui-mcp that can fetch it is connected. Connect an up-to-date comfyui-mcp, then try again."), "warn");
+        "This browser can't read the file by itself, and no comfyui-mcp answered that can fetch it. Connect an up-to-date comfyui-mcp, then try again."), "warn");
     }
   }
 
@@ -2187,6 +2202,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     statusRead = source !== "remote"; // another tab only says that something changed
     if (statusRead) statusError = null;
     state.signedIn = signedIn;
+    if (signedIn) { movedNote?.remove(); movedNote = null; }
     acctBtn.style.color = signedIn ? "var(--p-primary-color,#3a7bd5)" : "";
     if (changed) {
       statusRequest++;
@@ -2214,14 +2230,26 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   async function refreshAuth() {
     const request = ++statusRequest;
     try {
-      const { signed_in: signedIn } = await client.request("status");
-      if (isOpen && request === statusRequest) setSignedIn(signedIn === true);
+      const { signed_in: signedIn, never } = await client.request("status");
+      if (!isOpen || request !== statusRequest) return;
+      // `never`: comfyui-mcp has not kept a sign-in yet.
+      if (!signedIn && never === true && signInMoved()) showMovedNote();
+      setSignedIn(signedIn === true);
     } catch (e) {
       if (!isOpen || request !== statusRequest) return;
       // A failed read is not a sign-out.
       statusError = e;
       if (tabDef().fav && state.favoritesStatus === "unknown") reload();
     }
+  }
+  function showMovedNote() {
+    movedNote = el("div", "cmcp-cv-frow");
+    movedNote.setAttribute("role", "status");
+    const signIn = el("button", "cmcp-btn", tr("civitai_ui.sign_in", "Sign in"));
+    signIn.addEventListener("click", () => void accountFlow());
+    movedNote.append(el("div", null, tr("civitai_ui.sign_in_again_now_kept_by_comfyui_mcp",
+      "Sign in to CivitAI again. The sign-in is now kept by ComfyUI-MCP.")), signIn);
+    grid.before(movedNote);
   }
   /** comfyui-mcp connected, perhaps another one than before. */
   function onBridgeConnected() {
@@ -2823,7 +2851,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
     subnavExtras: () => [subTabsWrap, favChips, filterBtn, acctBtn],
     mount(bodyEl) {
       search.value = state.query;
-      bodyEl.append(progress, grid, sentinel, searchOverlay);
+      bodyEl.append(progress, ...(movedNote ? [movedNote] : []), grid, sentinel, searchOverlay);
     },
     // The shell dispatches every keystroke here; keep the 500ms debounce + the
     // creator-token parse (applySearch reads the shared box). Enter flushes.

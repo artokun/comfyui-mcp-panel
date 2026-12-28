@@ -124,7 +124,7 @@ test("an answer that will not change is asked for once", async () => {
 test("the panel's own failures say so, and carry their code", async () => {
   await assert.rejects(reading(new CivitaiDirectError("frame")).run(), (err) => {
     assert.equal(err.code, "frame");
-    assert.match(err.message, /The panel could not start/);
+    assert.match(err.message, /did not start the loader/);
     assert.doesNotMatch(err.message, /CivitAI said/);
     return true;
   });

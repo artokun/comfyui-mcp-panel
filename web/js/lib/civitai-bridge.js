@@ -2,8 +2,8 @@
 //
 // comfyui-mcp keeps the sign-in and talks to CivitAI. The panel names an operation and
 // never an address, and it never sees a token. comfyui-mcp confirms a request at once and
-// then sends one result. An older one drops the request without a word, so no receipt
-// means that it can't do this.
+// then sends one result. An older one drops the request without a word, and a busy one is
+// late, so no receipt means only that nobody knows.
 
 import { tr } from "./i18n.js";
 
@@ -18,23 +18,26 @@ function why(code) {
   switch (code) {
     case "unsupported":
       return tr("civitai_bridge.unsupported",
-        "This comfyui-mcp is older than the panel and can't do this. Update comfyui-mcp and connect again. Browsing works without it.");
+        "comfyui-mcp did not answer this request. It may be busy, or older than this. Try again shortly, and if that doesn't help, update comfyui-mcp and connect again. Browsing works without it.");
     case "not_connected":
       return tr("civitai_bridge.not_connected",
         "Search in pictures, favorites, likes, generation data and sign-in need a connection to comfyui-mcp. Browsing works without it.");
     case "timeout":
-      return tr("civitai_bridge.timeout", "comfyui-mcp took the request but did not finish it in time.");
+      return tr("civitai_bridge.timeout",
+        "comfyui-mcp took the request but did not finish it in time. Try again.");
     case "disabled":
-      return tr("civitai_bridge.disabled", "CivitAI is switched off in comfyui-mcp.");
+      return tr("civitai_bridge.disabled",
+        "CivitAI is switched off in comfyui-mcp. To use this, turn it on again with the CIVITAI_ENABLED setting there and restart comfyui-mcp.");
     case "not_signed_in":
       return tr("civitai_bridge.not_signed_in", "This needs a CivitAI sign-in.");
     case "not_confirmed":
       return tr("civitai_bridge.not_confirmed",
-        "CivitAI did not confirm the change, so it may or may not have been made. Check on CivitAI before you repeat it.");
+        "The change was not confirmed, so it may or may not have been made. Check on CivitAI before you repeat it.");
     case "unreachable":
       return tr("civitai_bridge.unreachable", "comfyui-mcp got no answer from CivitAI. Try again shortly.");
     case "redirected":
-      return tr("civitai_bridge.redirected", "CivitAI sent comfyui-mcp to another address instead of answering.");
+      return tr("civitai_bridge.redirected",
+        "CivitAI sent comfyui-mcp to another address instead of answering. Try again later, and if it stays that way, update comfyui-mcp.");
     case "too_large":
       return tr("civitai_bridge.too_large", "CivitAI's answer was larger than 16 MB, so comfyui-mcp did not pass it on.");
     case "wrong_address":
@@ -44,8 +47,15 @@ function why(code) {
       return tr("civitai_bridge.signin_failed", "CivitAI declined the sign-in, or it could not be finished. Start again.");
     case "no_callback":
       return tr("civitai_bridge.no_callback", "comfyui-mcp could not open a 127.0.0.1 port for the way back from CivitAI. Try again.");
+    case "replaced":
+      return tr("civitai_bridge.replaced",
+        "Another window started a CivitAI sign-in, which ended this one. Finish it there, or start again here.");
+    case "other_comfyui":
+      return tr("civitai_bridge.other_comfyui",
+        "This comfyui-mcp works with another ComfyUI, so its CivitAI sign-in can't be used from this page. Open the CivitAI tab in that ComfyUI, or connect comfyui-mcp to this one. Browsing works without it.");
     case "storage":
-      return tr("civitai_bridge.storage", "comfyui-mcp could not read, save or remove the CivitAI sign-in on its computer.");
+      return tr("civitai_bridge.storage",
+        "comfyui-mcp could not use the folder ~/.comfyui-mcp on its computer, where it keeps the CivitAI sign-in. It must be a folder that only your user can write to. The log of comfyui-mcp says what is wrong. Correct that and try again.");
     default:
       return tr("civitai_bridge.bad_request", "comfyui-mcp did not accept the request. Update comfyui-mcp and the panel.");
   }
@@ -60,10 +70,10 @@ export class CivitaiBridgeError extends Error {
   }
 }
 
-/** Whether comfyui-mcp can't be asked at all: none is connected, it is too old, or
- *  CivitAI is switched off in it. */
+/** Whether comfyui-mcp can't be asked at all: none is connected, it doesn't answer,
+ *  CivitAI is switched off in it, or it works with another ComfyUI. */
 export function cannotAsk(error) {
-  return ["not_connected", "unsupported", "disabled"].includes(error?.code);
+  return ["not_connected", "unsupported", "disabled", "other_comfyui"].includes(error?.code);
 }
 
 /**
@@ -76,11 +86,12 @@ export function requestCivitai({
 }) {
   return new Promise((resolve, reject) => {
     let taken = false;
+    let sent = false;
     const fail = (code) => {
       pending.delete(cid);
       clearTimer(entry.timer);
-      // A change that was handed over may have been made.
-      reject(new CivitaiBridgeError(taken && WRITES.has(fields.call) ? "not_confirmed" : code));
+      // A change that was sent may have been made, also without a receipt.
+      reject(new CivitaiBridgeError(sent && WRITES.has(fields.call) ? "not_confirmed" : code));
     };
     const entry = {
       timer: setTimer(() => fail("unsupported"), ackMs),
@@ -99,6 +110,7 @@ export function requestCivitai({
     pending.set(cid, entry);
     try {
       send({ ...fields, type: "civitai_request", tab_id: tabId, cid, op });
+      sent = true;
     } catch {
       fail("not_connected");
     }

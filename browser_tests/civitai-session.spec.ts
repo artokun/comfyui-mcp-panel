@@ -405,7 +405,7 @@ test('with an older comfyui-mcp the account sheet says so and offers no sign-in'
   await expect.poll(() => asked.some(url => url.startsWith('https://civitai.red/api/v1/'))).toBe(true)
   await page.waitForTimeout(6_000) // the panel waits 5 s for a receipt, once
   await page.getByTitle('CivitAI account', { exact: true }).first().evaluate(click)
-  await expect(page.getByText(/Update comfyui-mcp and connect again/)).toBeVisible({ timeout: 2_000 })
+  await expect(page.getByText(/update comfyui-mcp and connect again/)).toBeVisible({ timeout: 2_000 })
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0)
 })
