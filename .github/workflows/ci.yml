@@ -110,17 +110,12 @@ jobs:
           python -m py_compile py/model_download.py
           python browser_tests/unit/test_model_download_route.py
 
-      # The CivitAI proxy's guards: the /api host + browser-header allow-lists
-      # (no browser-supplied credential reaches upstream), the /media URL shape,
-      # and the /download redirect SSRF guard. Same aiohttp-only harness.
-      - name: CivitAI proxy route tests (aiohttp)
+      # Which addresses a model download may connect to, what the training routes
+      # serve, and what counts as a picture. Same aiohttp-only harness.
+      - name: Public address, training route and file type tests (aiohttp)
         run: |
           python -m pip install --quiet aiohttp
-          python browser_tests/unit/test_civitai_proxy.py
-          python browser_tests/unit/test_civitai_oauth.py
-          python browser_tests/unit/test_civitai_api_route.py
-          python browser_tests/unit/test_civitai_download_route.py
-          python browser_tests/unit/test_civitai_media_route.py
+          python browser_tests/unit/test_public_address.py
           python browser_tests/unit/test_training_routes.py
           python browser_tests/unit/test_media_bytes.py
 
@@ -288,7 +283,6 @@ jobs:
       #   web/js/lib/restart-tab-identity.js   WebSocket .send() and LiteGraph .connect()
       #   web/changelog.json                   two old release notes
       #   __init__.py, py/apps_routes.py, py/model_download.py   environment reads and requests
-      #   py/civitai_proxy.py                  requests to CivitAI
       #   py/media_routes.py, py/training_routes.py   environment reads
       # Any other file, call or number fails the build. Don't reword code to avoid a match:
       # the registry bans disguised code.

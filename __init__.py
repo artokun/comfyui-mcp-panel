@@ -1393,21 +1393,6 @@ def _register_routes():
     except Exception as _e:  # pragma: no cover - support older hosts
         _log("MiniMax H3 attention guard unavailable: {}".format(_e))
 
-    # Same-origin CivitAI proxy for the browser CivitAI modal (bot-gate headers +
-    # OAuth live server-side; the browser never sees CivitAI tokens).
-    try:
-        from .py import civitai_proxy
-
-        civitai_proxy.register(
-            routes,
-            web,
-            app=getattr(PromptServer.instance, "app", None),
-            cross_origin_denial=_cross_origin_denial,
-            private_denial=_private_denial,
-        )
-    except Exception as _e:  # pragma: no cover - never block panel load
-        _log("civitai proxy not registered: {}".format(_e))
-
     # Training-wizard helpers: image-ref → absolute-path resolution for dataset
     # staging, and serving training-sample images from under the training root.
     try:

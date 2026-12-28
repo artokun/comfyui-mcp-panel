@@ -17,11 +17,6 @@ IMAGE_NAMES = "PNG, JPEG, WebP, GIF or AVIF"
 _AVIF_BRANDS = {b"avif", b"avis"}
 # Generic image brands. The list of compatible brands says whether it is AVIF.
 _GENERIC_IMAGE_BRANDS = {b"mif1", b"msf1", b"miaf"}
-_MP4_BRANDS = {
-    b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"iso7", b"iso8", b"iso9",
-    b"mp41", b"mp42", b"avc1", b"hvc1", b"hev1", b"av01", b"M4V ", b"M4VH", b"M4VP",
-    b"MSNV", b"dash", b"cmfc", b"3gp4", b"3gp5", b"3gp6", b"qt  ",
-}
 
 
 def _brand(head):
@@ -50,20 +45,3 @@ def image_type(head):
     if _is_avif(head):
         return "image/avif"
     return None
-
-
-def video_type(head):
-    """``video/mp4`` or ``video/webm`` when these first bytes are one, or None."""
-    if _brand(head) in _MP4_BRANDS:
-        return "video/mp4"
-    # Matroska and WebM share a signature; the document type tells them apart.
-    if head.startswith(b"\x1a\x45\xdf\xa3") and b"webm" in head[:64]:
-        return "video/webm"
-    return None
-
-
-def is_workflow_file(head):
-    """Whether these first bytes begin a zip archive or a JSON document."""
-    if head.startswith(b"PK\x03\x04"):
-        return True
-    return head.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")[:1] in (b"{", b"[")
