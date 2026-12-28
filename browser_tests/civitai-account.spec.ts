@@ -5,7 +5,7 @@
  *   PLAYWRIGHT_BASE_URL=http://127.0.0.1:9 npx playwright test civitai-account
  */
 import type { Page } from '@playwright/test'
-import { PIXEL, stubPublicCivitai } from './fixtures/civitai'
+import { PIXEL, stubPublicCivitai, watchCivitaiHeaders } from './fixtures/civitai'
 import { expect, test } from './fixtures/modulePage'
 
 /** Opens the tab. `status` is what the account read says: a code, or signed in or not. */
@@ -102,3 +102,21 @@ for (const [status, sentence] of [
     await expect(page.getByText(sentence).first()).toBeVisible()
   })
 }
+
+test('no request of the tab names the page it came from', async ({ page, context, host }) => {
+  const naming = watchCivitaiHeaders(context, () => page.url())
+  const asked = await open(page, host, false)
+  const media = 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/00000000-0000-4000-8000-000000000000/width=450/x.jpeg'
+  const headers = { 'access-control-allow-origin': '*' }
+  await page.route(/civitai\.red\/api\/v1\/models\?/, (route) => {
+    asked.push(route.request().url())
+    return route.fulfill({ headers, json: { items: [{ id: 7, name: 'A LoRA', type: 'LORA', modelVersions: [{ id: 9, name: 'v1', files: [], images: [{ url: media, type: 'image', nsfwLevel: 1 }] }] }], metadata: {} } })
+  })
+  for (const tab of ['Images', 'Videos', 'LoRAs', 'Workflows']) {
+    const before = asked.length
+    await page.locator('.cmcp-cv-tab').filter({ hasText: tab }).click()
+    if (tab !== 'Images') await expect.poll(() => asked.length).toBeGreaterThan(before)
+  }
+  await expect.poll(() => asked.some((url) => url.startsWith('https://image.civitai.com/'))).toBe(true)
+  expect(naming).toEqual([])
+})
