@@ -84,7 +84,7 @@ By the browser, besides links that the user opens:
 |---|---|
 | The agent's address | The chat, and the CivitAI sign-in and everything in the CivitAI view that needs it. This computer by default, or what the user or the signed address names. |
 | The agent's own computer | API keys that the user types. They go only to a loopback address or to the host of the connected agent. |
-| CivitAI (`civitai.com`, `civitai.red` and their subdomains) | Public pictures and data for the CivitAI view, asked for by the browser itself and without the user's sign-in. |
+| CivitAI (`civitai.com`, `civitai.red` and their subdomains, and its storage on Cloudflare R2) | Public pictures and data for the CivitAI view, asked for by the browser itself and without the user's sign-in. |
 | `api.comfy.org` | The newest version of this package, for the update note. |
 | `cmcp-apps-registry.artokun.workers.dev` | The community app gallery: when the user opens it, runs or stars an app from it, or publishes one. Publishing sends the app, its workflow, its picture and a chosen name. |
 | Ports 8247 and 5173 on this or ComfyUI's computer, or an address the user types | The user's own Calliope program, when they use it. |
