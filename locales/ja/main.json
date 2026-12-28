@@ -336,7 +336,7 @@
     "model_servers": {
       "add": "Ollama サーバーを追加",
       "address": "Ollama サーバーのアドレス",
-      "address_example": "gpu-box または 192.168.1.20",
+      "address_example": "gpu-box、192.168.1.20",
       "agents_computer": "エージェントのコンピューター",
       "bad_address": "アドレスではありません。gpu-box や 192.168.1.20:11434 のように入力してください。",
       "cloud": "Ollama のサーバーで動作します",

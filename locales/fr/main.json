@@ -354,7 +354,7 @@
     "model_servers": {
       "add": "Ajouter un serveur Ollama",
       "address": "Adresse du serveur Ollama",
-      "address_example": "gpu-box ou 192.168.1.20",
+      "address_example": "gpu-box, 192.168.1.20",
       "agents_computer": "L'ordinateur de l'agent",
       "bad_address": "Ce n'est pas une adresse. Saisissez par exemple gpu-box ou 192.168.1.20:11434.",
       "cloud": "S'exécute sur les serveurs d'Ollama",
@@ -377,7 +377,7 @@
       "old_bridge": "Mettez à jour comfyui-mcp pour ajouter un serveur ici. En attendant, indiquez son adresse dans les paramètres de ComfyUI.",
       "remove": "Retirer {server}",
       "rescan": "Relancer la recherche sur {server}",
-      "scan": "Rechercher",
+      "scan": "Chercher",
       "scanning": "Recherche de modèles…",
       "this_computer": "Cet ordinateur",
       "unreachable": "Impossible de joindre {server}. Vérifiez qu'Ollama y est lancé et qu'il accepte les autres ordinateurs.",
