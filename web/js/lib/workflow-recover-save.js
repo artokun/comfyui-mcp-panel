@@ -34,11 +34,15 @@ const WHY = {
   unreachable: "comfyui-mcp was asked to save it instead, and didn't reach ComfyUI either.",
 };
 const KEEP = " To keep a copy now, use ComfyUI's menu: File > Export.";
+// Only a page's hello moves comfyui-mcp back to it, and a reload sends one.
+const RELOAD =
+  " Then reload the ComfyUI page, which connects comfyui-mcp to this ComfyUI again. " +
+  "Export first, because a reload can lose unsaved changes.";
 
 /** Why comfyui-mcp couldn't save, as a sentence for the person. */
 export class RecoverSaveError extends Error {
   constructor(code) {
-    super((WHY[code] ?? "comfyui-mcp was asked to save it instead, but couldn't.") + KEEP);
+    super((WHY[code] ?? "comfyui-mcp was asked to save it instead, but couldn't.") + KEEP + (code === "other_comfyui" ? RELOAD : ""));
     this.name = "RecoverSaveError";
     this.code = code;
   }

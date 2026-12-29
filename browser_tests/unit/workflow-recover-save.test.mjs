@@ -77,6 +77,13 @@ test("every reason has its own sentence", () => {
   assert.match(new RecoverSaveError("not_connected").message, /needs a working connection to comfyui-mcp, and there wasn't one/);
 });
 
+test("says to reload the page after exporting, only when comfyui-mcp is on another ComfyUI", () => {
+  assert.match(new RecoverSaveError("other_comfyui").message, /File > Export\. Then reload the ComfyUI page/);
+  for (const name of ["changed", "refused", "timeout", "not_connected"]) {
+    assert.doesNotMatch(new RecoverSaveError(name).message, /reload/);
+  }
+});
+
 test("other frames are left to the next reader", () => {
   assert.equal(routeRecoverSaveFrame(new Map(), { type: "tool_result", cid: "c" }), false);
   assert.equal(routeRecoverSaveFrame(new Map(), { type: "workflow_recover_save_ack" }), false);
