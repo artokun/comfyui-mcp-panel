@@ -28,6 +28,7 @@ const ADD_CSS = `
 .cmcp-server .cmcp-server-head .cmcp-search { min-height: 0; height: 1.75rem; margin: 0; }
 .cmcp-server.down .cmcp-pop-section { opacity: 0.6; }
 .cmcp-server .cmcp-modelrow { position: static; grid-template-columns: minmax(0, 1fr) auto; }
+.cmcp-server .cmcp-modelrow .cmcp-provtag { display: none; }
 .cmcp-server-note { margin: 0; padding: 0 0.5rem 0.5rem; font-size: var(--cmcp-label); line-height: 1.45; color: var(--cmcp-muted); overflow-wrap: anywhere; }
 .cmcp-server-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; padding: 0 0.5rem 0.25rem; }
 .cmcp-server-ask .cmcp-server-note { flex: 1 1 8rem; padding: 0.25rem 0; }
