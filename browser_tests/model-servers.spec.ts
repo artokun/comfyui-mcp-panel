@@ -260,6 +260,26 @@ test('searching "llama" finds the models, not everything from Ollama', async ({ 
   await expect(names).toHaveText(['qwen3:8b', /^qwen2\.5-coder/])
 })
 
+test('the highlighted model and a new server are never behind the tabs or the Add row', async ({ page, panel }) => {
+  await remember(page)
+  await open(page, panel)
+  await expect(row(page, BOX, 'qwen3:8b')).toBeVisible()
+  // A low picker, so that the list is longer than it.
+  await page.addStyleTag({ content: '.cmcp-model-pop { max-height: 15rem !important }' })
+  const hidden = () => page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(`.cmcp-model-pop ${selector}`)!.getBoundingClientRect()
+    const active = box('.cmcp-modelrow.active')
+    return Math.max(0, box('.cmcp-model-nav').bottom - active.top, active.bottom - box('.cmcp-server-add').top)
+  })
+  const rows = await page.locator('.cmcp-model-pop .cmcp-modelrow').count()
+  expect(rows).toBeGreaterThan(3)
+  for (const key of ['ArrowDown', 'ArrowUp'])
+    for (let i = 0; i < rows; i++) {
+      await search(page).press(key)
+      expect(await hidden()).toBeLessThan(1)
+    }
+})
+
 test('an older agent explains itself only to someone who uses Ollama', async ({ page, panel }) => {
   agent.old = true
   agent.backend = 'openrouter'

@@ -311,7 +311,7 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-hist-clear:disabled { color: var(--cmcp-muted); cursor: not-allowed; }
 
 /* Model, provider and reasoning effort */
-.cmcp-model-pop { bottom: calc(var(--cmcp-hit) + 0.75rem); max-height: min(32rem, 100cqh - 6rem); padding: 0.375rem; }
+.cmcp-model-pop { bottom: calc(var(--cmcp-hit) + 0.75rem); max-height: min(32rem, 100cqh - 6rem); padding: 0.375rem; scroll-padding-block: 2.75rem 3rem; }
 .cmcp-model-nav:not([hidden]) {
   display: flex; gap: 0.25rem; position: sticky; top: -0.375rem; z-index: 1;
   padding-block: 0.375rem; background: var(--cmcp-surface);

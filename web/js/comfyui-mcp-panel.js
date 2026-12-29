@@ -3584,7 +3584,7 @@ async function cmcpSecretsRequest(init) {
 let cmcpCloseCredentials = null; // while the card is open
 /** `server`: the server for local models whose key is wanted; its field gets the cursor, and
  *  the card closes once the server accepts the key. `nameOf` is what the person calls one. */
-function cmcpOpenCredentialsFrame(client, { server, nameOf = serverName, onClose } = {}) {
+function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName, onClose } = {}) {
   if (!cmcpConsoleUrl || !cmcpConsoleToken) {
     alert(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
     return;
@@ -3715,7 +3715,9 @@ function cmcpOpenCredentialsFrame(client, { server, nameOf = serverName, onClose
       list.innerHTML = "";
       for (const s of (d.slots || [])) {
         const el = list.appendChild(row(s));
-        if (!server || !s.id.startsWith("ollama:") || serverKey(s.id.slice(7)) !== serverKey(server)) continue;
+        if (!s.id.startsWith("ollama:")) continue;
+        if (server ? serverKey(s.id.slice(7)) !== serverKey(server) : !servers) continue;
+        servers = false; // the first one only
         requestAnimationFrame(() => {
           el.scrollIntoView({ block: "center" });
           el.querySelector("[data-input]").focus({ preventScroll: true });
@@ -8266,7 +8268,7 @@ function panelSettingsList() {
         btn.className = "p-button p-component p-button-secondary p-button-sm";
         btn.textContent = tr("panel.api_keys", "API Keys");
         btn.addEventListener("click", () => {
-          if (panelHooks.openKeys) panelHooks.openKeys();
+          if (panelHooks.openKeys) panelHooks.openKeys("", { servers: true });
           else alert(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
         });
         return btn;
@@ -37030,8 +37032,10 @@ function buildPanel() {
       const held = modelNavRows[modelActiveIdx];
       renderModelResults();
       const at = modelNavRows.findIndex((row) => row.id === held?.id && row.provider === held.provider && row.server === held.server);
-      if (at < 0 || at === modelActiveIdx) return;
-      modelActiveIdx = at;
+      // Its server is gone or down: back to the model in use.
+      const next = at < 0 ? Math.max(0, modelNavRows.findIndex(isModelRowSelected)) : at;
+      if (next === modelActiveIdx) return;
+      modelActiveIdx = next;
       renderModelWindow();
     },
     found: (m) => {
@@ -37075,10 +37079,11 @@ function buildPanel() {
     refreshModelChip();
     if (id) appendSystem(tr("model_servers.model_on", "Model → {model} on {server}.", { model: id, server: modelServers.nameIn(server) }));
   }
-  /** API Keys. With a server: at the entry for its key. */
-  function openKeys(server) {
+  /** API Keys. With a server: at the entry for its key. `servers`: at the first of them. */
+  function openKeys(server, { servers = false } = {}) {
     cmcpOpenCredentialsFrame(client, {
       server,
+      servers,
       nameOf: modelServers.nameOf,
       onClose: () => {
         if (!modelPop.hidden) modelSearchInput.focus({ preventScroll: true });
@@ -37885,6 +37890,7 @@ function buildPanel() {
       modelServers.closeField();
       showModel(true);
       buildModelPop();
+      modelPop.scrollTop = 0;
       // Start at the model in use, so that Enter alone changes nothing.
       modelActiveIdx = Math.max(0, modelNavRows.findIndex(isModelRowSelected));
       renderModelWindow();
