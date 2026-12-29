@@ -7,13 +7,13 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
-- **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
+- **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. If the server answers at another port, or without https, the list says where before you pick a model. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
 - The models are listed by server, with a model that is already loaded first. A server can be renamed, scanned again, or removed, with **Undo**. One that is off stays in the list and comes back by itself.
-- If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. The key is never saved in ComfyUI's settings or in the browser.
+- If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. It works with an agent on another computer as well. The key is never saved in ComfyUI's settings or in the browser. An address with a user name and password in it isn't accepted.
 
 ### Changed
 - Recently used Ollama models come back with their server, and the line about a changed model names it.
-- Searching the model picker for "llama" finds models with that name instead of everything from Ollama. The names of providers and servers now match from the start of a word.
+- Searching the model picker for "llama" finds models with that name instead of everything from Ollama. Searching for models of other providers works as before.
 - Long model names in the picker show their end, such as `q4_K_M`, as well as their start.
 
 ### Fixed

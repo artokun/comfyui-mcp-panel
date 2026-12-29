@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createModelServerStore, hasLogin, looksLikeAddress, MODEL_SERVERS_KEY, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "../../web/js/lib/model-servers.js";
+import { createModelServerStore, foundElsewhere, hasLogin, looksLikeAddress, MODEL_SERVERS_KEY, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "../../web/js/lib/model-servers.js";
 
 const PANEL = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
 
@@ -102,14 +102,15 @@ test("the list stays in this browser: ComfyUI's settings never carry it", () => 
 test("an address is confirmed when a model on it is picked, not when it is scanned", () => {
   const body = (name) => PANEL.slice(PANEL.indexOf(`function ${name}(`), PANEL.indexOf("\n  }\n", PANEL.indexOf(`function ${name}(`)));
   assert.match(body("useOllamaServer"), /confirmedAddresses\.confirm\("ollama", address\)/);
-  assert.doesNotMatch(body("scanOllama"), /confirm/);
+  assert.match(PANEL, /const scanOllama = \(address\) => askBridge\(/);
+  assert.doesNotMatch(body("askBridge"), /confirm/);
 });
 
 test("the picker has no field for a key: API Keys is the only place", () => {
-  assert.match(PANEL, /type: "scan_model_server", cid, address \} *\)/);
+  assert.match(PANEL, /askBridge\(\{ type: "scan_model_server", address \}, /);
   const ui = readFileSync(new URL("../../web/js/cmcp-model-servers-ui.js", import.meta.url), "utf8");
   assert.doesNotMatch(ui, /type = "password"/);
-  assert.match(ui, /deps\.openKeys\(result\.address\)/);
+  assert.match(ui, /deps\.openKeys\(result\.address, /);
 });
 
 test("a user name or a password is seen in every form that can be pasted", () => {
@@ -122,4 +123,41 @@ test("a user name or a password is seen in every form that can be pasted", () =>
     "curl http://me:made-up@gpu-box:11434/api/tags",
   ]) assert.ok(hasLogin(text), text);
   for (const text of ["gpu-box", "http://gpu-box:11434/team/@me", "curl http://gpu-box:11434/api/chat -d @body.json", ""]) assert.ok(!hasLogin(text), text);
+});
+
+test("a password with a slash in it is seen too", () => {
+  for (const text of ["http://me:made/up@gpu-box", "OLLAMA_HOST=me:made/up@gpu-box:11434"]) assert.ok(hasLogin(text), text);
+  for (const text of ["http://gpu-box:11434/team/@me", "gpu-box:11434/team/@me", "https://gpu-box/@me"]) assert.ok(!hasLogin(text), text);
+});
+
+test("a server that answers at another scheme or port than the one that was typed", () => {
+  const at = "http://gpu-box:11434";
+  for (const typed of ["https://gpu-box", "https://gpu-box:11434", "gpu-box:8080", 'export OLLAMA_HOST="http://GPU-box:8080"']) assert.ok(foundElsewhere(typed, at), typed);
+  for (const typed of ["gpu-box", "http://gpu-box", "gpu-box:11434", "OLLAMA_HOST=http://gpu-box:11434/", "curl http://gpu-box:11434/api/tags", ""]) assert.ok(!foundElsewhere(typed, at), typed);
+  assert.ok(!foundElsewhere("https://models.example/v1", "https://models.example/v1"));
+  assert.ok(!foundElsewhere("https://models.example:443", "https://models.example/v1"));
+  assert.ok(!foundElsewhere("[fd00::5]:11434", "http://[fd00::5]:11434"));
+});
+
+test("searching by the name of a provider is as before, except for Ollama", () => {
+  const start = PANEL.indexOf("  function filterModels(");
+  const filterModels = new Function("connectedBackend", "selectedBackend", `${PANEL.slice(start, PANEL.indexOf("\n  }\n", start) + 5)}; return filterModels;`)("claude", "claude");
+  const all = [
+    { id: "gpt-5", label: "GPT-5", provider: "openrouter", providerLabel: "OpenRouter" },
+    { id: "qwen3:8b", label: "qwen3:8b", provider: "ollama", providerLabel: "Ollama", serverName: "gpu-box" },
+    { id: "llama3.2:3b", label: "llama3.2:3b", provider: "ollama", providerLabel: "Ollama", serverName: "gpu-box" },
+  ];
+  const found = (q) => filterModels(all, q).map((m) => m.id);
+  assert.deepEqual(found("router"), ["gpt-5"]); // from the middle of the name
+  assert.deepEqual(found("llama"), ["llama3.2:3b"]);
+  assert.deepEqual(found("ollama").sort(), ["llama3.2:3b", "qwen3:8b"]);
+  assert.deepEqual(found("gpu qwen"), ["qwen3:8b"]);
+});
+
+test("every frame about servers and their keys waits for a trusted connection", () => {
+  assert.match(PANEL, /\|\| \/model_server\/\.test\(frame\?\.type\)\) && bridgeSecretRefused\(url\)/);
+  for (const type of ["scan_model_server", "cancel_model_server_scan", "want_model_server_key", "save_model_server_key", "forget_model_server", "restore_model_server"]) {
+    assert.ok(PANEL.includes(`type: "${type}"`), type);
+    assert.match(type, /model_server/);
+  }
 });

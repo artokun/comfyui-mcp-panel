@@ -14,7 +14,7 @@ const HERE = 'http://127.0.0.1:11434'
 const CONSOLE = 'http://127.0.0.1:9301'
 
 type Frame = { type: string; [key: string]: any }
-interface Agent { backend: string; old: boolean; fixed: boolean; silent: boolean; at: string; key: string; asked: boolean; frames: Frame[]; down: Set<string>; push: (frame: unknown) => void }
+interface Agent { backend: string; old: boolean; fixed: boolean; silent: boolean; at: string; key: string; asked: boolean; console: boolean; held: boolean; frames: Frame[]; down: Set<string>; push: (frame: unknown) => void }
 let agent: Agent
 
 const model = (id: string, more = {}) => ({ id, size: 2e9, params: '3.2B', tools: true, ...more })
@@ -26,27 +26,34 @@ function scan(frame: Frame) {
     return { status: 'found', address: BOX, api: 'ollama', models: [model('llama3.2:3b'), model('qwen3:8b'), model('qwen2.5-coder:32b-instruct-q4_K_M', { loaded: true })] }
   }
   if (typed.includes('locked.test')) {
-    agent.asked = true
     if (agent.key === KEY) return { status: 'found', address: LOCKED, api: 'openai', keySent: true, models: [{ id: 'team-model' }] }
     return { status: 'needs_key', address: LOCKED, api: 'openai', keySent: !!agent.key, models: [] }
   }
+  // Without https, and at Ollama's port.
+  if (typed.includes('plain-box')) return { status: 'found', address: 'http://plain-box:11434', api: 'ollama', models: [model('qwen3:8b')] }
   return { status: 'bad_address', address: typed, api: 'ollama', models: [] }
+}
+
+const LOCKED_ID = 'ollama:https://locked.test'
+const keyState = () => (agent.key ? (agent.key === KEY ? 'accepted' : 'refused') : 'missing')
+const keyEntry = () => ({ id: LOCKED_ID, label: 'Ollama · locked.test', set: !!agent.key, masked: agent.key ? '••••' : '', state: keyState() })
+const saveKey = (value: string) => {
+  agent.key = value
+  return { ok: true, masked: '••••', state: keyState() }
 }
 
 test.beforeEach(async ({ page, context, panel: _ }) => {
   await routeWorktreeSource(context)
-  agent = { backend: 'ollama', old: false, fixed: false, silent: false, at: HERE, key: '', asked: false, frames: [], down: new Set(), push: () => {} }
+  agent = { backend: 'ollama', old: false, fixed: false, silent: false, at: HERE, key: '', asked: false, console: true, held: true, frames: [], down: new Set(), push: () => {} }
   await page.route(`${CONSOLE}/api/secrets**`, async (route) => {
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
-    const id = 'ollama:https://locked.test'
-    const state = () => (agent.key ? (agent.key === KEY ? 'accepted' : 'refused') : 'missing')
+    if (!agent.console) return void route.abort()
     if (route.request().method() === 'OPTIONS') return void route.fulfill({ status: 204, headers })
     if (route.request().method() === 'POST') {
-      agent.key = route.request().postDataJSON().value
-      await route.fulfill({ headers, json: { ok: true, slot: id, masked: '••••', state: state() } })
+      await route.fulfill({ headers, json: { slot: LOCKED_ID, ...saveKey(route.request().postDataJSON().value) } })
       return void agent.push({ type: 'model_server_key', address: 'https://locked.test' })
     }
-    const slots = [{ id: 'civitai', label: 'CivitAI', set: false }, ...(agent.asked ? [{ id, label: 'Ollama · locked.test', set: !!agent.key, masked: agent.key ? '••••' : '', state: state() }] : [])]
+    const slots = [{ id: 'civitai', label: 'CivitAI', set: false }, ...(agent.asked ? [keyEntry()] : [])]
     await route.fulfill({ headers, json: { ok: true, slots } })
   })
   await page.routeWebSocket(/:(919\d|9180|9300)\b/, (ws) => {
@@ -66,6 +73,15 @@ test.beforeEach(async ({ page, context, panel: _ }) => {
         send({ type: 'models', models: [{ value: 'small:1b', displayName: 'small:1b' }], current: 'small:1b', backend: agent.backend })
       }
       if (frame.type === 'scan_model_server' && !agent.old && !agent.silent) send({ type: 'model_server_scan', cid: frame.cid, ...scan(frame) })
+      if (frame.type === 'want_model_server_key') {
+        agent.asked = true
+        send({ type: 'model_server_key_entry', cid: frame.cid, entry: keyEntry() })
+      }
+      if (frame.type === 'save_model_server_key') {
+        send({ type: 'model_server_key_entry', cid: frame.cid, ...saveKey(frame.value) })
+        send({ type: 'model_server_key', address: 'https://locked.test' })
+      }
+      if (frame.type === 'send_held') send({ type: 'held_sent', cid: frame.cid, sent: agent.held })
       if (frame.type === 'set_config' && frame.ollama?.base_url !== undefined && frame.ollama.base_url !== agent.at) {
         agent.at = frame.ollama.base_url || HERE
         backends()
@@ -157,7 +173,8 @@ test('pasting into the address field starts the scan, and Escape goes back one s
   agent.silent = true
   await paste(page, 'gpu-box')
   await expect(page.locator('.cmcp-server-add')).toContainText('Looking for models')
-  await page.keyboard.press('Escape') // the scan
+  await page.keyboard.press('Escape') // the scan, and the agent stops asking too
+  await expect.poll(() => sent('cancel_model_server_scan').map((frame) => frame.cid)).toEqual([sent('scan_model_server').at(-1)!.cid])
   await expect(page.locator('.cmcp-server-add')).not.toContainText('Looking for models')
   await expect(address(page)).toHaveValue('gpu-box')
   await page.keyboard.press('Escape') // the field
@@ -192,11 +209,16 @@ test('a key goes in under API Keys, and the models appear by themselves', async 
   expect(JSON.stringify(agent.frames)).not.toContain(KEY)
 })
 
+const needsKey = (held: boolean) => ({ type: 'say', text: '⚠️ locked.test asks for a key. Add it under API Keys.', needs_key: { address: LOCKED, refused: false, held } })
+const enterKey = async (page: Page) => {
+  await credentials(page).getByLabel('Ollama · locked.test').fill(KEY)
+  await page.keyboard.press('Enter')
+}
+
 test('an answer that fails on a key has the button too, and then sends the message again', async ({ page, panel }) => {
   await open(page, panel)
   await page.keyboard.press('Escape')
-  agent.asked = true
-  const ask = { type: 'say', text: '⚠️ locked.test asks for a key. Add it under API Keys.', needs_key: { address: LOCKED, refused: false, held: true } }
+  const ask = needsKey(true)
   agent.push(ask)
   agent.push(ask)
   await expect(panel.root.getByText('asks for a key')).toHaveCount(1)
@@ -210,9 +232,18 @@ test('an answer that fails on a key has the button too, and then sends the messa
 
 test('a user name and password in the address are never sent', async ({ page, panel }) => {
   await open(page, panel)
-  for (const pasted of ['https://me:made-up@gpu-box', 'export OLLAMA_HOST="http://me:made-up@gpu-box:11434"']) {
+  for (const pasted of [
+    'https://me:made-up@gpu-box',
+    'me:made-up@gpu-box',
+    'OLLAMA_HOST=http://me:made-up@gpu-box',
+    'export OLLAMA_HOST="http://me:made-up@gpu-box:11434"',
+    "'http://me:made-up@gpu-box'",
+    '(http://me:made-up@gpu-box)',
+    '[http://me:made-up@gpu-box]',
+    'curl http://me:made/up@gpu-box:11434/api/tags',
+  ]) {
     await scanFor(page, pasted)
-    await expect(page.locator('.cmcp-server-add')).toContainText('Leave the user name and password out')
+    await expect(page.locator('.cmcp-server-add')).toContainText('If the server asks for a key, you can add it under API Keys')
     await page.keyboard.press('Escape')
   }
   expect(JSON.stringify(agent.frames)).not.toContain('made-up')
@@ -237,6 +268,7 @@ test('a server gets a name of its own, and Undo brings a removed one back', asyn
   await expect(group(page, BOX)).toContainText('Ollama · Studio')
   await row(page, BOX, 'qwen3:8b').click()
   await expect(panel.root).toContainText(/Model → qwen3:8b on .?Studio.?\./)
+  await expect.poll(() => sent('set_config').map((frame) => frame.ollama?.label).filter(Boolean)).toEqual(['Studio']) // for the agent's own sentences
 
   await openPicker(page)
   await group(page, BOX).getByRole('button', { name: 'Remove Studio' }).click()
@@ -327,4 +359,112 @@ test('an older agent gets no recent model from an address that is not confirmed'
   await expect(page.locator('.cmcp-confirmation', { hasText: BOX })).toBeVisible()
   await expect(page.locator('.cmcp-modelrow', { hasText: 'small:1b' }).first()).toBeVisible()
   await expect(page.locator('.cmcp-modelrow', { hasText: 'qwen3:8b' })).toHaveCount(0)
+})
+
+test('a server that answers elsewhere shows where, and that address is used', async ({ page, panel }) => {
+  await open(page, panel)
+  await scanFor(page, 'https://plain-box')
+  const plain = group(page, 'http://plain-box:11434')
+  await expect(plain).toContainText(/Found at .?http:\/\/plain-box:11434.? instead\./)
+  await row(page, 'http://plain-box:11434', 'qwen3:8b').click()
+  await expect.poll(chosen).toMatchObject({ base_url: 'http://plain-box:11434', address_confirmed: true })
+  expect(await page.evaluate(() => localStorage.getItem('comfyui-mcp.panel.confirmedAddresses'))).toContain('http://plain-box:11434')
+  await openPicker(page)
+  await expect(plain).toBeVisible()
+  await expect(plain).not.toContainText('Found at')
+})
+
+test('a name without a port shows the whole address once', async ({ page, panel }) => {
+  await open(page, panel)
+  await scanFor(page, 'gpu-box')
+  await expect(group(page, BOX).locator('.cmcp-server-note')).toHaveText(/^.?http:\/\/gpu-box:11434.?$/)
+})
+
+test('a scan makes no entry under API Keys, the button does', async ({ page, panel }) => {
+  await open(page, panel)
+  await scanFor(page, 'https://locked.test')
+  const button = group(page, 'https://locked.test').getByRole('button', { name: 'Add key' })
+  await expect(button).toBeVisible()
+  expect(sent('want_model_server_key')).toEqual([])
+  await button.click()
+  await expect(credentials(page).getByLabel('Ollama · locked.test')).toBeFocused()
+  expect(sent('want_model_server_key')).toMatchObject([{ address: LOCKED, refused: false }])
+})
+
+test('a key goes over the paired connection when the console is out of reach', async ({ page, panel }) => {
+  agent.console = false
+  await open(page, panel)
+  await scanFor(page, 'https://locked.test')
+  await group(page, 'https://locked.test').getByRole('button', { name: 'Add key' }).click()
+  const key = credentials(page).getByLabel('Ollama · locked.test')
+  await expect(key).toBeFocused()
+  await expect(credentials(page).locator('[data-err]')).toBeHidden()
+  await key.fill('wrong')
+  await key.press('Enter')
+  await expect(credentials(page)).toContainText('wrong key')
+  await enterKey(page)
+  await expect(credentials(page)).toHaveCount(0)
+  await expect(row(page, 'https://locked.test', 'team-model')).toBeVisible()
+  expect(sent('save_model_server_key').map((frame) => frame.value)).toEqual(['wrong', KEY])
+})
+
+test('Send again sends the attachments too, and still works after a reload', async ({ page, panel }) => {
+  await open(page, panel)
+  await page.keyboard.press('Escape')
+  const input = page.locator('.cmcp-composer-input')
+  const long = 'a line of the pasted text\n'.repeat(60)
+  await input.focus()
+  await page.evaluate((text) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  }, long)
+  await expect(input).toHaveValue(/\[Pasted text #1\]/)
+  await input.pressSequentially('What is this?')
+  await input.press('Enter')
+  await expect.poll(() => sent('user_message').length).toBe(1)
+  agent.push(needsKey(false))
+  const button = (name: string) => panel.root.getByRole('button', { name })
+  await expect(button('Add key')).toBeVisible()
+  agent.push(needsKey(false)) // the same again
+  await expect(panel.root.getByText('asks for a key')).toHaveCount(1)
+
+  await page.waitForTimeout(600) // the chat is saved a moment later
+  await page.reload()
+  await panel.openSidebar()
+  await panel.waitForStatus('connected')
+  await expect(panel.root.getByText('asks for a key')).toHaveCount(1)
+  await button('Add key').click()
+  await enterKey(page)
+  await button('Send again').click()
+  await expect.poll(() => sent('user_message').length).toBe(2)
+  const [first, again] = sent('user_message')
+  expect(first.text).toContain(long)
+  expect(again.text).toBe(first.text)
+  await expect(panel.root).not.toContainText('no longer loaded')
+})
+
+test('a message that a restarted agent no longer has is sent by the panel', async ({ page, panel }) => {
+  agent.held = false
+  agent.key = KEY
+  await open(page, panel)
+  await page.keyboard.press('Escape')
+  await page.locator('.cmcp-composer-input').fill('Hello there')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent('user_message').length).toBe(1)
+  agent.push(needsKey(true))
+  agent.push({ type: 'model_server_key', address: 'https://locked.test' })
+  await panel.root.getByRole('button', { name: 'Send again' }).click()
+  await expect.poll(() => sent('user_message').map((frame) => frame.text)).toEqual(['Hello there', 'Hello there'])
+})
+
+test('the pencil to rename a server is there without a pointer to find it', async ({ page, panel }) => {
+  await remember(page)
+  await open(page, panel)
+  const pencil = group(page, BOX).locator('.cmcp-server-name .pi')
+  await page.mouse.move(0, 0)
+  await expect(pencil).toHaveCSS('opacity', '0')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] })
+  await expect(pencil).toHaveCSS('opacity', '1')
 })

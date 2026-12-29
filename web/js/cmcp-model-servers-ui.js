@@ -8,7 +8,7 @@
 
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
-import { createModelServerStore, hasLogin, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText } from "./lib/model-servers.js";
+import { createModelServerStore, foundElsewhere, hasLogin, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText } from "./lib/model-servers.js";
 
 const FRESH_MS = 15000; // opening the picker again within this time asks nobody
 const RETRY_MS = 5000; // a server that is down, while the picker is open
@@ -25,6 +25,9 @@ const ADD_CSS = `
 .cmcp-server-name { display: flex; align-items: center; min-width: 0; height: 1.875rem; padding: 0; border: 0; border-radius: var(--cmcp-radius); background: none; font: inherit; text-align: start; cursor: text; }
 .cmcp-server-name .pi { flex: none; font-size: var(--cmcp-caption); color: var(--cmcp-muted); opacity: 0; }
 .cmcp-server-name:hover .pi, .cmcp-server-name:focus-visible .pi { opacity: 1; }
+/* No pointer to find it with, or a narrow panel: always there. */
+@media (hover: none), (pointer: coarse) { .cmcp-server-name .pi { opacity: 1; } }
+@container cmcp (max-width: 21rem) { .cmcp-server-name .pi { opacity: 1; } }
 .cmcp-server .cmcp-server-head .cmcp-search { min-height: 0; height: 1.75rem; margin: 0; }
 .cmcp-server.down .cmcp-pop-section { opacity: 0.6; }
 .cmcp-server .cmcp-modelrow { position: static; grid-template-columns: minmax(0, 1fr) auto; }
@@ -99,10 +102,13 @@ export const keyButtonText = (refused) => (refused ? tr("model_servers.change_ke
 /**
  * @param {object} deps
  * @param {() => Storage} deps.storage
- * @param {(address: string) => Promise<object|null>} deps.scan the bridge's answer, or null
+ * @param {(address: string) => Promise<object|null>} deps.scan the bridge's answer, or null;
+ *   the promise has a `cancel`
  * @param {(address: string, inUse: boolean) => () => void} deps.forget a server was removed:
  *   its key goes too, and the agent leaves it if it is in use. Returns what undoes that.
- * @param {(address: string) => void} deps.openKeys shows the server's entry under API Keys
+ * @param {(address: string, refused: boolean) => void} deps.openKeys shows the server's entry
+ *   under API Keys, and makes one if there is none
+ * @param {(address: string, label: string) => void} deps.renamed
  * @param {() => boolean} deps.using is Ollama the provider in use?
  * @param {() => string} deps.here the name of the agent's own computer
  * @param {() => {address: string, api: string, fixed?: boolean}|null} deps.active the server
@@ -123,7 +129,7 @@ export function createModelServers(deps) {
   const store = createModelServerStore(deps.storage);
   const scans = new Map(); // server key -> { busy, at, result }
   let fresh = []; // found in this page and not used yet
-  let field = null; // while the field for a new server is open: { busy, note }
+  let field = null; // while the field for a new server is open: { busy, note, cancel }
   let naming = null; // the key of the server that is being renamed
   let removed = null; // for a few seconds: { name, before, inUse, undo, timer }
   let awaited = ""; // the server whose key is being entered
@@ -224,6 +230,7 @@ export function createModelServers(deps) {
     }
     const server = serverKey(address) ? inSentence(address) : nameOf(address);
     if (result.status === "unreachable") {
+      if (result.reason === "link_local") return tr("model_servers.link_local", "The agent doesn't scan link-local addresses. Use the server's usual address, such as 192.168.1.20.");
       if (!serverKey(address)) return tr("model_servers.unreachable_here", "Ollama isn't running. Start it, then scan again.");
       if (result.reason === "no_host") return tr("model_servers.no_host", "Can't find {server}. Check the name, or use the IP address.", { server });
       if (result.reason === "certificate") return tr("model_servers.certificate", "The agent doesn't trust the certificate of {server}. Use its http:// address.", { server });
@@ -300,6 +307,7 @@ export function createModelServers(deps) {
   /** One step back: from a scan to the text, else out of the field. */
   function back() {
     if (!field?.busy) return openField(false);
+    field.cancel();
     field = { busy: false, note: "" };
     drawAdd();
     input.focus({ preventScroll: true });
@@ -311,13 +319,14 @@ export function createModelServers(deps) {
     if (!typed || !field || field.busy) return;
     // It would end up in ComfyUI's settings, where every browser can read it.
     if (hasLogin(typed)) {
-      field = { busy: false, note: tr("model_servers.no_login", "Leave the user name and password out of the address.") };
+      field = { busy: false, note: tr("model_servers.no_login", "Leave the user name and password out of the address. If the server asks for a key, you can add it under API Keys.") };
       drawAdd();
       return;
     }
-    const mine = (field = { busy: true, note: tr("model_servers.scanning", "Looking for models…") });
+    const asked = deps.scan(typed);
+    const mine = (field = { busy: true, note: tr("model_servers.scanning", "Looking for models…"), cancel: () => asked.cancel?.() });
     drawAdd();
-    const result = await deps.scan(typed);
+    const result = await asked;
     if (field !== mine) return; // cancelled
     if (result?.status !== "found" && result?.status !== "needs_key") {
       field = { busy: false, note: problem(result?.status === "bad_address" ? typed : result?.address || typed, result) };
@@ -325,7 +334,7 @@ export function createModelServers(deps) {
       input.focus({ preventScroll: true });
       return;
     }
-    const server = { address: result.address, api: result.api };
+    const server = { address: result.address, api: result.api, typed };
     scans.set(serverKey(server.address), { at: Date.now(), result });
     if (!servers().some((s) => serverKey(s.address) === serverKey(server.address))) fresh.push(server);
     field = null;
@@ -366,7 +375,10 @@ export function createModelServers(deps) {
     const key = naming;
     naming = null;
     const server = servers().find((s) => serverKey(s.address) === key);
-    if (save && server) store.add({ address: server.address, api: server.api, label: nameInput.value });
+    if (save && server) {
+      store.add({ address: server.address, api: server.api, label: nameInput.value });
+      deps.renamed(server.address, store.label(server.address));
+    }
     fresh = fresh.filter((s) => !store.list().some((kept) => serverKey(kept.address) === serverKey(s.address)));
     deps.changed();
     if (refocus) groupsEl.querySelector(`[data-server="${CSS.escape(key)}"] .cmcp-server-name`)?.focus({ preventScroll: true });
@@ -451,7 +463,7 @@ export function createModelServers(deps) {
     const head = make("div", "cmcp-server-head");
     const isOllama = result?.status === "found" ? result.ollama !== false && (result.ollama || result.api === "ollama") : true;
     const title = make("div", "cmcp-pop-section", isOllama ? `Ollama · ${nameOf(address)}` : nameOf(address));
-    title.title = key ? serverName(address, true) : title.textContent;
+    title.title = key ? address : title.textContent;
     if (key && naming === key) {
       nameInput.placeholder = serverName(address);
       nameInput.setAttribute("aria-label", tr("model_servers.rename", "Rename {server}", { server: nameOf(address) }));
@@ -531,6 +543,12 @@ export function createModelServers(deps) {
       const { head, title } = drawHead(server, scan);
       group.setAttribute("aria-label", title);
       group.append(head);
+      // Before the first pick on a new server: the address that the pick will use.
+      if (result?.address && (server.typed || serverKey(result.address) !== key)) {
+        const at = isolate(result.address);
+        const elsewhere = foundElsewhere(server.typed ?? address, result.address);
+        group.append(make("p", "cmcp-server-note at", elsewhere ? tr("model_servers.found_at", "Found at {address} instead.", { address: at }) : at));
+      }
       for (const m of rows.slice(0, MAX_ROWS)) {
         const row = deps.row(m, index++);
         row.dataset.model = m.id;
@@ -539,7 +557,7 @@ export function createModelServers(deps) {
       if (result?.status === "needs_key") {
         group.append(sentenceWithButton(problem(address, result, true), keyButtonText(result.keySent), () => {
           awaited = key;
-          deps.openKeys(result.address);
+          deps.openKeys(result.address, !!result.keySent);
         }));
         group.lastChild.lastChild.dataset.act = "key";
       } else {
@@ -596,10 +614,13 @@ export function createModelServers(deps) {
     /** The same, only as many as `draw` shows. */
     shownRows: () => servers().flatMap((server) => rowsOf(server).slice(0, MAX_ROWS)),
     closeField: () => {
+      field?.cancel?.();
       field = null;
       naming = null;
     },
     nameOf,
+    /** What the person calls it, or "". */
+    labelOf: (address) => store.label(address),
     /** The name of a server in a sentence: "on {name}". Null for the agent's own computer. */
     nameIn: (address) => (serverKey(address) ? isolate(nameOf(address)) : null),
     /** An address in the search field: scan it. False when the text isn't one. */

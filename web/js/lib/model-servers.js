@@ -106,7 +106,20 @@ export const paramsText = (params) => String(params ?? "").replace(/^\d{3,}\.\d+
 
 /** A user name or a password before the host, however the address was pasted: alone, in
  *  brackets, in a command or after OLLAMA_HOST=. */
-export const hasLogin = (text) => /(?:^|\s|\/\/)[^\s/]+@/.test(String(text ?? ""));
+export const hasLogin = (text) => /(?:^|\s|\/\/)(?:[^\s/]+@|[^\s/]*:(?!\/\/|\d{1,5}(?:\/|$))\S*@)/.test(String(text ?? ""));
+
+/** Did the bridge find the server at another scheme or port than the text names? */
+export function foundElsewhere(typed, address) {
+  try {
+    const url = new URL(address);
+    const host = url.hostname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const [named, scheme, port] = new RegExp(`(?:(https?)://)?${host}(?::(\\d{1,5}))?(?![\\w.-])`, "i").exec(String(typed ?? "")) ?? [];
+    if (!named) return false;
+    return (!!scheme && `${scheme.toLowerCase()}:` !== url.protocol) || (!!port && Number(port) !== Number(url.port || (url.protocol === "https:" ? 443 : 80)));
+  } catch {
+    return false;
+  }
+}
 
 /** Is this an address, and not a search for a model? "mistral:7b" and "nemo:2407" are models. */
 export function looksLikeAddress(text) {

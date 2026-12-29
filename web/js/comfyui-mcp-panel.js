@@ -3583,9 +3583,11 @@ async function cmcpSecretsRequest(init) {
 }
 let cmcpCloseCredentials = null; // while the card is open
 /** `server`: the server for local models whose key is wanted; its field gets the cursor, and
- *  the card closes once the server accepts the key. `nameOf` is what the person calls one. */
-function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName, onClose } = {}) {
-  if (!cmcpConsoleUrl || !cmcpConsoleToken) {
+ *  the card closes once the server accepts the key. `nameOf` is what the person calls one.
+ *  `entry` is that server's own: when the agent runs on another computer, the browser often
+ *  can't reach its console, and this one entry goes over the paired connection (`saveEntry`). */
+function cmcpOpenCredentialsFrame(client, { server, servers, entry, saveEntry, nameOf = serverName, onClose } = {}) {
+  if (!entry && (!cmcpConsoleUrl || !cmcpConsoleToken)) {
     alert(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
     return;
   }
@@ -3622,6 +3624,13 @@ function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName
   const showErr = (m) => { errBox.textContent = m; errBox.style.display = m ? "block" : "none"; };
   const list = card.querySelector("[data-list]");
 
+  let paired = false; // the console can't be reached
+  const overBridge = async (body) => {
+    const answer = await saveEntry(body);
+    if (!answer) throw new Error(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
+    return { resp: { ok: true }, body: answer };
+  };
+
   const row = (s) => {
     const r = document.createElement("div");
     r.style.cssText = "margin-bottom:12px";
@@ -3651,7 +3660,7 @@ function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName
       showErr("");
       btn.disabled = true; btn.textContent = tr("panel.saving", "Saving…");
       try {
-        const { resp, body: d } = await cmcpSecretsRequest({
+        const { resp, body: d } = paired ? await overBridge({ value }) : await cmcpSecretsRequest({
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ slot: s.id, value }),
         });
@@ -3691,7 +3700,7 @@ function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName
       showErr("");
       clearBtn.disabled = true; clearBtn.textContent = tr("panel.clearing", "Clearing…");
       try {
-        const { resp, body: d } = await cmcpSecretsRequest({
+        const { resp, body: d } = paired ? await overBridge({ clear: true }) : await cmcpSecretsRequest({
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ slot: s.id, clear: true }),
         });
@@ -3710,7 +3719,14 @@ function cmcpOpenCredentialsFrame(client, { server, servers, nameOf = serverName
 
   (async () => {
     try {
-      const { resp, body: d } = await cmcpSecretsRequest();
+      const { resp, body: d } = await cmcpSecretsRequest().then((answer) => {
+        if (entry && !answer.resp.ok) throw new Error(); // another program at that port
+        return answer;
+      }).catch((e) => {
+        if (!entry) throw e;
+        paired = true;
+        return { resp: { ok: true }, body: { ok: true, slots: [entry] } };
+      });
       if (!resp.ok || !d.ok) throw new Error(d.error || tr("panel.could_not_load", "could not load"));
       list.innerHTML = "";
       for (const s of (d.slots || [])) {
@@ -31883,9 +31899,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (msg && msg.type === "backends" && Array.isArray(msg.backends)) {
         onBackends?.(msg);
       }
-      // What a server for local models has, asked for by the model picker, and that a key
-      // for one was saved or removed.
-      if (msg && (msg.type === "model_server_scan" || msg.type === "model_server_key")) {
+      // Answers for the model picker about a server for local models, and that a key for one
+      // was saved or removed.
+      if (msg && ["model_server_scan", "model_server_key", "model_server_key_entry", "held_sent"].includes(msg.type)) {
         onModelServerScan?.(msg);
       }
       // Ack for a PANEL-initiated set_secret (Settings › "Set API key…" — the
@@ -32712,7 +32728,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (!sock || sock.readyState !== WebSocket.OPEN) return false;
       // Pairing gate: secrets and config never go over an advertised bridge that was not
       // verified against this origin's pairing key (lib/bridge-pairing.js).
-      if ((frame?.type === "set_secret" || frame?.type === "set_config" || frame?.type === "scan_model_server") && bridgeSecretRefused(url)) {
+      if ((frame?.type === "set_secret" || frame?.type === "set_config" || /model_server/.test(frame?.type)) && bridgeSecretRefused(url)) {
         return false;
       }
       // Mute/Blind gate — applies ONLY to agent-facing observations (agent_event);
@@ -36981,22 +36997,31 @@ function buildPanel() {
   // The server the agent uses, as its bridge reports it: { address, api, fixed }. Null
   // when the bridge is too old to scan, and then the picker lists Ollama's models as before.
   let ollamaInUse = null;
-  const ollamaScans = new Map(); // cid -> resolve
-  /** What the server at this address has. The bridge asks: the browser often can't reach it.
-   *  A key it knows for this server goes along. */
-  function scanOllama(address) {
+  const bridgeAnswers = new Map(); // cid -> resolve
+  /** The bridge's answer to a frame, or null when none comes in time. */
+  function askBridge(frame, ms) {
     const cid = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
-    return new Promise((resolve) => {
-      const done = (result) => {
+    let done;
+    const answer = new Promise((resolve) => {
+      done = (result) => {
         clearTimeout(timer);
-        ollamaScans.delete(cid);
+        bridgeAnswers.delete(cid);
         resolve(result);
       };
-      const timer = setTimeout(() => done(null), 20000);
-      ollamaScans.set(cid, done);
-      if (!client.sendFrame({ type: "scan_model_server", cid, address })) done(null);
+      const timer = setTimeout(() => done(null), ms);
+      bridgeAnswers.set(cid, done);
+      if (!client.sendFrame({ ...frame, cid })) done(null);
     });
+    answer.cancel = () => {
+      if (!bridgeAnswers.has(cid)) return;
+      client.sendFrame({ type: "cancel_model_server_scan", cid });
+      done(null);
+    };
+    return answer;
   }
+  /** What the server at this address has. The bridge asks: the browser often can't reach it.
+   *  A key it knows for this server goes along. */
+  const scanOllama = (address) => askBridge({ type: "scan_model_server", address }, 20000);
   const modelServers = createModelServers({
     storage: () => window.localStorage,
     scan: scanOllama,
@@ -37019,7 +37044,10 @@ function buildPanel() {
         if (inUse) leaveForOllama(left);
       };
     },
-    openKeys: (address) => openKeys(address),
+    openKeys: (address, refused) => openKeys(address, { refused }),
+    renamed: (address) => {
+      if (serverKey(address) === serverKey(ollamaInUse?.address)) tellServerName();
+    },
     open: () => !modelPop.hidden && modelView === "model",
     focusSearch: () => modelSearchInput.focus({ preventScroll: true }),
     known: () => (connectedBackend === "ollama" ? modelCatalog : settingsBackendState.modelsByBackend.ollama) ?? [],
@@ -37045,6 +37073,14 @@ function buildPanel() {
       modelSearchInput.focus({ preventScroll: true });
     },
   });
+  /** The agent's greeting and messages call a server what the person calls it. */
+  let toldName = "";
+  function tellServerName(connection = toldName.split("\n")[0]) {
+    const label = modelServers.labelOf(ollamaInUse?.address);
+    const name = [connection, serverKey(ollamaInUse?.address), label].join("\n");
+    if (name === toldName || (!label && !toldName)) return;
+    if (client.sendFrame({ type: "set_config", ollama: { label } })) toldName = name;
+  }
   const ollamaRow = (m) => ({ ...m, provider: "ollama", providerLabel: "Ollama" });
   /** Makes the agent use the server of the picked model. False when it can't be told. */
   function useOllamaServer({ server, api, id }) {
@@ -37062,6 +37098,7 @@ function buildPanel() {
     }
     ollamaInUse = { address: address || "http://127.0.0.1:11434", api };
     modelServers.keep({ address, api });
+    tellServerName();
     // ComfyUI's settings show the same.
     setSetting(SETTING_OLLAMA_API, api);
     setSetting(SETTING_OLLAMA_BASE_URL, address);
@@ -37080,10 +37117,15 @@ function buildPanel() {
     if (id) appendSystem(tr("model_servers.model_on", "Model → {model} on {server}.", { model: id, server: modelServers.nameIn(server) }));
   }
   /** API Keys. With a server: at the entry for its key. `servers`: at the first of them. */
-  function openKeys(server, { servers = false } = {}) {
+  async function openKeys(server, { servers = false, refused = false } = {}) {
+    if (servers && serverKey(ollamaInUse?.address)) server = ollamaInUse.address;
+    const made = server ? await askBridge({ type: "want_model_server_key", address: server, refused }, 1500) : null;
+    if (cmcpCloseCredentials) return; // pressed twice
     cmcpOpenCredentialsFrame(client, {
       server,
       servers,
+      entry: made?.entry,
+      saveEntry: (body) => askBridge({ type: "save_model_server_key", address: server, ...body }, 15000),
       nameOf: modelServers.nameOf,
       onClose: () => {
         if (!modelPop.hidden) modelSearchInput.focus({ preventScroll: true });
@@ -37099,36 +37141,59 @@ function buildPanel() {
     for (const ask of keyAsks.filter(which)) ask.box.remove();
     keyAsks = keyAsks.filter((ask) => ask.box.isConnected);
   }
+  const lastSaid = (msgs = []) => msgs.findLast((m) => m.role === "user" || m.role === "agent");
   function appendKeyAsk(text, { address, refused, held }) {
     // The same message again takes the place of the old one.
     for (const old of keyAsks) {
       if (serverKey(old.address) !== serverKey(address)) continue;
       old.message.remove();
+      removeRecord((m) => m.id === old.id);
       held ||= old.held;
     }
     dropKeyAsks();
     // An answered message isn't sent again.
-    const said = thread?.msgs?.findLast?.((m) => m.role === "user" || m.role === "agent");
+    const said = lastSaid(thread?.msgs);
+    const files = said?.role === "user" ? filesToKeep(sentFiles.get(said.mid)) : undefined;
+    const element = paintAgent(text);
+    drawKeyAsk(element, record({ role: "agent", text, needsKey: { address, refused, held, ...(files ? { files } : {}) } }), said);
+  }
+  /** The button under a message about a key. `said` is what was said before that message. */
+  function drawKeyAsk(message, { id, needsKey: { address, refused, held, files } }, said) {
+    if (!message) return;
     const last = said?.role === "user" ? said.text : "";
-    const ask = { address, accepted: false, held, again: held || !!last };
-    ask.box = sentenceWithButton("", keyButtonText(refused), () => {
-      if (!ask.accepted) return openKeys(address);
-      dropKeyAsks((other) => other === ask);
-      if (held) client.sendFrame({ type: "send_held" });
-      else if (last) submitForUser(last);
+    const resend = () => submitForUser(last, sentFiles.get(said.mid) ?? files);
+    const ask = { id, address, accepted: false, held, again: held || !!last, message };
+    ask.box = sentenceWithButton("", keyButtonText(refused), async () => {
+      if (!ask.accepted) return openKeys(address, { refused });
+      if (client.isConnected()) dropKeyAsks((other) => other === ask);
+      if (!held) return last && resend();
+      // An agent that was started again since then no longer has the message.
+      const answer = await askBridge({ type: "send_held" }, 5000);
+      if (answer?.sent === false && last && !agentWorking && lastSaid(thread?.msgs)?.id === id) resend();
     });
     ask.box.firstChild.remove();
-    ask.message = appendAgent(text);
-    ask.message.after(ask.box);
+    message.after(ask.box);
     keyAsks.push(ask);
     scrollLog();
+    return ask;
+  }
+  /** After a reload the key may be there already. */
+  function checkKeyAsks() {
+    if (!ollamaInUse || !client.isConnected()) return;
+    for (const ask of keyAsks) {
+      if (!ask.unchecked) continue;
+      ask.unchecked = false;
+      void onServerKey(ask.address);
+    }
   }
   async function onServerKey(address) {
     const result = await modelServers.keyChanged(address);
+    if (!result) return;
     for (const ask of keyAsks.filter((a) => serverKey(a.address) === serverKey(address))) {
       ask.accepted = result?.status === "found" || result?.status === "empty";
       if (ask.accepted && !ask.again) {
         ask.message.remove(); // nothing to send again, and what it says is no longer so
+        removeRecord((m) => m.id === ask.id);
         dropKeyAsks((other) => other === ask);
       } else ask.box.lastChild.textContent = ask.accepted ? tr("model_servers.send_again", "Send again") : keyButtonText(!!result?.keySent);
     }
@@ -37238,9 +37303,12 @@ function buildPanel() {
     for (const m of all) {
       const id = String(m.id).toLowerCase();
       const label = String(m.label).toLowerCase();
-      const hay = id + " " + label;
-      // The provider and the server match from the start of a word: "llama" isn't "Ollama".
-      const names = ` ${m.providerLabel} ${m.serverName ?? ""}`.toLowerCase();
+      // "llama" isn't "Ollama": for its models, the names of the provider and the server
+      // match from the start of a word.
+      const isOllama = m.provider === "ollama";
+      const provider = String(m.providerLabel).toLowerCase();
+      const hay = id + " " + label + (isOllama ? "" : " " + provider);
+      const names = isOllama ? ` ${provider} ${m.serverName ?? ""}`.toLowerCase() : "";
       let ok = true;
       let score = 0;
       for (const t of terms) {
@@ -41157,9 +41225,12 @@ function buildPanel() {
     for (const el of log.querySelectorAll(`[data-mid="${mid}"]`)) el.remove();
     // Remove the EXACT record for this mid (not the trailing one — several may be
     // queued at once).
+    removeRecord((m) => m.role === "user" && m.mid === mid);
+  }
+  function removeRecord(is) {
     const msgs = thread?.msgs;
     if (msgs) {
-      const i = msgs.findIndex((m) => m.role === "user" && m.mid === mid);
+      const i = msgs.findIndex(is);
       if (i >= 0) {
         const [removed] = msgs.splice(i, 1);
         const now = Math.max(Date.now(), Number(thread.updatedAt) + 1 || 0);
@@ -41914,6 +41985,10 @@ function buildPanel() {
         else if (m.role === "agent") {
           const element = paintAgent(m.text);
           if (m.executionProcess === true) wrapExecutionProcess(element);
+          if (m.needsKey && m === lastSaid(t.msgs)) {
+            const ask = drawKeyAsk(element, m, lastSaid(t.msgs.slice(0, t.msgs.indexOf(m))));
+            if (ask) ask.unchecked = true;
+          }
         }
         else if (m.role === "media") {
           // The kind decision has to be repeated here, or a reload replays an
@@ -41933,6 +42008,7 @@ function buildPanel() {
     // resetFeed() recreated the indicator (if a turn is live) ABOVE these
     // repainted messages — re-pin it to the bottom so it trails the newest one.
     if (agentWorking) bumpThinking();
+    checkKeyAsks();
     if (updateNotice) log.appendChild(updateNotice);
     // A repaint of the same conversation (coming back to a workflow tab) keeps the choice open.
     if (openTurnCard?.threadId === t.id) log.appendChild(openTurnCard.card);
@@ -44244,13 +44320,15 @@ function buildPanel() {
     },
     onModelServerScan(msg) {
       if (msg.type === "model_server_key") void onServerKey(String(msg.address));
-      else ollamaScans.get(msg.cid)?.(msg);
+      else bridgeAnswers.get(msg.cid)?.(msg);
     },
     onBackends(data) {
       void notifyLauncherHandshake();
       // Absent from a bridge that can't scan yet.
       const servers = data?.model_servers?.ollama;
       ollamaInUse = servers && typeof servers.address === "string" ? servers : null;
+      checkKeyAsks();
+      tellServerName(`${data?.console_token}`); // another token is another run of the agent
       // Capture the console URL/token for the "API Keys" credentials frame (see
       // cmcpOpenCredentialsFrame) — sent alongside backends/any_ready.
       if (data && typeof data.console_url === "string") {
@@ -46116,10 +46194,10 @@ function buildPanel() {
   }
 
   /** Send a message on the user's behalf without losing what they were writing. */
-  function submitForUser(text) {
+  function submitForUser(text, files = []) {
     const draft = input.value;
     const kept = [attachments, attachSeq];
-    attachments = [];
+    attachments = files.map((a) => ({ ...a, dataUrl: a.dataUrl ?? (a.ref ? imageViewUrl(a.ref) : null) }));
     input.value = text;
     form.requestSubmit(); // reads the box and the attachments before its first await
     input.value = draft;
@@ -48213,6 +48291,12 @@ function buildPanel() {
     /\.(txt|md|markdown|csv|tsv|ya?ml|xml|html?|toml|ini|cfg|conf|env|log|py|js|mjs|cjs|ts|tsx|jsx|sh|bat|ps1|rb|go|rs|c|h|cpp|hpp|java|kt|css|scss|sql|json5)$/i;
   let attachments = []; // { id, kind:"image"|"video"|"text"|"textfile"|"workflow", ... }
   let attachSeq = 0;
+  const sentFiles = new Map(); // mid -> attachments of the last few messages, for "Send again"
+  /** What sending them again takes after a reload. Undefined when that is too much to keep. */
+  function filesToKeep(files) {
+    const kept = files?.map(({ id, kind, name, token, mediaType, content, isWorkflow, inputRef, ref }) => ({ id, kind, name, token, mediaType, content, isWorkflow, inputRef, ref }));
+    return kept && JSON.stringify(kept).length < 100_000 ? kept : undefined;
+  }
   function resetAttachments() {
     attachments = [];
     attachSeq = 0;
@@ -49366,6 +49450,8 @@ function buildPanel() {
     // absent, no error, no placeholder — the message merely looked complete. Computed
     // BEFORE resetAttachments() clears the registry it is measured against.
     const orphanedTokens = orphanAttachmentTokens(text, attachments);
+    if (attachments.length) sentFiles.set(mid, attachments);
+    if (sentFiles.size > 5) sentFiles.delete(sentFiles.keys().next().value);
     resetAttachments();
     if (orphanedTokens.length) {
       appendSystem(
