@@ -192,7 +192,7 @@ test('a failed sign-in keeps its reason in the view, and Try again works', async
   const { go, visits } = await openSheet(page, context, panel, mockBridge, mcp)
   mcp.startError = 'storage'
   await go.click()
-  const reason = page.getByText('comfyui-mcp could not read, save or remove the CivitAI sign-in on its computer.')
+  const reason = page.getByText('comfyui-mcp could not use the folder ~/.comfyui-mcp on its computer')
   await expect(reason).toBeVisible()
   await page.waitForTimeout(6_000) // longer than a toast stays
   await expect(reason).toBeVisible()

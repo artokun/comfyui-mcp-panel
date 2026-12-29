@@ -387,7 +387,7 @@ test('a comfyui-mcp that connects while the tab is open is asked for the account
   await panel.connect()
   await mockBridge.command('open_civitai', { tab: 'favorites', dock: true })
   // Nobody said "signed out", so neither does the tab.
-  await expect(page.getByText(/could not read, save or remove the CivitAI sign-in/)).toBeVisible()
+  await expect(page.getByText(/could not use the folder ~\/\.comfyui-mcp/)).toBeVisible()
   await expect(page.getByText('Sign in to see your favorites.', { exact: true })).toHaveCount(0)
   session.offline = false
   mockBridge.disconnectClients()
