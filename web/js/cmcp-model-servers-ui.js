@@ -252,7 +252,7 @@ export function createModelServers(deps) {
     } else if (auto.model) {
       const name = make("span", "");
       name.append(...splitName(auto.model).filter(Boolean).map((part) => make("span", "", part)));
-      const label = el.querySelector(".lbl");
+      const label = el.firstChild;
       label.classList.add("auto");
       label.replaceChildren(make("span", "", auto.label), make("span", "", " · "), name);
       el.title = `${auto.label} · ${auto.model}`;

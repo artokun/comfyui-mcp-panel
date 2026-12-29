@@ -526,6 +526,22 @@ test('one click uses the large model that Auto does not load, and sends the mess
   await expect(panel.root.getByRole('button', { name: /Use giant|Send again/ })).toHaveCount(0)
 })
 
+test('the end of an earlier answer leaves one message about a large model, with its button', async ({ page, panel }) => {
+  agent.at = BIG
+  await open(page, panel)
+  await page.keyboard.press('Escape')
+  await page.locator('.cmcp-composer-input').fill('Hello there')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent('user_message').length).toBe(1)
+  agent.push(needsModel({ held: true }))
+  agent.push({ type: 'say', text: 'The end of an earlier answer.' })
+  agent.push(needsModel())
+  await expect(panel.root.getByText('The end of an earlier answer.')).toBeVisible()
+  await expect(panel.root.getByText(needsModel().text)).toHaveCount(1)
+  await panel.root.getByRole('button', { name: 'Use giant:120b' }).click()
+  await expect.poll(() => sent('send_held').length).toBe(1)
+})
+
 test('a model from the menu does the same as the button in the chat', async ({ page, panel }) => {
   agent.at = BIG
   await open(page, panel)

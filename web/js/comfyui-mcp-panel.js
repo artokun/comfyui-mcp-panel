@@ -37141,16 +37141,20 @@ function buildPanel() {
   // server accepts a key, the button sends the message again. The same for a model that Auto
   // doesn't load by itself (`pick`): the button uses it and sends the message.
   let keyAsks = [];
+  const askMessages = new Map(); // record id → its bubble
   function dropKeyAsks(which = () => true) {
     for (const ask of keyAsks.filter(which)) ask.box.remove();
     keyAsks = keyAsks.filter((ask) => ask.box.isConnected);
   }
   const lastSaid = (msgs = []) => msgs.findLast((m) => m.role === "user" || m.role === "agent");
   function appendKeyAsk(text, { address, refused, held, pick, model }) {
-    // The same message again takes the place of the old one.
-    for (const old of keyAsks) {
+    // The same message again takes the place of the old one, also of one that lost its
+    // button to the end of an earlier answer.
+    const msgs = thread?.msgs ?? [];
+    const recent = msgs.slice(msgs.findLastIndex((m) => m.role === "user") + 1).filter((m) => m.needs);
+    for (const old of [...keyAsks, ...recent.map((m) => ({ ...m.needs, id: m.id, message: askMessages.get(m.id) }))]) {
       if (serverKey(old.address) !== serverKey(address)) continue;
-      old.message.remove();
+      old.message?.remove();
       removeRecord((m) => m.id === old.id);
       held ||= old.held;
     }
@@ -37185,6 +37189,7 @@ function buildPanel() {
     ask.box.firstChild.remove();
     message.after(ask.box);
     keyAsks.push(ask);
+    askMessages.set(id, message);
     scrollLog();
     return ask;
   }
