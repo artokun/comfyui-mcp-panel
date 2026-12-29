@@ -363,7 +363,7 @@ test('an older agent gets no recent model from an address that is not confirmed'
 
 test('a server that answers elsewhere shows where, and that address is used', async ({ page, panel }) => {
   await open(page, panel)
-  await scanFor(page, 'https://plain-box')
+  await scanFor(page, 'http://plain-box')
   const plain = group(page, 'http://plain-box:11434')
   await expect(plain).toContainText(/Found at .?http:\/\/plain-box:11434.? instead\./)
   await row(page, 'http://plain-box:11434', 'qwen3:8b').click()
@@ -399,6 +399,7 @@ test('a key goes over the paired connection when the console is out of reach', a
   const key = credentials(page).getByLabel('Ollama · locked.test')
   await expect(key).toBeFocused()
   await expect(credentials(page).locator('[data-err]')).toBeHidden()
+  await expect(credentials(page)).not.toContainText('never leave this machine')
   await key.fill('wrong')
   await key.press('Enter')
   await expect(credentials(page)).toContainText('wrong key')

@@ -108,14 +108,18 @@ export const paramsText = (params) => String(params ?? "").replace(/^\d{3,}\.\d+
  *  brackets, in a command or after OLLAMA_HOST=. */
 export const hasLogin = (text) => /(?:^|\s|\/\/)(?:[^\s/]+@|[^\s/]*:(?!\/\/|\d{1,5}(?:\/|$))\S*@)/.test(String(text ?? ""));
 
-/** Did the bridge find the server at another scheme or port than the text names? */
+/** Did the bridge find the server at another scheme or port than the text names?
+ *  "http://gpu-box" names port 80; "gpu-box" names no port. */
 export function foundElsewhere(typed, address) {
   try {
     const url = new URL(address);
     const host = url.hostname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const [named, scheme, port] = new RegExp(`(?:(https?)://)?${host}(?::(\\d{1,5}))?(?![\\w.-])`, "i").exec(String(typed ?? "")) ?? [];
     if (!named) return false;
-    return (!!scheme && `${scheme.toLowerCase()}:` !== url.protocol) || (!!port && Number(port) !== Number(url.port || (url.protocol === "https:" ? 443 : 80)));
+    const standard = (protocol) => (protocol === "https:" ? 443 : 80);
+    const typedScheme = scheme && `${scheme.toLowerCase()}:`;
+    const typedPort = Number(port ?? (typedScheme && standard(typedScheme)));
+    return (!!typedScheme && typedScheme !== url.protocol) || (!!typedPort && typedPort !== Number(url.port || standard(url.protocol)));
   } catch {
     return false;
   }

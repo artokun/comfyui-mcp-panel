@@ -132,8 +132,8 @@ test("a password with a slash in it is seen too", () => {
 
 test("a server that answers at another scheme or port than the one that was typed", () => {
   const at = "http://gpu-box:11434";
-  for (const typed of ["https://gpu-box", "https://gpu-box:11434", "gpu-box:8080", 'export OLLAMA_HOST="http://GPU-box:8080"']) assert.ok(foundElsewhere(typed, at), typed);
-  for (const typed of ["gpu-box", "http://gpu-box", "gpu-box:11434", "OLLAMA_HOST=http://gpu-box:11434/", "curl http://gpu-box:11434/api/tags", ""]) assert.ok(!foundElsewhere(typed, at), typed);
+  for (const typed of ["http://gpu-box", "http://gpu-box/v1", "https://gpu-box", "https://gpu-box:11434", "gpu-box:8080", 'export OLLAMA_HOST="http://GPU-box:8080"']) assert.ok(foundElsewhere(typed, at), typed);
+  for (const typed of ["gpu-box", "gpu-box:11434", "OLLAMA_HOST=http://gpu-box:11434/", "curl http://gpu-box:11434/api/tags", ""]) assert.ok(!foundElsewhere(typed, at), typed);
   assert.ok(!foundElsewhere("https://models.example/v1", "https://models.example/v1"));
   assert.ok(!foundElsewhere("https://models.example:443", "https://models.example/v1"));
   assert.ok(!foundElsewhere("[fd00::5]:11434", "http://[fd00::5]:11434"));

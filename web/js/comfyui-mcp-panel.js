@@ -3604,7 +3604,7 @@ function cmcpOpenCredentialsFrame(client, { server, servers, entry, saveEntry, n
       <b style="flex:1;font-size:15px">${esc2(tr("panel.api_keys", "API Keys"))}</b>
       <span data-close style="cursor:pointer;font-size:18px;opacity:.6;line-height:1">✕</span>
     </div>
-    <div style="opacity:.6;font-size:11px;margin-bottom:10px">${esc2(tr("panel.stored_locally_on_the_backend_per_instance", "Stored locally on the backend, per instance. Values are write-only and never leave this machine."))}</div>
+    <div data-about style="opacity:.6;font-size:11px;margin-bottom:10px">${esc2(tr("panel.stored_locally_on_the_backend_per_instance", "Stored locally on the backend, per instance. Values are write-only and never leave this machine."))}</div>
     <div data-err style="color:#f28b82;font-size:12px;margin-bottom:8px;display:none"></div>
     <div data-list style="opacity:.7">${esc2(tr("panel.loading", "Loading…"))}</div>
     <div data-oauth style="margin-top:14px;padding-top:10px;border-top:1px solid #2a2f3a"></div>`;
@@ -3725,6 +3725,7 @@ function cmcpOpenCredentialsFrame(client, { server, servers, entry, saveEntry, n
       }).catch((e) => {
         if (!entry) throw e;
         paired = true;
+        card.querySelector("[data-about]").remove(); // this key does leave the browser's computer
         return { resp: { ok: true }, body: { ok: true, slots: [entry] } };
       });
       if (!resp.ok || !d.ok) throw new Error(d.error || tr("panel.could_not_load", "could not load"));

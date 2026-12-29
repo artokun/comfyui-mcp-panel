@@ -547,7 +547,10 @@ export function createModelServers(deps) {
       if (result?.address && (server.typed || serverKey(result.address) !== key)) {
         const at = isolate(result.address);
         const elsewhere = foundElsewhere(server.typed ?? address, result.address);
-        group.append(make("p", "cmcp-server-note at", elsewhere ? tr("model_servers.found_at", "Found at {address} instead.", { address: at }) : at));
+        // A sentence about a key names the server already.
+        if (elsewhere || result.status !== "needs_key") {
+          group.append(make("p", "cmcp-server-note", elsewhere ? tr("model_servers.found_at", "Found at {address} instead.", { address: at }) : at));
+        }
       }
       for (const m of rows.slice(0, MAX_ROWS)) {
         const row = deps.row(m, index++);
