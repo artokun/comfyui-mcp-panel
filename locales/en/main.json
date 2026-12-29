@@ -1079,6 +1079,7 @@
       "server_download_done_detail": "{name} is on the ComfyUI server in {where}.",
       "server_download_exists": "Already on the ComfyUI server",
       "server_download_exists_detail": "{name} is already in {where}.",
+      "server_download_blocked": "Download blocked by policy. Contact the operator for review.",
       "server_download_failed": "Server download failed",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Downloading on the ComfyUI server",

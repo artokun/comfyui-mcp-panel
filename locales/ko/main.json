@@ -950,6 +950,7 @@
       "server_download_done_detail": "{name}이(가) ComfyUI 서버의 {where}에 있습니다.",
       "server_download_exists": "이미 ComfyUI 서버에 있음",
       "server_download_exists_detail": "{name}이(가) 이미 {where}에 있습니다.",
+      "server_download_blocked": "정책에 따라 다운로드가 차단되었습니다. 관리자에게 검토를 요청하세요.",
       "server_download_failed": "서버 다운로드 실패",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI 서버에서 다운로드 중",

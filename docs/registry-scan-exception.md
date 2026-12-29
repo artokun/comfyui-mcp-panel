@@ -46,12 +46,14 @@ standing allow-list entry for these files.
 | `__init__.py` | 10 | 1 |
 | `py/apps_routes.py` | 1 | 0 |
 | `py/media_routes.py` | 1 | 0 |
-| `py/model_download.py` | 2 | 0 |
+| `py/model_download.py` | 4 | 0 |
 | `py/training_routes.py` | 2 | 0 |
 
 All of them only read. `__init__.py` reads the agent's port, ComfyUI's address and folder,
 and where agent programs are installed. The others read the folders for saved apps and
 training, and whether model downloads are allowed and how large they may be.
+The downloader also reads `COMFYUI_MCP_MODEL_POLICY_FILE` for additional local restrictions
+and `HF_ENDPOINT` to match Hugging Face sources on a configured mirror.
 
 ### `SUSP_SVG_Onload_Onerror`
 

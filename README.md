@@ -347,6 +347,47 @@ identical across providers.
   so changing it applies without a reconnect. The standalone orchestrator fallback
   remains 180s when no Panel value is supplied.
 
+### Model downloads
+
+The panel is an independent client. When you request a model, the downloader
+fetches it from the selected third-party source onto your ComfyUI host.
+The source's license, sign-in and access requirements still apply.
+
+**Missing Models** uses the panel's own server route when available. The
+CivitAI browser and Apps use the connected `comfyui-mcp` downloader for model
+weights. Keep both packages up to date. To add local restrictions, set
+`COMFYUI_MCP_MODEL_POLICY_FILE` in both the ComfyUI and MCP environments to
+the path of a JSON file readable by each process. On separate hosts, deploy
+the same rules to both. An example file uses these fictional identifiers.
+
+```json
+{
+  "version": 1,
+  "deny": [
+    "hf:example-org/example-model",
+    "civitai:123456789",
+    "url:github.com/example-org/project/releases/download/v1/example.sft"
+  ]
+}
+```
+
+- `hf:` covers a Hugging Face repository, including its files on recognized
+  mirrors. `civitai:` identifies a version ID. `url:` matches a hostname and
+  exact decoded path, ignoring case, port, query, fragment and trailing slash.
+- The panel checks the bundled list and any additional rules before starting
+  or resuming, at each redirect and before installing the file. A match or an
+  unreadable or invalid policy stops the transfer with `MODEL_DOWNLOAD_BLOCKED`.
+  The panel does not retry a policy denial through another source.
+- These are local checks. They cannot verify output disclosures, identify
+  every copy of a file, control downloads made independently of the panel
+  or certify a model's compliance. Existing models stay in place.
+
+To report a source for review or dispute a restriction, [open a model source
+issue](https://github.com/artokun/comfyui-mcp/issues/new). Include the public
+repository or model version, the affected release and evidence for the review.
+Omit access keys, signed URLs and private material. For sensitive reports,
+follow [the private reporting procedure](SECURITY.md#reporting-a-problem).
+
 ### MiniMax H3 reference video
 
 With SageAttention active, long MiniMax H3 reference videos can abort

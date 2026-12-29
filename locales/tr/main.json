@@ -990,6 +990,7 @@
       "server_download_done_detail": "{name}, ComfyUI sunucusunda {where} içinde.",
       "server_download_exists": "Zaten ComfyUI sunucusunda",
       "server_download_exists_detail": "{name} zaten {where} içinde.",
+      "server_download_blocked": "İndirme kurallar gereği engellendi. İnceleme için yöneticiye başvurun.",
       "server_download_failed": "Sunucuda indirme başarısız oldu",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI sunucusunda indiriliyor",
