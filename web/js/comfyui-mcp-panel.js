@@ -37075,9 +37075,10 @@ function buildPanel() {
   });
   /** The agent's greeting and messages call a server what the person calls it. */
   let toldName = "";
-  function tellServerName(connection = toldName.split("\n")[0]) {
+  let agentRun; // another run of the agent hasn't heard it
+  function tellServerName() {
     const label = modelServers.labelOf(ollamaInUse?.address);
-    const name = [connection, serverKey(ollamaInUse?.address), label].join("\n");
+    const name = [agentRun, serverKey(ollamaInUse?.address), label].join("\n");
     if (name === toldName || (!label && !toldName)) return;
     if (client.sendFrame({ type: "set_config", ollama: { label } })) toldName = name;
   }
@@ -44328,7 +44329,8 @@ function buildPanel() {
       const servers = data?.model_servers?.ollama;
       ollamaInUse = servers && typeof servers.address === "string" ? servers : null;
       checkKeyAsks();
-      tellServerName(`${data?.console_token}`); // another token is another run of the agent
+      agentRun = data?.console_token;
+      tellServerName();
       // Capture the console URL/token for the "API Keys" credentials frame (see
       // cmcpOpenCredentialsFrame) — sent alongside backends/any_ready.
       if (data && typeof data.console_url === "string") {

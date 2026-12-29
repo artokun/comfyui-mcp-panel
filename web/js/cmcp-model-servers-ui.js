@@ -27,7 +27,7 @@ const ADD_CSS = `
 .cmcp-server-name:hover .pi, .cmcp-server-name:focus-visible .pi { opacity: 1; }
 /* No pointer to find it with, or a narrow panel: always there. */
 @media (hover: none), (pointer: coarse) { .cmcp-server-name .pi { opacity: 1; } }
-@container cmcp (max-width: 21rem) { .cmcp-server-name .pi { opacity: 1; } }
+@container cmcp (max-width: 18rem) { .cmcp-server-name .pi { opacity: 1; } }
 .cmcp-server .cmcp-server-head .cmcp-search { min-height: 0; height: 1.75rem; margin: 0; }
 .cmcp-server.down .cmcp-pop-section { opacity: 0.6; }
 .cmcp-server .cmcp-modelrow { position: static; grid-template-columns: minmax(0, 1fr) auto; }
