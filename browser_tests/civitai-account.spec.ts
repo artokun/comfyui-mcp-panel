@@ -28,7 +28,7 @@ async function open(page: Page, host: string, status: string | boolean, tab = 'i
         if (op === 'api') return { status: 200, body: '{"result":{"data":{"json":{"items":[],"nextCursor":null}}}}' }
         return { signed_in: bridge.status, ...(bridge.status ? {} : { never: (window as any).never === true }) }
       },
-      civitaiFile: () => Promise.reject(Object.assign(new Error('no file'), { code: 'no_token' }))
+      civitaiFile: () => Promise.reject(Object.assign(new Error('no file'), { code: (window as any).fileCode ?? 'no_token' }))
     }, { tab })
   }, [status, tab] as const)
   return asked
@@ -101,7 +101,7 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
   await open(page, host, false)
   await account(page)
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toBeVisible()
-  await expect(page.getByText(/Everyone who uses this panel with this comfyui-mcp shares it/)).toBeVisible()
+  await expect(page.getByText(/Everyone who opens ComfyUI at this address with this comfyui-mcp shares it/)).toBeVisible()
   await page.evaluate(() => { (window as any).bridge.status = 'unsupported' })
   await page.context().route('https://auth.civitai.com/**', (route) => route.abort())
   await page.getByRole('button', { name: 'Continue to CivitAI' }).click()
@@ -109,18 +109,21 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toHaveCount(0)
 })
 
-for (const [status, sentence] of [
+for (const [status, sentence, fileCode] of [
   [false, /Sign in to CivitAI \(the account/],
+  // A token is saved, so adding one is no advice.
+  [false, /Sign in to CivitAI on this tab .* used only with the ComfyUI that comfyui-mcp started with/, 'token_withheld'],
   // An older comfyui-mcp has no sign-in to send the user to.
   ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/],
   ['other_comfyui', /Open the CivitAI tab in that ComfyUI/]
-] as const) {
-  test(`a workflow file that nobody could get names the way that works (${status})`, async ({ page, host }) => {
+] as [string | boolean, RegExp, string?][]) {
+  test(`a workflow file that nobody could get names the way that works (${status}${fileCode ? `, ${fileCode}` : ''})`, async ({ page, host }) => {
     const headers = { 'access-control-allow-origin': '*' }
     const file = { name: 'flow.json', sizeKB: 1, type: 'Archive', metadata: {} }
     const picture = { url: 'https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/00000000-0000-4000-8000-000000000000/width=450/x.jpeg', type: 'image', nsfwLevel: 1 }
     const model = { id: 7, name: 'A flow', type: 'Workflows', modelVersions: [{ id: 9, name: 'v1', files: [file], images: [picture] }] }
     await open(page, host, status)
+    await page.evaluate((code) => { (window as any).fileCode = code }, fileCode)
     await page.route('https://image.civitai.com/**', (route) => route.fulfill({ headers, contentType: 'image/png', body: PIXEL }))
     await page.route(/civitai\.red\/api\/v1\/models\?/, (route) => route.fulfill({ headers, json: { items: [model], metadata: {} } }))
     await page.route(/civitai\.red\/api\/v1\/models\/7/, (route) => route.fulfill({ headers, json: model }))
@@ -129,6 +132,7 @@ for (const [status, sentence] of [
     await page.locator('.cmcp-cv-card[data-id="7"]').click()
     await page.getByRole('button', { name: /onto canvas/ }).first().click()
     await expect(page.getByText(sentence).first()).toBeVisible()
+    if (fileCode) await expect(page.getByText(/add your CivitAI token/)).toHaveCount(0)
   })
 }
 

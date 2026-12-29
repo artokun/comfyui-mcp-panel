@@ -173,16 +173,17 @@ export function routeCivitaiFileFrame(pending, msg, clearTimer = clearTimeout) {
  *                   or an older comfyui-mcp).
  *   "no_token"    — CivitAI wants an account, and comfyui-mcp has neither a sign-in
  *                   nor a saved token.
+ *   "token_withheld" — the same, except that a token is saved and this page may not use it.
  *   "refused"     — CivitAI turned what it has down for this file.
  *   "failed"      — anything else (network, size cap, a dropped bridge).
  *
  * @param {any} err
- * @returns {"unsupported"|"no_token"|"refused"|"failed"}
+ * @returns {"unsupported"|"no_token"|"token_withheld"|"refused"|"failed"}
  */
 export function savedTokenOutcome(err) {
   const code = err && typeof err.code === "string" ? err.code : "";
   if (code === "unsupported") return "unsupported";
-  if (code === "no_token") return "no_token";
+  if (code === "no_token" || code === "token_withheld") return code;
   if (code === "auth_required") return "refused";
   return "failed";
 }

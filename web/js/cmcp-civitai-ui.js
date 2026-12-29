@@ -1490,6 +1490,10 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       say(tr("civitai_ui.civitai_refused_the_sign_in_and_token",
         "CivitAI refused this download even with your sign-in or saved token — the file may need early access or a purchase, or the CivitAI token in “{card}” is no longer valid.",
         { card }), "warn");
+    } else if (outcome === "token_withheld") {
+      say(tr("civitai_ui.this_file_needs_a_sign_in_here",
+        "This browser can't read the file by itself. Sign in to CivitAI on this tab (the account 👤 button), then try again. The token saved in “{card}” is used only with the ComfyUI that comfyui-mcp started with.",
+        { card }), "warn");
     } else if (outcome === "no_token" && !cannotAsk(statusError)) { // an older comfyui-mcp has no sign-in
       say(tr("civitai_ui.this_file_needs_a_sign_in_or_token",
         "This browser can't read the file by itself. Sign in to CivitAI (the account 👤 button) or add your CivitAI token in “{card}” (the panel's Connect menu), then try again.",
@@ -2182,7 +2186,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
   }
 
   // ── account / OAuth ──────────────────────────────────────────────────
-  // comfyui-mcp shares one sign-in across tabs. Send only invalidation.
+  // comfyui-mcp shares one sign-in across the tabs of an address. Send only invalidation.
   // Only comfyui-mcp can confirm a login in the other tab.
   function watchAccount() {
     try {
@@ -2421,7 +2425,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         "CivitAI sends that window to a 127.0.0.1 page that may not load. That is expected: copy its full address and paste it here.")));
     }
     wrap.appendChild(el("div", "cmcp-cv-lb-muted", tr("civitai_ui.shared_sign_in",
-      "comfyui-mcp keeps the sign-in on its computer. Everyone who uses this panel with this comfyui-mcp shares it.")));
+      "comfyui-mcp keeps the sign-in on its computer. Everyone who opens ComfyUI at this address with this comfyui-mcp shares it. At another address you sign in separately.")));
     const label = el("label", "cmcp-cv-frow");
     const stay = el("input");
     stay.type = "checkbox";

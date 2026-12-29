@@ -201,6 +201,7 @@ test("a reply that claims success without usable bytes is an error, never an emp
 test("each failure maps to the advice that fits it", () => {
   assert.equal(savedTokenOutcome(new CivitaiFileError("unsupported", "x")), "unsupported");
   assert.equal(savedTokenOutcome(new CivitaiFileError("no_token", "x")), "no_token");
+  assert.equal(savedTokenOutcome(new CivitaiFileError("token_withheld", "x")), "token_withheld");
   assert.equal(savedTokenOutcome(new CivitaiFileError("auth_required", "x")), "refused");
   for (const code of ["too_large", "http_error", "unreachable", "disabled", "bad_request", "timeout"]) {
     assert.equal(savedTokenOutcome(new CivitaiFileError(code, "x")), "failed", code);
