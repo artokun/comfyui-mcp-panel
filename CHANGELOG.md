@@ -16,7 +16,7 @@ All notable changes to this project are documented here. This project adheres to
 - If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. It works with an agent on another computer as well. The key is never saved in ComfyUI's settings or in the browser. An address with a user name and password in it isn't accepted.
 
 ### Changed
-- The CivitAI tab's sign-in and private calls now go through ComfyUI-MCP and need version 1.3.2 or newer, connected. That covers search in pictures, favorites, likes, collections and generation data. Browsing images, videos, models and creators works without it. (#2486)
+- The CivitAI tab's sign-in and private calls now go through ComfyUI-MCP and need version 1.3.2 or newer, connected. That covers search in pictures, favorites, likes, collections and generation data. Browsing images, videos, models and creators works without it.
 - Sign in to CivitAI once more after the update. The earlier sign-in file `comfyui-mcp-panel/civitai-oauth.json` in ComfyUI's user folder is no longer used, and you can delete it.
 - You sign in once, at whatever address you open ComfyUI: `localhost`, a network address, a tunnel or a pod. Signing out signs you out on all of them, and also asks CivitAI to end the sign-in.
 - The CivitAI tab loads its lists, pictures and videos from CivitAI directly, and no longer through ComfyUI. If ComfyUI runs with `--disable-api-nodes`, the tab can't load, because ComfyUI then forbids its page every other site.
