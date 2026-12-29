@@ -1,7 +1,7 @@
 // The servers in the Ollama part of the model picker: how addresses are compared and named,
 // and what this browser remembers.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createModelServerStore, foundElsewhere, hasLogin, looksLikeAddress, MODEL_SERVERS_KEY, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "../../web/js/lib/model-servers.js";
@@ -159,5 +159,18 @@ test("every frame about servers and their keys waits for a trusted connection", 
   for (const type of ["scan_model_server", "cancel_model_server_scan", "want_model_server_key", "save_model_server_key", "forget_model_server", "restore_model_server"]) {
     assert.ok(PANEL.includes(`type: "${type}"`), type);
     assert.match(type, /model_server/);
+  }
+});
+
+test("every label of the picker's servers is translated", () => {
+  const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+  const labels = [...read("web/js/cmcp-model-servers-ui.js").matchAll(/\btr\(\s*"([\w.]+)"/g)].map((m) => m[1]);
+  assert.ok(labels.length > 20);
+  const languages = readdirSync(new URL("../../locales/", import.meta.url)).filter((name) => name !== "en" && !name.includes("."));
+  assert.ok(languages.length > 5);
+  for (const language of languages) {
+    const texts = JSON.parse(read(`locales/${language}/main.json`)).comfyuiMcpPanel;
+    const missing = labels.filter((label) => !label.split(".").reduce((at, part) => at?.[part], texts));
+    assert.deepEqual(missing, [], language);
   }
 });

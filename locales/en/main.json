@@ -1149,7 +1149,6 @@
       "token_saved": "🔒 Token saved: {masked}",
       "transcripts_are_stored_in_this_browser_using": "Transcripts are stored in this browser using IndexedDB.",
       "ultra": "Ultra",
-      "undo": "Undo",
       "undo_the_last_turn_s_graph_edits": "undo the last turn's graph edits — revert the canvas to before your last message",
       "unknown_workflow": "Unknown workflow",
       "unloaded_models_freed_vram": "Unloaded models — freed VRAM",

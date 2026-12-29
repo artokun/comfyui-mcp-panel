@@ -557,7 +557,7 @@ export function createModelServers(deps) {
     const text = inUse
       ? tr("model_servers.removed_in_use", "Removed {server}. The agent now uses Ollama on its own computer.", { server: isolate(name) })
       : tr("model_servers.removed", "Removed {server}.", { server: isolate(name) });
-    const el = sentenceWithButton(text, tr("panel.undo", "Undo"), undo);
+    const el = sentenceWithButton(text, tr("media_ui.undo", "Undo"), undo);
     el.classList.add("cmcp-server-removed");
     el.setAttribute("role", "status");
     return el;
