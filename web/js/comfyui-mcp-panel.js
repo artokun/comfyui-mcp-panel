@@ -37108,6 +37108,10 @@ function buildPanel() {
   /** Makes the agent use the server of the picked model. False when it can't be told. */
   function useOllamaServer({ server, api, id }) {
     if (serverKey(server) === serverKey(ollamaInUse?.address) && api === ollamaInUse?.api) return true;
+    if (ollamaInUse?.fixed && serverKey(server) !== serverKey(ollamaInUse.address)) {
+      appendSystem(tr("model_servers.fixed", "The Ollama address is set where comfyui-mcp starts, so it can't be changed here."));
+      return false;
+    }
     const address = server ? fullAddress("ollama", server) : "";
     // The person typed this address in this browser, and now picks a model on it.
     if (address) confirmedAddresses.confirm("ollama", address);
@@ -37119,7 +37123,7 @@ function buildPanel() {
       appendSystem(tr("model_servers.not_sent", "The agent isn't connected, so it can't change to this server. Connect, then pick the model again."));
       return false;
     }
-    ollamaInUse = { address: address || "http://127.0.0.1:11434", api };
+    ollamaInUse = { ...ollamaInUse, address: address || "http://127.0.0.1:11434", api };
     modelServers.keep({ address, api });
     tellServerName();
     // ComfyUI's settings show the same.

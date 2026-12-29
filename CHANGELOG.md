@@ -6,6 +6,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Fixed
+- When the Ollama address is fixed where ComfyUI-MCP starts, the model picker keeps offering only that server, also after a model is picked.
+
 ## [1.3.3] - 2026-12-29
 
 ### Changed

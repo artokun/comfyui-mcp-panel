@@ -346,6 +346,17 @@ test('an address that is set where comfyui-mcp starts can not be changed here', 
   await expect(add(page)).toHaveCount(0)
 })
 
+test('a model of the server that is set where comfyui-mcp starts keeps it the only one', async ({ page, panel }) => {
+  agent.fixed = true
+  agent.at = `${BOX}/v1` // spoken to in the OpenAI style, and the scan finds Ollama's own API
+  await open(page, panel)
+  await row(page, BOX, 'qwen3:8b').click()
+  await expect.poll(chosen).toMatchObject({ base_url: BOX, api: 'ollama', model: 'qwen3:8b' })
+  await openPicker(page)
+  await expect(page.locator('[data-server]')).toHaveCount(1)
+  await expect(add(page)).toHaveCount(0)
+})
+
 test('an older agent gets no recent model from an address that is not confirmed', async ({ page, panel }) => {
   agent.old = true
   // ComfyUI's settings name the server, but nobody confirmed it here, so the agent isn't on it.
