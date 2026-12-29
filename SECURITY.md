@@ -78,6 +78,12 @@ By the Python code:
 | 127.0.0.1 | The agent's port, the user's launcher, and this ComfyUI. If ComfyUI listens on one certain address, that address is used for ComfyUI. |
 | Hugging Face (`huggingface.co`, `hf.co`, the mirror `hf-mirror.com`), CivitAI (`civitai.com`, `civitai.red`), `github.com`, ModelScope (`modelscope.cn`, `modelscope.ai`) | Model downloads. Redirects are followed only to these sites and their download servers (`_MODEL_HOSTS` and `_DOWNLOAD_SERVERS` in `py/model_download.py`, and the name of CivitAI's storage on Cloudflare R2 in `py/public_address.py`), only over https and only to public addresses. The address is checked again while connecting. Only `.safetensors`, `.sft` and `.gguf` files, up to a size limit. If the request brings an access key for the site, the key is sent to that site only, not along with a redirect to another host, and it is not stored. |
 
+The panel checks model downloads against `model-download-policy.json` and
+any additional rules in `COMFYUI_MCP_MODEL_POLICY_FILE`. Only the operator
+selects that file. `HF_ENDPOINT` helps identify a mirror when matching
+restrictions and grants no new network permissions. Policy checks make no
+external requests. See [Model downloads](README.md#model-downloads) for scope.
+
 By the browser, besides links that the user opens:
 
 | Host | Why |
@@ -131,7 +137,7 @@ words.
 | Network | `web/changelog.json` | Old release notes name two socket methods. | Text only |
 | Environment | `__init__.py` | The agent's port, ComfyUI's address and folder, and where agent programs are installed. | Read only |
 | Environment | `py/apps_routes.py`, `py/training_routes.py` | The folders for apps and training. | Read only |
-| Environment | `py/model_download.py`, `py/media_routes.py` | The owner settings, and the size limit for downloads. | Read only |
+| Environment | `py/model_download.py`, `py/media_routes.py` | Owner settings, download size limit, policy file and mirror identity. | Read only |
 | Scripts in SVG | `web/js/comfyui-mcp-panel.js`, `web/changelog.json` | The panel draws its icons as SVG and reads ComfyUI's fields for execution errors. Release notes name both words. | No script in any picture |
 
 ## Reporting a problem

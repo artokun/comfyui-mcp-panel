@@ -111,8 +111,8 @@ export const EXCEPTIONS = [
   {
     file: "py/model_download.py",
     rule: "python_environment_manipulation",
-    calls: { "os.environ.get(": 2 },
-    reason: "Reads whether model downloads are allowed, and the size limit. Nothing is changed.",
+    calls: { "os.environ.get(": 4 },
+    reason: "Reads whether model downloads are allowed, the size limit, the operator policy file and the Hugging Face mirror for matching. Nothing is changed.",
   },
   {
     file: "py/training_routes.py",

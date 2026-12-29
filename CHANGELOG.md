@@ -6,6 +6,13 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-29
+
+### Changed
+- The panel checks model sources before download, on redirects and before installing a file. Set `COMFYUI_MCP_MODEL_POLICY_FILE` on the ComfyUI host and MCP server to use the same restrictions.
+- A blocked request shows a clear message and stops. Other downloads, including Civitai and Hugging Face, remain available.
+
+
 ## [1.3.2] - 2026-12-28
 
 ### Added

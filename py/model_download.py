@@ -61,8 +61,10 @@ from collections import OrderedDict
 from urllib.parse import urlsplit
 
 try:
+    from . import model_download_policy as _policy
     from . import public_address as _ssrf
 except ImportError:  # loaded as a top-level module (the unit tests do this)
+    import model_download_policy as _policy
     import public_address as _ssrf
 
 _log = logging.getLogger("comfyui_mcp_panel.model_download")
@@ -397,12 +399,23 @@ def _ip_is_public(ip):
     return _ssrf._ip_public(ip)
 
 
-def _validate_spec(spec):
+async def _check_policy(urls, *, discard_partial=False):
+    extra = os.environ.get(_policy.POLICY_ENV)
+    endpoint = os.environ.get("HF_ENDPOINT", "").strip()
+    reason = await asyncio.to_thread(_policy.refusal, urls, extra, endpoint)
+    if reason:
+        raise _Refusal(403, _policy.BLOCKED, reason, discard_partial=discard_partial)
+
+
+async def _validate_spec(spec):
     """Turn the POST body into a checked request, or raise ``_Refusal``."""
     if not isinstance(spec, dict):
         raise _Refusal(400, "bad_request", "the request body must be a JSON object")
     url = spec.get("url")
-    _check_host(_check_url(url))
+    parts = _check_url(url)
+    resolved = _policy.resolve_file_page(url)
+    await _check_policy([url, resolved] if resolved != url else [url])
+    _check_host(parts)
 
     folder = spec.get("folder")
     if not _safe_segment(folder):
@@ -470,7 +483,8 @@ def _validate_spec(spec):
             headers[name] = value
 
     return {
-        "url": url,
+        "url": resolved,
+        "source": url,
         "folder": folder,
         "segments": segments,
         "filename": filename,
@@ -843,7 +857,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
         except (ValueError, UnicodeDecodeError):
             raise _Refusal(400, "bad_request", "the request body is not valid JSON") from None
 
-    async def _receive(job, resp, offset, partial, meta_path):
+    async def _receive(job, resp, offset, partial, meta_path, chain):
         """Stream one accepted 200/206 response into the partial file."""
         loop = asyncio.get_running_loop()
         ctype = (resp.headers.get("Content-Type") or "").lower()
@@ -946,6 +960,8 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
             on_disk_head = fh.read(_HEAD_BYTES)
         if not _looks_like_model(job["ext"], on_disk_head, size):
             raise _not_a_model(job["filename"])
+        # A source can be restricted while a multi-GB transfer is in progress.
+        await _check_policy(chain, discard_partial=True)
         _place(partial, job["_dest"])
         with contextlib.suppress(OSError):
             os.remove(meta_path)
@@ -960,9 +976,12 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
         offset, validator = _resume_point(partial, meta_path, job["_url_sha"])
         for _attempt in range(2):
             url = url0
+            chain = [job["_source"]] if job["_source"] != url0 else []
             start_over = False
             for _hop in range(_MAX_REDIRECTS + 1):
                 parts = _check_url(url, "a redirect target" if url != url0 else "url")
+                chain.append(url)
+                await _check_policy(chain)
                 _check_host(parts, redirected=url != url0)
                 if not await _host_is_public(parts.hostname):
                     raise _Refusal(
@@ -1004,7 +1023,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
                             )
                     else:
                         raise _http_refusal(resp.status, send_credentials)
-                    await _receive(job, resp, offset, partial, meta_path)
+                    await _receive(job, resp, offset, partial, meta_path, chain)
                     return
             else:
                 raise _Refusal(502, "http_error", "the host redirected too many times.")
@@ -1062,7 +1081,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
         if refused is not None:
             return refused
         try:
-            spec = _validate_spec(await _json_body(request, required=True))
+            spec = await _validate_spec(await _json_body(request, required=True))
             root, _dest_dir, dest, registered = _resolve_destination(
                 spec["folder"], spec["segments"], spec["filename"]
             )
@@ -1131,6 +1150,7 @@ def register(routes, web, cross_origin_denial=None, same_machine=_request_is_loc
             "started_at": time.time(),
             "finished_at": None,
             "_url": spec["url"],
+            "_source": spec["source"],
             "_url_sha": url_sha,
             "_headers": spec["headers"],
             "_root": root,

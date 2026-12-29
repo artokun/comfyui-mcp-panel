@@ -23,6 +23,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "py"))
@@ -206,6 +207,8 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
         os.environ.pop(md._OPT_IN_ENV, None)
         os.environ.pop(md._MAX_GB_ENV, None)
+        os.environ.pop(md._policy.POLICY_ENV, None)
+        os.environ.pop("HF_ENDPOINT", None)
 
         routes = web.RouteTableDef()
         md.register(routes, web, cross_origin_denial=type(self).cross_origin_denial)
@@ -284,6 +287,141 @@ class _RouteCase(unittest.IsolatedAsyncioTestCase):
         for root, _dirs, files in os.walk(self.fp.models_dir):
             found.extend(os.path.join(root, name) for name in files)
         return sorted(found)
+
+
+class ModelPolicy(_RouteCase):
+    """Check the pack route even when there is no MCP server in the loop."""
+
+    def write_policy(self, *rules):
+        path = os.path.join(self.tmp, "rules.json")
+        with open(path, "w", encoding="utf-8") as out:
+            json.dump({"version": 1, "deny": rules}, out)
+        os.environ[md._policy.POLICY_ENV] = path
+
+    async def test_blocked_before_dns_or_queue_even_with_caller_overrides(self):
+        self.write_policy("hf:Owner/Model", "civitai:421", "url:github.com/A/B/model file.gguf")
+        os.environ["HF_ENDPOINT"] = "https://my-mirror.example/prefix"
+        urls = [
+            "https://huggingface.co/OWNER/Model/resolve/main/model.safetensors?token=secret",
+            "https://hf.co/owner/%6dodel/resolve/abc/file.sft",
+            "https://www.huggingface.co/owner/model",
+            "https://www.hf.co/owner/model",
+            "https://www.hf-mirror.com/owner/model",
+            "https://hf-mirror.com/owner/model/file",
+            "https://hf-mirror.com/datasets/owner/model/resolve/main/file",
+            "https://huggingface.co/datasets/owner/model/blob/main/file",
+            "https://my-mirror.example/prefix/owner/model/resolve/main/file",
+            "https://civitai.com/api/download/models/421?type=Model",
+            "https://civitai.red/models/888?modelVersionId=421",
+            "https://api.civitai.com/models/888?modelVersionId=200&modelVersionId=421",
+            "https://github.com:443/a/b/model%20file.gguf/?key=secret#anchor",
+        ]
+        with mock.patch.object(md, "_host_is_public", new_callable=mock.AsyncMock) as dns:
+            for url in urls:
+                with self.subTest(url=url):
+                    body = await self.refused(
+                        403, "MODEL_DOWNLOAD_BLOCKED", url=url, headers={"Authorization": "Bearer secret"},
+                        policy={"version": 1, "deny": []}, ignore_policy=True,
+                    )
+                    self.assertTrue(body["error"].startswith("MODEL_DOWNLOAD_BLOCKED"))
+                    self.assertNotIn("secret", json.dumps(body))
+                    self.assertNotIn("http", body["error"])
+                    self.assertNotIn("Manager", body["error"])
+            dns.assert_not_awaited()
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_extra_policy_extends_the_bundle_and_does_not_block_neighbors(self):
+        self.write_policy("hf:owner/model", "url:github.com/owner/repo/a.sft")
+        bundle = Path(self.tmp) / "test-bundle.json"
+        bundle.write_text('{"version":1,"deny":["civitai:421"]}', encoding="utf-8")
+        with mock.patch.object(md._policy, "BUNDLED_POLICY", bundle):
+            await self.refused(403, "MODEL_DOWNLOAD_BLOCKED", url="https://civitai.com/api/download/models/421")
+            await self.refused(403, "MODEL_DOWNLOAD_BLOCKED", url="https://hf.co/owner/model/resolve/main/a.sft")
+            for url in (
+                "https://huggingface.co/owner/model-v2/resolve/main/file",
+                "https://civitai.com/api/download/models/4210",
+                "https://civitai.com/models/421?modelVersionId=300",
+                "https://example.com/api/download/models/421",
+                "https://github.com/owner/repo/a.sft.bak",
+            ):
+                await md._check_policy([url])
+
+    async def test_hf_file_rule_follows_the_file_across_mirrors_pages_and_redirect_forms(self):
+        os.environ["HF_ENDPOINT"] = "https://my-mirror.example/prefix/"
+        for kind, other in (("blob", "resolve"), ("resolve", "blob")):
+            self.write_policy("url:huggingface.co/datasets/owner/repo/{}/main/a.sft".format(kind))
+            for site in ("hf.co", "hf-mirror.com", "www.huggingface.co", "my-mirror.example/prefix"):
+                url = "https://{}/datasets/owner/repo/{}/main/a.sft?auth=x".format(site, other)
+                await self.refused(403, "MODEL_DOWNLOAD_BLOCKED", url=url)
+                await md._check_policy([url.replace("a.sft", "b.sft")])
+
+    async def test_selected_file_page_keeps_the_revision_path_and_query(self):
+        page = "https://huggingface.co/datasets/org/files/blob/8abef/sub/model%20name.gguf?x=%2B"
+        expected = page.replace("/blob/", "/resolve/")
+        spec = await md._validate_spec({"url": page, "folder": "loras", "filename": "model.gguf"})
+        self.assertEqual((spec["source"], spec["url"]), (page, expected))
+        for url in (expected, page.replace("huggingface.co", "github.com")):
+            self.assertEqual(md._policy.resolve_file_page(url), url)
+        self.write_policy("url:hf-mirror.com/datasets/org/files/resolve/8abef/sub/model name.gguf")
+        await self.refused(403, "MODEL_DOWNLOAD_BLOCKED", url=page.replace("huggingface.co", "hf-mirror.com"))
+
+    async def test_unreadable_or_malformed_policy_stops_only_the_transfer(self):
+        filename = os.path.join(self.tmp, "private-path.json")
+        os.environ[md._policy.POLICY_ENV] = filename
+        for invalid in (
+            None, "{", "{}", '{"version":true,"deny":[]}', '{"version":2,"deny":[]}',
+            '{"version":1,"deny":[],"allow":[]}', '{"version":1,"deny":"all"}',
+            '{"version":1,"deny":[null]}', '{"version":1,"deny":["civitai:not-an-id"]}',
+            '{"version":1,"deny":["hf:owner"]}', '{"version":1,"deny":["url:host/a?token=secret"]}',
+        ):
+            with self.subTest(invalid=invalid):
+                if invalid is not None:
+                    with open(filename, "w", encoding="utf-8") as out:
+                        out.write(invalid)
+                body = await self.refused(403, "MODEL_DOWNLOAD_BLOCKED")
+                self.assertNotIn("private-path", json.dumps(body))
+                self.assertNotIn("secret", json.dumps(body))
+        self.allow_mock_upstream()
+        self.write_policy("url:127.0.0.1/other")
+        started = await (await self.start(url=self.url("/model.safetensors"))).json()
+        self.assertEqual((await self.settle(started["id"]))["status"], "done")
+
+    async def test_redirect_is_blocked_before_the_second_request(self):
+        self.allow_mock_upstream()
+        self.write_policy("url:127.0.0.1/model.safetensors")
+        started = await (await self.start(url=self.url("/hop?to=/model.safetensors"))).json()
+        final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "MODEL_DOWNLOAD_BLOCKED"))
+        self.assertEqual([r["path"] for r in self.seen], ["/hop"])
+        self.assertEqual(self.files_under_models(), [])
+
+    async def test_fresh_policy_prevents_resume(self):
+        self.allow_mock_upstream()
+        url = self.url("/truncated")
+        started = await (await self.start(url=url)).json()
+        self.assertEqual((await self.settle(started["id"]))["status"], "error")
+        self.assertTrue(os.path.isfile(os.path.join(self.loras, "model.safetensors.partial")))
+        self.write_policy("url:127.0.0.1/truncated")
+        response = await self.start(url=url)
+        self.assertEqual((response.status, (await response.json())["code"]), (403, "MODEL_DOWNLOAD_BLOCKED"))
+        self.assertEqual(len(md._JOBS), 1)
+        self.assertEqual(len(self.seen), 1)
+
+    async def test_new_restriction_on_an_earlier_hop_stops_final_placement(self):
+        self.allow_mock_upstream()
+        self.write_policy()
+        sync_and_close = md._sync_and_close
+
+        def restrict_after_transfer(handle):
+            sync_and_close(handle)
+            self.write_policy("url:127.0.0.1/hop")
+
+        with mock.patch.object(md, "_sync_and_close", restrict_after_transfer):
+            started = await (await self.start(url=self.url("/hop?to=/model.safetensors"))).json()
+            final = await self.settle(started["id"])
+        self.assertEqual((final["status"], final["code"]), ("error", "MODEL_DOWNLOAD_BLOCKED"))
+        self.assertEqual([r["path"] for r in self.seen], ["/hop", "/model.safetensors"])
+        self.assertEqual(self.files_under_models(), [])
 
 
 class Refusals(_RouteCase):

@@ -999,8 +999,10 @@ export function createAppsContent(ctx, shell, opts = {}) {
      *  (→ action:"download"). */
     async function resolveModelCandidate(wf, fname) {
       let text = "";
-      try { text = toolText(await callTool("download_model", { action: "resolve_missing", workflow: wf })); }
-      catch { return null; }
+      const reply = await callTool("download_model", { action: "resolve_missing", workflow: wf });
+      // Error details can contain an identifier or URL. Never use them as a candidate.
+      if (reply?.ok === false) throw new Error(toolText(reply));
+      text = toolText(reply);
       if (!text) return null;
       const base = depBasename(fname);
       let inMatch = !base; // no filename → scan the whole doc

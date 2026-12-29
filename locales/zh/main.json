@@ -950,6 +950,7 @@
       "server_download_done_detail": "{name} 已在 ComfyUI 服务器的 {where} 中。",
       "server_download_exists": "已在 ComfyUI 服务器上",
       "server_download_exists_detail": "{name} 已存在于 {where}。",
+      "server_download_blocked": "下载已被策略阻止。请联系管理员复核。",
       "server_download_failed": "服务器下载失败",
       "server_download_failed_detail": "{name}：{reason}",
       "server_download_started": "正在 ComfyUI 服务器上下载",

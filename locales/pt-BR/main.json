@@ -1030,6 +1030,7 @@
       "server_download_done_detail": "{name} está no servidor do ComfyUI, em {where}.",
       "server_download_exists": "Já está no servidor do ComfyUI",
       "server_download_exists_detail": "{name} já está em {where}.",
+      "server_download_blocked": "A política bloqueou o download. Entre em contato com o administrador para solicitar uma revisão.",
       "server_download_failed": "Falha no download no servidor",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Baixando no servidor do ComfyUI",

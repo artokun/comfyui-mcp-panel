@@ -32,6 +32,17 @@ export const SERVER_DOWNLOAD_POLL_MS = 1500;
 export const SERVER_DOWNLOAD_BUSY_RETRY_MS = 4000;
 
 const TERMINAL = new Set(["done", "error", "cancelled"]);
+export const MODEL_DOWNLOAD_BLOCKED = "MODEL_DOWNLOAD_BLOCKED";
+
+// The bridge can wrap a tool denial in an MCP text item and put only a
+// generic failure in "error". Never present that item's raw text to the user.
+export function deniedModelToolReply(reply) {
+  if (reply?.tool !== "download_model" || reply.ok !== false) return false;
+  const content = reply.result?.content ?? reply.result;
+  return reply.code === MODEL_DOWNLOAD_BLOCKED ||
+    String(reply.error ?? "").includes(MODEL_DOWNLOAD_BLOCKED) ||
+    (Array.isArray(content) && content.some((part) => part?.text?.includes?.(MODEL_DOWNLOAD_BLOCKED)));
+}
 
 /**
  * Every `{ name, url, directory }` the serialized workflow lists as a model, at
@@ -180,6 +191,11 @@ export function createServerDownloadQueue({
 
   async function run(job) {
     const { model, body } = job;
+    const blocked = (reply) => {
+      if (reply?.json?.code !== MODEL_DOWNLOAD_BLOCKED) return false;
+      emit({ type: "failed", model, body, code: MODEL_DOWNLOAD_BLOCKED, message: MODEL_DOWNLOAD_BLOCKED });
+      return true;
+    };
     let reply;
     for (;;) {
       try {
@@ -187,6 +203,7 @@ export function createServerDownloadQueue({
       } catch (err) {
         return emit({ type: "failed", model, body, message: err?.message || String(err) });
       }
+      if (blocked(reply)) return;
       // Every slot on the server is taken — by the agent, or another tab. Wait.
       if (reply?.status === 429) {
         await sleep(busyRetryMs);
@@ -218,6 +235,7 @@ export function createServerDownloadQueue({
       } catch {
         next = null;
       }
+      if (blocked(next)) return;
       if (next?.status === 200 && next.json?.ok === true) {
         view = next.json;
         misses = 0;
