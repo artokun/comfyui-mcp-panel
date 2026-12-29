@@ -227,6 +227,7 @@
       "civitai_error": "CivitAI error: ",
       "civitai_image": "CivitAI image",
       "civitai_permissions_changed_use_the_account_button": "CivitAI permissions changed -- use the account button to sign out and back in.",
+      "civitai_refused_the_sign_in": "CivitAI refused this download with your sign-in. The file may need early access or a purchase on that account.",
       "civitai_refused_the_sign_in_and_token": "CivitAI refused this download even with your sign-in or saved token — the file may need early access or a purchase, or the CivitAI token in “{card}” is no longer valid.",
       "civitai_video": "CivitAI video",
       "clear": "Clear",

@@ -1490,6 +1490,9 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
       say(tr("civitai_ui.civitai_refused_the_sign_in_and_token",
         "CivitAI refused this download even with your sign-in or saved token — the file may need early access or a purchase, or the CivitAI token in “{card}” is no longer valid.",
         { card }), "warn");
+    } else if (outcome === "signin_refused") {
+      say(tr("civitai_ui.civitai_refused_the_sign_in",
+        "CivitAI refused this download with your sign-in. The file may need early access or a purchase on that account."), "warn");
     } else if (outcome === "token_withheld") {
       say(tr("civitai_ui.this_file_needs_a_sign_in_here",
         "This browser can't read the file by itself. Sign in to CivitAI on this tab (the account 👤 button), then try again. The token saved in “{card}” is used only with the ComfyUI that comfyui-mcp started with.",

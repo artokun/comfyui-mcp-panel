@@ -113,6 +113,7 @@ for (const [status, sentence, fileCode] of [
   [false, /Sign in to CivitAI \(the account/],
   // A token is saved, so adding one is no advice.
   [false, /Sign in to CivitAI on this tab .* used only with the ComfyUI that comfyui-mcp started with/, 'token_withheld'],
+  [true, /refused this download with your sign-in\. The file may need early access/, 'signin_refused'],
   // An older comfyui-mcp has no sign-in to send the user to.
   ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/],
   ['other_comfyui', /Open the CivitAI tab in that ComfyUI/]
@@ -133,6 +134,7 @@ for (const [status, sentence, fileCode] of [
     await page.getByRole('button', { name: /onto canvas/ }).first().click()
     await expect(page.getByText(sentence).first()).toBeVisible()
     if (fileCode) await expect(page.getByText(/add your CivitAI token/)).toHaveCount(0)
+    if (fileCode === 'signin_refused') await expect(page.getByText(/CivitAI token/)).toHaveCount(0)
   })
 }
 

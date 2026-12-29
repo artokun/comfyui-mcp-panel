@@ -175,15 +175,16 @@ export function routeCivitaiFileFrame(pending, msg, clearTimer = clearTimeout) {
  *                   nor a saved token.
  *   "token_withheld" — the same, except that a token is saved and this page may not use it.
  *   "refused"     — CivitAI turned what it has down for this file.
+ *   "signin_refused" — the same, and the saved token was not tried.
  *   "failed"      — anything else (network, size cap, a dropped bridge).
  *
  * @param {any} err
- * @returns {"unsupported"|"no_token"|"token_withheld"|"refused"|"failed"}
+ * @returns {"unsupported"|"no_token"|"token_withheld"|"refused"|"signin_refused"|"failed"}
  */
 export function savedTokenOutcome(err) {
   const code = err && typeof err.code === "string" ? err.code : "";
   if (code === "unsupported") return "unsupported";
-  if (code === "no_token" || code === "token_withheld") return code;
+  if (code === "no_token" || code === "token_withheld" || code === "signin_refused") return code;
   if (code === "auth_required") return "refused";
   return "failed";
 }
