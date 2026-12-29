@@ -210,8 +210,11 @@ test('an answer that fails on a key has the button too, and then sends the messa
 
 test('a user name and password in the address are never sent', async ({ page, panel }) => {
   await open(page, panel)
-  await scanFor(page, 'https://me:made-up@gpu-box')
-  await expect(page.locator('.cmcp-server-add')).toContainText('Leave the user name and password out')
+  for (const pasted of ['https://me:made-up@gpu-box', 'export OLLAMA_HOST="http://me:made-up@gpu-box:11434"']) {
+    await scanFor(page, pasted)
+    await expect(page.locator('.cmcp-server-add')).toContainText('Leave the user name and password out')
+    await page.keyboard.press('Escape')
+  }
   expect(JSON.stringify(agent.frames)).not.toContain('made-up')
 })
 

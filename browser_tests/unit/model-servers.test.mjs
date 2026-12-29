@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createModelServerStore, looksLikeAddress, MODEL_SERVERS_KEY, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "../../web/js/lib/model-servers.js";
+import { createModelServerStore, hasLogin, looksLikeAddress, MODEL_SERVERS_KEY, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "../../web/js/lib/model-servers.js";
 
 const PANEL = readFileSync(new URL("../../web/js/comfyui-mcp-panel.js", import.meta.url), "utf8");
 
@@ -110,4 +110,16 @@ test("the picker has no field for a key: API Keys is the only place", () => {
   const ui = readFileSync(new URL("../../web/js/cmcp-model-servers-ui.js", import.meta.url), "utf8");
   assert.doesNotMatch(ui, /type = "password"/);
   assert.match(ui, /deps\.openKeys\(result\.address\)/);
+});
+
+test("a user name or a password is seen in every form that can be pasted", () => {
+  for (const text of [
+    "http://me:made-up@gpu-box:11434",
+    "me@gpu-box",
+    "OLLAMA_HOST=http://me:made-up@gpu-box",
+    'export OLLAMA_HOST="me:made-up@gpu-box:11434"',
+    "(http://me:made-up@gpu-box)",
+    "curl http://me:made-up@gpu-box:11434/api/tags",
+  ]) assert.ok(hasLogin(text), text);
+  for (const text of ["gpu-box", "http://gpu-box:11434/team/@me", "curl http://gpu-box:11434/api/chat -d @body.json", ""]) assert.ok(!hasLogin(text), text);
 });

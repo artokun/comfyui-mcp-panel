@@ -93,7 +93,7 @@
   },
   "comfyui-mcp_ollama_api": {
     "name": "Uç nokta türü",
-    "tooltip": "Ollama arka ucunun uç noktasıyla nasıl konuşacağı. 'Ollama (yerel)', yerel Ollama'nızdaki yerleşik /api/chat adresini kullanır. 'OpenAI uyumlu' ise /chat/completions konuşur — OpenRouter, vLLM, LM Studio, DeepSeek vb. için bunu kullanın (temel adresi aşağıya yazın; API anahtarı orkestratörün ortam değişkenlerinden gelir, örneğin OPENROUTER_API_KEY). YENİ oturumlarda geçerli olur — değiştirdikten sonra Bağlantıyı kes, sonra Bağlan."
+    "tooltip": "Ollama arka ucunun uç noktasıyla nasıl konuşacağı. 'Ollama (yerel)', yerel Ollama'nızdaki yerleşik /api/chat adresini kullanır. 'OpenAI uyumlu' ise /chat/completions konuşur — OpenRouter, vLLM, LM Studio, DeepSeek vb. için bunu kullanın (temel adresi aşağıya yazın; anahtarını “API Anahtarları” altında girin veya OPENROUTER_API_KEY değişkenini ComfyUI-MCP'nin başlatıldığı yerde ayarlayın). YENİ oturumlarda geçerli olur — değiştirdikten sonra Bağlantıyı kes, sonra Bağlan."
   },
   "comfyui-mcp_ollama_baseUrl": {
     "name": "Uç nokta temel adresi",

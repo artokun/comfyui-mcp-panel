@@ -104,6 +104,10 @@ export function createModelServerStore(storage) {
 /** "7.2B" as it is, "630.17M" as "630M". */
 export const paramsText = (params) => String(params ?? "").replace(/^\d{3,}\.\d+/, (n) => String(Math.round(Number(n))));
 
+/** A user name or a password before the host, however the address was pasted: alone, in
+ *  brackets, in a command or after OLLAMA_HOST=. */
+export const hasLogin = (text) => /(?:^|\s|\/\/)[^\s/]+@/.test(String(text ?? ""));
+
 /** Is this an address, and not a search for a model? "mistral:7b" and "nemo:2407" are models. */
 export function looksLikeAddress(text) {
   const t = String(text ?? "").trim().replace(/^["'`]+|["'`,;]+$/g, "");

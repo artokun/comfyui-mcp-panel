@@ -8195,7 +8195,7 @@ function panelSettingsList() {
       tooltip:
         "How the Ollama backend talks to its endpoint. 'Ollama (local)' uses the native /api/chat on your local " +
         "Ollama. 'OpenAI-compatible' speaks /chat/completions — use it for OpenRouter, vLLM, LM Studio, DeepSeek " +
-        "etc. (set the base URL below; the API key comes from the orchestrator's env, e.g. OPENROUTER_API_KEY). " +
+        "etc. (set the base URL below; enter its key under API Keys, or set OPENROUTER_API_KEY where ComfyUI-MCP starts). " +
         "Applies to NEW sessions — Disconnect then Connect after changing.",
       type: "combo",
       get options() {

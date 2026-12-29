@@ -8,7 +8,7 @@
 
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
-import { createModelServerStore, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText } from "./lib/model-servers.js";
+import { createModelServerStore, hasLogin, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText } from "./lib/model-servers.js";
 
 const FRESH_MS = 15000; // opening the picker again within this time asks nobody
 const RETRY_MS = 5000; // a server that is down, while the picker is open
@@ -310,7 +310,7 @@ export function createModelServers(deps) {
     const typed = input.value.trim();
     if (!typed || !field || field.busy) return;
     // It would end up in ComfyUI's settings, where every browser can read it.
-    if (/^(?:.*\s)?["']?(?:[a-z][a-z\d+.-]*:\/\/)?[^/\s]*@/i.test(typed)) {
+    if (hasLogin(typed)) {
       field = { busy: false, note: tr("model_servers.no_login", "Leave the user name and password out of the address.") };
       drawAdd();
       return;

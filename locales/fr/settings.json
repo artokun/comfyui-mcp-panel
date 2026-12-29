@@ -93,7 +93,7 @@
   },
   "comfyui-mcp_ollama_api": {
     "name": "Type d'endpoint",
-    "tooltip": "Comment le backend Ollama dialogue avec son endpoint. « Ollama (local) » utilise nativement /api/chat sur votre Ollama local. « Compatible OpenAI » parle /chat/completions — à utiliser pour OpenRouter, vLLM, LM Studio, DeepSeek, etc. (renseignez l'URL de base ci-dessous ; la clé API provient de l'environnement de l'orchestrateur, par ex. OPENROUTER_API_KEY). S'applique aux NOUVELLES sessions — Déconnecter puis Connecter après changement."
+    "tooltip": "Comment le backend Ollama dialogue avec son endpoint. « Ollama (local) » utilise nativement /api/chat sur votre Ollama local. « Compatible OpenAI » parle /chat/completions — à utiliser pour OpenRouter, vLLM, LM Studio, DeepSeek, etc. (renseignez l'URL de base ci-dessous ; saisissez sa clé dans « Clés API », ou définissez OPENROUTER_API_KEY là où ComfyUI-MCP démarre). S'applique aux NOUVELLES sessions — Déconnecter puis Connecter après changement."
   },
   "comfyui-mcp_ollama_baseUrl": {
     "name": "URL de base de l'endpoint",

@@ -93,7 +93,7 @@
   },
   "comfyui-mcp_ollama_api": {
     "name": "端點類型",
-    "tooltip": "Ollama 後端要用哪種方式跟端點溝通。選「Ollama（本機）」會使用本機 Ollama 原生的 /api/chat。選「OpenAI 相容」則走 /chat/completions —— OpenRouter、vLLM、LM Studio、DeepSeek 等請用這個（並在下方設定基底網址；API 金鑰取自協調器的環境變數，例如 OPENROUTER_API_KEY 之類）。只影響「新的」工作階段 —— 改完請先「中斷連線」再「連線」。"
+    "tooltip": "Ollama 後端要用哪種方式跟端點溝通。選「Ollama（本機）」會使用本機 Ollama 原生的 /api/chat。選「OpenAI 相容」則走 /chat/completions —— OpenRouter、vLLM、LM Studio、DeepSeek 等請用這個（並在下方設定基底網址；金鑰請在「API 金鑰」中輸入，或在啟動 ComfyUI-MCP 的環境中設定 OPENROUTER_API_KEY）。只影響「新的」工作階段 —— 改完請先「中斷連線」再「連線」。"
   },
   "comfyui-mcp_ollama_baseUrl": {
     "name": "端點基底網址",

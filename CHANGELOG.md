@@ -13,7 +13,7 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Changed
 - Recently used Ollama models come back with their server, and the line about a changed model names it.
-- Searching the model picker for "llama" finds models with that name instead of everything from Ollama.
+- Searching the model picker for "llama" finds models with that name instead of everything from Ollama. The names of providers and servers now match from the start of a word.
 - Long model names in the picker show their end, such as `q4_K_M`, as well as their start.
 
 ### Fixed
