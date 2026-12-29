@@ -1764,6 +1764,7 @@ export function createCivitaiContent(ctx, shell, opts = {}) {
         `Please download the CivitAI ${detail.type} "${detail.name}"` +
         (version.name ? ` (version "${version.name}")` : "") +
         ` — model_id ${detail.id}, version ${version.id} — into ${subfolder}, then we'll use it.` +
+        ` Use download_model. If it returns MODEL_DOWNLOAD_BLOCKED, report the refusal and stop without retrying or switching sources.` +
         `\n\nLive CivitAI lightbox (what I'm looking at):\n${JSON.stringify(live)}`);
       ctx.bringChatForward();
       toast(tr("civitai_ui.asked_the_agent_to_download_it", "Asked the agent to download it."));

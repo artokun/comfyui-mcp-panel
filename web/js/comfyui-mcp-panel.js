@@ -594,7 +594,9 @@ import { PANEL_CONTROLS_CSS } from "./lib/panel-styles.js";
 import { canPreviewWorkflow, drawWorkflowPreview } from "./lib/workflow-preview.js";
 import {
   createServerDownloadQueue,
+  deniedModelToolReply,
   installMissingModelDownloads,
+  MODEL_DOWNLOAD_BLOCKED,
 } from "./lib/missing-model-download.js";
 import { withoutFrontendVirtualTypes } from "./lib/frontend-virtual-nodes.js";
 import { collectFrontendVirtualTypes } from "./lib/virtual-registry.js";
@@ -1929,6 +1931,11 @@ function refreshModelDownloadCapability() {
   return modelDownloadCapabilityProbe;
 }
 
+function modelDownloadBlockedMessage() {
+  return MODEL_DOWNLOAD_BLOCKED + " — " +
+    tr("panel.server_download_blocked", "Download blocked by policy. Contact the operator for review.");
+}
+
 function installServerSideMissingModelDownloads(appRef) {
   if (typeof HTMLAnchorElement === "undefined") return;
   const toast = (severity, summary, detail, life = 6000) => {
@@ -2005,7 +2012,7 @@ function installServerSideMissingModelDownloads(appRef) {
           tr("panel.server_download_failed", "Server download failed"),
           tr("panel.server_download_failed_detail", "{name}: {reason}", {
             name,
-            reason: event.message || "",
+            reason: event.code === MODEL_DOWNLOAD_BLOCKED ? modelDownloadBlockedMessage() : event.message || "",
           }),
           12000,
         );
@@ -3422,7 +3429,7 @@ const DOCS_URL = "https://comfyui-mcp.artokun.io/docs";
 // could never catch the real failure, that set-version.mjs was not run at all,
 // since one script writes them together. That is how 0.15.86..0.15.96 shipped
 // still announcing 0.15.85.
-const PANEL_VERSION = "1.3.2";
+const PANEL_VERSION = "1.3.3";
 
 // #1269 — ONE panel bundle per page, arbitrated AT MODULE SCOPE, before either
 // copy's registration polling can run. Two installs of this pack (a git clone at
@@ -31795,7 +31802,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
         if (pend) {
           pendingCalls.delete(msg.cid);
           clearTimeout(pend.timer);
-          pend.resolve(msg);
+          pend.resolve(deniedModelToolReply(msg) ? { ...msg, error: modelDownloadBlockedMessage() } : msg);
         }
         return;
       }

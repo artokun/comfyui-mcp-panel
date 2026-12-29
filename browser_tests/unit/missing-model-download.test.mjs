@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import {
   collectWorkflowModels,
   createServerDownloadQueue,
+  deniedModelToolReply,
   findWorkflowModel,
   installMissingModelDownloads,
   serverDownloadRequest,
@@ -342,6 +343,47 @@ test("a missing-model download click goes to the server and never reaches the br
   assert.deepEqual(taken, [
     { model: VAE, body: { url: VAE.url, folder: "vae", filename: VAE.name } },
   ]);
+});
+
+test("a policy denial on start or poll ends the queue entry without retry or browser fallback", async () => {
+  for (const phase of ["start", "poll"]) {
+    const denial = { ok: false, code: "MODEL_DOWNLOAD_BLOCKED", error: "private details" };
+    const calls = [];
+    const events = [];
+    const queue = createServerDownloadQueue({
+      start: async () => {
+        calls.push("start");
+        if (phase === "start") return { status: 403, json: denial };
+        return { status: 202, json: { ok: true, status: "downloading", id: "example" } };
+      },
+      poll: async () => {
+        calls.push("poll");
+        return { status: 200, json: { ...denial, ok: true, status: "error" } };
+      },
+      sleep: tick,
+      onEvent: (event) => events.push(event),
+    });
+    const { anchor, browserClicks } = installed({ enqueue: queue.enqueue });
+    anchor({ href: VAE.url, download: VAE.name, target: "_blank" }).click();
+    await settle();
+    assert.deepEqual(calls, phase === "start" ? ["start"] : ["start", "poll"]);
+    assert.equal(queue.pending, 0);
+    assert.equal(browserClicks.length, 0);
+    assert.equal(events.at(-1).type, "failed");
+    assert.equal(events.at(-1).code, "MODEL_DOWNLOAD_BLOCKED");
+    assert.equal(events.at(-1).message, "MODEL_DOWNLOAD_BLOCKED");
+  }
+});
+
+test("the bridge recognizes policy failures wrapped in MCP content only for failed model calls", () => {
+  const result = [{ type: "text", text: "Error: MODEL_DOWNLOAD_BLOCKED: This source is restricted." }];
+  const frame = { tool: "download_model", ok: false, error: "tool returned an error", result };
+  assert.equal(deniedModelToolReply(frame), true);
+  assert.equal(deniedModelToolReply({ ...frame, result: { content: result } }), true);
+  assert.equal(deniedModelToolReply({ ...frame, result: [], code: "MODEL_DOWNLOAD_BLOCKED" }), true);
+  assert.equal(deniedModelToolReply({ ...frame, result: [], error: "auth_required" }), false);
+  assert.equal(deniedModelToolReply({ ...frame, tool: "other_tool" }), false);
+  assert.equal(deniedModelToolReply({ ...frame, ok: true }), false);
 });
 
 test("every other anchor click is the browser's, with its own `this` and arguments", () => {

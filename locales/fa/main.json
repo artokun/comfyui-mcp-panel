@@ -990,6 +990,7 @@
       "server_download_done_detail": "{name} روی سرور ComfyUI در {where} قرار دارد.",
       "server_download_exists": "از قبل روی سرور ComfyUI هست",
       "server_download_exists_detail": "{name} از قبل در {where} وجود دارد.",
+      "server_download_blocked": "خط‌مشی دانلود را مسدود کرد. برای بررسی با مدیر تماس بگیرید.",
       "server_download_failed": "دانلود روی سرور ناموفق بود",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "در حال دانلود روی سرور ComfyUI",

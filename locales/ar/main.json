@@ -1150,6 +1150,7 @@
       "server_download_done_detail": "{name} موجود على خادم ComfyUI في {where}.",
       "server_download_exists": "موجود مسبقًا على خادم ComfyUI",
       "server_download_exists_detail": "{name} موجود مسبقًا في {where}.",
+      "server_download_blocked": "حظرت السياسة التنزيل. تواصل مع المسؤول للمراجعة.",
       "server_download_failed": "فشل التنزيل على الخادم",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "جارٍ التنزيل على خادم ComfyUI",

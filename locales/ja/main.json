@@ -950,6 +950,7 @@
       "server_download_done_detail": "{name} は ComfyUI サーバーの {where} にあります。",
       "server_download_exists": "ComfyUI サーバーに既にあります",
       "server_download_exists_detail": "{name} は既に {where} にあります。",
+      "server_download_blocked": "ポリシーによってダウンロードがブロックされました。管理者に確認を依頼してください。",
       "server_download_failed": "サーバーでのダウンロードに失敗しました",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "ComfyUI サーバーでダウンロード中",

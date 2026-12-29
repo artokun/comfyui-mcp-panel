@@ -1070,6 +1070,7 @@
       "server_download_done_detail": "{name} находится на сервере ComfyUI в {where}.",
       "server_download_exists": "Уже есть на сервере ComfyUI",
       "server_download_exists_detail": "{name} уже находится в {where}.",
+      "server_download_blocked": "Скачивание заблокировано правилами. Обратитесь к администратору для проверки.",
       "server_download_failed": "Не удалось загрузить на сервер",
       "server_download_failed_detail": "{name}: {reason}",
       "server_download_started": "Загрузка на сервере ComfyUI",
