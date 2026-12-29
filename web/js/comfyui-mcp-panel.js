@@ -50027,7 +50027,7 @@ function buildPanel() {
       if (!prefs.model) prefs.model = pickDefaultModel(modelCatalog);
       savePrefs(prefs);
       refreshModelChip();
-      client?.sendFrame?.({ type: "set_options", model: null, effort: prefs.effort ?? null });
+      client?.sendFrame?.({ type: "set_options", model: null, auto: true, effort: prefs.effort ?? null });
       appendSystem(tr("panel.model_auto_the_agent_picks", "Model → Auto (the agent picks)."));
       return;
     }
