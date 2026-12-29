@@ -756,9 +756,12 @@ export function buildHelloPayload({
   workflowUuid,
   lostReplies,
   viewing,
+  locale,
 } = {}) {
   const frame = {
     type: "hello",
+    // The language of the panel, for what the agent's bridge writes into the chat.
+    ...(locale ? { locale } : {}),
     tab_id: tabId,
     title,
     panel_version: panelVersion,

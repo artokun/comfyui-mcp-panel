@@ -93,11 +93,15 @@
   },
   "comfyui-mcp_ollama_api": {
     "name": "エンドポイントの種類",
-    "tooltip": "Ollama バックエンドがエンドポイントと通信する方法です。「Ollama (local)」はローカルの Ollama のネイティブな /api/chat を使います。「OpenAI-compatible」は /chat/completions を話すので、OpenRouter、vLLM、LM Studio、DeepSeek などに使ってください（ベース URL は下で設定し、API キーはオーケストレーターの環境変数（例: OPENROUTER_API_KEY ）から取得します）。新しいセッションから適用されるため、変更後は切断してから接続し直してください。"
+    "tooltip": "Ollama バックエンドがエンドポイントと通信する方法です。「Ollama (local)」はローカルの Ollama のネイティブな /api/chat を使います。「OpenAI-compatible」は /chat/completions を話すので、OpenRouter、vLLM、LM Studio、DeepSeek などに使ってください（ベース URL は下で設定し、キーは「API キー」で入力するか、ComfyUI-MCP を起動する環境で OPENROUTER_API_KEY を設定します）。新しいセッションから適用されるため、変更後は切断してから接続し直してください。"
   },
   "comfyui-mcp_ollama_baseUrl": {
     "name": "エンドポイントのベース URL",
     "tooltip": "上のエンドポイントのベース URL です。ローカルの Ollama（http://127.0.0.1:11434）を使う場合は空欄のままにしてください。OpenAI 互換のエンドポイントでは /v1 まで含めます（例: https://openrouter.ai/api/v1）。新しいセッションから適用されるため、変更後は切断してから接続し直してください。"
+  },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Ollama サーバーのキー",
+    "tooltip": "「API キー」を開きます。キーを求める Ollama サーバーごとに項目があります。キーはエージェントが保存し、ComfyUI の設定には入りません。"
   },
   "comfyui-mcp_custom_baseUrl": {
     "name": "エンドポイントのベース URL",
