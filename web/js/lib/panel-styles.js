@@ -311,7 +311,7 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-hist-clear:disabled { color: var(--cmcp-muted); cursor: not-allowed; }
 
 /* Model, provider and reasoning effort */
-.cmcp-model-pop { bottom: calc(var(--cmcp-hit) + 0.75rem); max-height: min(32rem, 100cqh - 6rem); padding: 0.375rem; }
+.cmcp-model-pop { bottom: calc(var(--cmcp-hit) + 0.75rem); max-height: min(32rem, 100cqh - 6rem); padding: 0.375rem; scroll-padding-block: 2.75rem 3rem; }
 .cmcp-model-nav:not([hidden]) {
   display: flex; gap: 0.25rem; position: sticky; top: -0.375rem; z-index: 1;
   padding-block: 0.375rem; background: var(--cmcp-surface);
@@ -338,6 +338,11 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-modelrow .lbl, .cmcp-modelrow .sub, .cmcp-model-option small, .cmcp-provtag {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
+/* A model's name reads left to right in every language. */
+.cmcp-modelrow .lbl.split { display: flex; direction: ltr; }
+.cmcp-modelrow:dir(rtl) .lbl.split { justify-content: flex-end; }
+.cmcp-modelrow .lbl.split span { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cmcp-modelrow .lbl.split span:last-child { flex-shrink: 0; }
 .cmcp-modelrow .lbl, .cmcp-model-option .lbl { grid-column: 1; font-weight: 500; font-size: var(--cmcp-label); }
 .cmcp-modelrow .sub, .cmcp-model-option small { grid-column: 1; font-size: var(--cmcp-caption); color: var(--cmcp-muted); margin: 0; }
 .cmcp-modelrow .lbl:has(+ .sub) { align-self: end; }

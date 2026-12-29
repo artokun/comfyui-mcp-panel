@@ -130,7 +130,7 @@ function buildRecorder() {
             detachInvalidCurrentThread, workflowTabId, getWorkflowTitle, pickDefaultModel,
             capHistoryThreads, setActiveThread, ssGet, ssSet, workflowVersionSnapshot,
             persistThreads, extractA2UIFences, commitStream, appendAgent, paintFenceSpecs,
-            bumpThinking, noteActivity, onStreamDelta, renderTodo } = deps;
+            bumpThinking, dropKeyAsks, noteActivity, onStreamDelta, renderTodo } = deps;
 
     // --- the panel's own mutable state, exactly the names record() closes over
     let thread = null;
@@ -219,6 +219,7 @@ function buildRecorder() {
     appendAgent: (text) => painted.push({ kind: "agent", text }),
     paintFenceSpecs: () => painted.push({ kind: "fence-specs" }),
     bumpThinking: () => painted.push({ kind: "bump" }),
+    dropKeyAsks: () => {},
     noteActivity: () => painted.push({ kind: "activity" }),
     onStreamDelta: (msg) => painted.push({ kind: "delta", id: msg?.id ?? null }),
     renderTodo: (items) => painted.push({ kind: "todo", n: items?.length ?? 0 }),

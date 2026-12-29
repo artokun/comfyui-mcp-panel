@@ -93,11 +93,15 @@
   },
   "comfyui-mcp_ollama_api": {
     "name": "엔드포인트 유형",
-    "tooltip": "Ollama 백엔드가 엔드포인트와 통신하는 방식입니다. 'Ollama (local)'은 로컬 Ollama의 기본 /api/chat을 사용합니다. 'OpenAI-compatible'은 /chat/completions를 사용하며 OpenRouter, vLLM, LM Studio, DeepSeek 등에 쓰세요(아래에서 기본 URL을 지정하고, API 키는 오케스트레이터의 환경 변수(예: OPENROUTER_API_KEY)에서 가져옵니다). 새 세션부터 적용되므로 변경한 뒤에는 연결을 끊었다가 다시 연결하세요."
+    "tooltip": "Ollama 백엔드가 엔드포인트와 통신하는 방식입니다. 'Ollama (local)'은 로컬 Ollama의 기본 /api/chat을 사용합니다. 'OpenAI-compatible'은 /chat/completions를 사용하며 OpenRouter, vLLM, LM Studio, DeepSeek 등에 쓰세요(아래에서 기본 URL을 지정하고, 키는 'API 키'에 입력하거나 ComfyUI-MCP를 시작하는 환경에서 OPENROUTER_API_KEY 변수를 설정하세요). 새 세션부터 적용되므로 변경한 뒤에는 연결을 끊었다가 다시 연결하세요."
   },
   "comfyui-mcp_ollama_baseUrl": {
     "name": "엔드포인트 기본 URL",
     "tooltip": "위 엔드포인트의 기본 URL입니다. 로컬 Ollama(http://127.0.0.1:11434)를 쓸 때는 비워 두세요. OpenAI 호환 엔드포인트에는 /v1을 포함하세요(예: https://openrouter.ai/api/v1). 새 세션부터 적용되므로 변경한 뒤에는 연결을 끊었다가 다시 연결하세요."
+  },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Ollama 서버 키",
+    "tooltip": "API 키를 엽니다. 키를 요구하는 Ollama 서버마다 항목이 하나씩 있습니다. 키는 ComfyUI 설정이 아니라 에이전트가 저장합니다."
   },
   "comfyui-mcp_custom_baseUrl": {
     "name": "엔드포인트 기본 URL",
