@@ -99,6 +99,10 @@
     "name": "エンドポイントのベース URL",
     "tooltip": "上のエンドポイントのベース URL です。ローカルの Ollama（http://127.0.0.1:11434）を使う場合は空欄のままにしてください。OpenAI 互換のエンドポイントでは /v1 まで含めます（例: https://openrouter.ai/api/v1）。新しいセッションから適用されるため、変更後は切断してから接続し直してください。"
   },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Ollama サーバーのキー",
+    "tooltip": "「API キー」を開きます。キーを求める Ollama サーバーごとに項目があります。キーはエージェントが保存し、ComfyUI の設定には入りません。"
+  },
   "comfyui-mcp_custom_baseUrl": {
     "name": "エンドポイントのベース URL",
     "tooltip": "OpenAI 互換であればどのエンドポイントでも構いません — vLLM、DeepSeek、Together、Azure OpenAI、別のマシンで動く llama-server など。/v1 まで含めてください（例: http://192.168.1.20:8000/v1）。オーケストレーターが保存し、すぐに反映されます。サーバーがキーを必要とする場合は、下の「API キーを設定…」を使ってください。空欄にするとこのプロバイダーは無効になります。"

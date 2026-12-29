@@ -99,6 +99,10 @@
     "name": "端點基底網址",
     "tooltip": "上面那個端點的基底網址。使用本機 Ollama 請留空（http://127.0.0.1:11434）。OpenAI 相容端點要包含 /v1（例如 https://openrouter.ai/api/v1）。只影響「新的」工作階段 —— 改完請先「中斷連線」再「連線」。"
   },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Ollama 伺服器金鑰",
+    "tooltip": "開啟「API 金鑰」，每個需要金鑰的 Ollama 伺服器在那裡都有自己的項目。金鑰由代理保存，不會寫入 ComfyUI 設定。"
+  },
   "comfyui-mcp_custom_baseUrl": {
     "name": "端點基底網址",
     "tooltip": "任何 OpenAI 相容的端點 —— vLLM、DeepSeek、Together、Azure OpenAI、跑在另一台機器上的 llama-server… 網址要包含 /v1（例如 http://192.168.1.20:8000/v1）。由協調器保存並立即套用；如果伺服器需要金鑰，請用下方的「設定 API 金鑰…」。留空則停用這個供應商。"

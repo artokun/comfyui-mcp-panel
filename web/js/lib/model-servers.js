@@ -8,6 +8,7 @@
 export const MODEL_SERVERS_KEY = "comfyui-mcp.panel.modelServers";
 const MAX_KEPT = 20;
 const APIS = ["ollama", "openai"];
+const MAX_LABEL = 60;
 
 /** One server, however its address is written. "" is Ollama on the agent's own computer. */
 export function serverKey(address) {
@@ -40,10 +41,10 @@ export function sizeText(bytes) {
   return `${value >= 100 || value === Math.round(value) ? Math.round(value) : value.toFixed(1)} ${unit}`;
 }
 
-/** The models in the order to show them: the pinned ones, then the server's own order, and
- *  last the ones the agent can't work with. */
+/** The models in the order to show them: the one that is loaded answers fastest, then the
+ *  pinned ones, then the server's own order, and last the ones the agent can't work with. */
 export function orderModels(models, pinned = []) {
-  const rank = (m) => (m.tools === false ? 2 : pinned.includes(m.id) ? 0 : 1);
+  const rank = (m) => (m.tools === false ? 3 : m.loaded ? 0 : pinned.includes(m.id) ? 1 : 2);
   return [...models].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -69,18 +70,63 @@ export function createModelServerStore(storage) {
   const without = (address) => read().filter((s) => serverKey(s.address) !== serverKey(address));
   return {
     list: read,
-    /** Keeps its place in the list when it is already there. */
-    add({ address, api }) {
+    /** Keeps its place in the list, and its name, when it is already there. */
+    add({ address, api, label }) {
       if (!serverKey(address)) return;
       const list = read();
       const at = list.findIndex((s) => serverKey(s.address) === serverKey(address));
-      if (at < 0) list.push({ address, api });
-      else list[at] = { address, api };
+      const name = String(label ?? list[at]?.label ?? "").trim().slice(0, MAX_LABEL);
+      const server = { address, api, ...(name ? { label: name } : {}) };
+      if (at < 0) list.push(server);
+      else list[at] = server;
       write(list);
     },
-    remove: (address) => write(without(address)),
+    /** What the person calls it, or "". */
+    label: (address) => {
+      const label = read().find((s) => serverKey(s.address) === serverKey(address))?.label;
+      return typeof label === "string" ? label : "";
+    },
+    /** Returns what puts it back in its place, or null when it wasn't in the list. */
+    remove(address) {
+      const at = read().findIndex((s) => serverKey(s.address) === serverKey(address));
+      if (at < 0) return null;
+      const server = read()[at];
+      write(without(address));
+      return () => {
+        const list = without(address);
+        list.splice(at, 0, server);
+        write(list);
+      };
+    },
   };
 }
 
 /** "7.2B" as it is, "630.17M" as "630M". */
 export const paramsText = (params) => String(params ?? "").replace(/^\d{3,}\.\d+/, (n) => String(Math.round(Number(n))));
+
+/** Is this an address, and not a search for a model? "mistral:7b" and "nemo:2407" are models. */
+export function looksLikeAddress(text) {
+  const t = String(text ?? "").trim().replace(/^["'`]+|["'`,;]+$/g, "");
+  if (/https?:\/\/\S|OLLAMA_HOST["']?\s*[=:]/i.test(t)) return true;
+  if (/\s/.test(t)) return false;
+  const [, host, port] = /^(\[[\da-f:.]+\]|[^/:]+)(?::(\d{1,5}))?(?:\/.*)?$/i.exec(t) ?? [];
+  if (!host) return false;
+  return (
+    host.startsWith("[") ||
+    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    /^localhost$/i.test(host) ||
+    /^[a-z\d][\w.-]*\.(?:local|lan|home|internal|ts\.net)$/i.test(host) ||
+    (/^[a-z\d][\w.-]*$/i.test(host) && /^(?:[13-9]\d{3}|\d{5})$/.test(port ?? ""))
+  );
+}
+
+const MAX_TAIL = 16;
+/** A long name in two parts, so that its end stays visible: the tag or the quantization
+ *  tells two models apart. The second part is "" for a short name. */
+export function splitName(name) {
+  const text = String(name ?? "");
+  if (text.length <= 18) return [text, ""];
+  const at = [...text.matchAll(/[-_:/]/g)].map((m) => m.index).find((i) => i > 0 && text.length - i <= MAX_TAIL);
+  const cut = at ?? text.length - 10;
+  return [text.slice(0, cut), text.slice(cut)];
+}

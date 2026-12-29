@@ -99,6 +99,10 @@
     "name": "Uç nokta temel adresi",
     "tooltip": "Yukarıdaki uç noktanın temel adresi. Yerel Ollama için BOŞ bırakın (http://127.0.0.1:11434). OpenAI uyumlu uç noktalarda /v1 kısmını da yazın (örneğin https://openrouter.ai/api/v1). YENİ oturumlarda geçerli olur — değiştirdikten sonra Bağlantıyı kes, sonra Bağlan."
   },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Ollama sunucularının anahtarları",
+    "tooltip": "API Anahtarları'nı açar; anahtar isteyen her Ollama sunucusunun orada kendi satırı vardır. Anahtarları ajan saklar, ComfyUI ayarlarına yazılmaz."
+  },
   "comfyui-mcp_custom_baseUrl": {
     "name": "Uç nokta temel adresi",
     "tooltip": "OpenAI uyumlu herhangi bir uç nokta — vLLM, DeepSeek, Together, Azure OpenAI, başka bir makinedeki llama-server… /v1 kısmını da yazın (örneğin http://192.168.1.20:8000/v1). Orkestratör tarafından saklanır ve anında geçerli olur; sunucu bir anahtar istiyorsa aşağıdaki “API anahtarını ayarla…” seçeneğini kullanın. Bu sağlayıcıyı devre dışı bırakmak için boş bırakın."

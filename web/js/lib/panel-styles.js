@@ -338,6 +338,9 @@ export const PANEL_CONTROLS_CSS = `
 .cmcp-modelrow .lbl, .cmcp-modelrow .sub, .cmcp-model-option small, .cmcp-provtag {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
+.cmcp-modelrow .lbl.split { display: flex; }
+.cmcp-modelrow .lbl.split span { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cmcp-modelrow .lbl.split span:last-child { flex-shrink: 0; }
 .cmcp-modelrow .lbl, .cmcp-model-option .lbl { grid-column: 1; font-weight: 500; font-size: var(--cmcp-label); }
 .cmcp-modelrow .sub, .cmcp-model-option small { grid-column: 1; font-size: var(--cmcp-caption); color: var(--cmcp-muted); margin: 0; }
 .cmcp-modelrow .lbl:has(+ .sub) { align-self: end; }

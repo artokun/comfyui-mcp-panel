@@ -381,8 +381,8 @@ import {
   trustChosenBridgeUrl,
 } from "./lib/bridge-pairing.js";
 import { addressInSentence, addressText, confirmedAddresses, fullAddress, isOwnComputer } from "./lib/confirmed-addresses.js";
-import { createModelServers } from "./cmcp-model-servers-ui.js";
-import { serverKey } from "./lib/model-servers.js";
+import { createModelServers, keyButtonText, sentenceWithButton } from "./cmcp-model-servers-ui.js";
+import { serverKey, serverName, splitName } from "./lib/model-servers.js";
 import {
   DEFAULT_BRIDGE_URL,
   LEGACY_BRIDGE_URL,
@@ -3581,7 +3581,10 @@ async function cmcpSecretsRequest(init) {
   if ("err" in settled) throw settled.err;
   return settled.value;
 }
-function cmcpOpenCredentialsFrame(client) {
+let cmcpCloseCredentials = null; // while the card is open
+/** `server`: the server for local models whose key is wanted; its field gets the cursor, and
+ *  the card closes once the server accepts the key. `nameOf` is what the person calls one. */
+function cmcpOpenCredentialsFrame(client, { server, nameOf = serverName, onClose } = {}) {
   if (!cmcpConsoleUrl || !cmcpConsoleToken) {
     alert(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
     return;
@@ -3607,8 +3610,12 @@ function cmcpOpenCredentialsFrame(client) {
     stopOauthPolling();
     cmcpOauthOnAck = null;
     cmcpOauthOnBackendsPush = null;
+    cmcpCloseCredentials = null;
     backdrop.remove();
+    onClose?.();
   };
+  cmcpCloseCredentials = close;
+  backdrop.dataset.cmcpCredentials = "";
   card.querySelector("[data-close]").onclick = close;
   backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
   const errBox = card.querySelector("[data-err]");
@@ -3618,6 +3625,10 @@ function cmcpOpenCredentialsFrame(client) {
   const row = (s) => {
     const r = document.createElement("div");
     r.style.cssText = "margin-bottom:12px";
+    // The key of one server for local models: the orchestrator knows its address only.
+    const own = s.id.startsWith("ollama:") ? s.id.slice(7) : "";
+    const wrongKey = (state) => (state === "refused" ? ` · ${tr("model_servers.wrong_key", "wrong key")}` : "");
+    if (own) s = { ...s, masked: (s.masked || "") + wrongKey(s.state), label: `Ollama · ${nameOf(own)}`, help: tr("model_servers.key_goes_to", "Sent only to {address}", { address: own }) };
     r.innerHTML = `
       <label style="display:block;margin-bottom:4px">${esc2(s.label)}
         <span data-badge style="margin-left:6px;font-size:11px;opacity:.6">${esc2(s.set ? tr("panel.set", "set · ") + (s.masked || "") : tr("panel.not_set", "not set"))}</span></label>
@@ -3648,7 +3659,7 @@ function cmcpOpenCredentialsFrame(client) {
         // translate — the server text is passed through untouched, as it always has been.
         if (!resp.ok || !d.ok) throw new Error(d.error || tr("panel.save_failed", "save failed"));
         input.value = "";
-        badge.textContent = tr("panel.set", "set · ") + (d.masked || "");
+        badge.textContent = tr("panel.set", "set · ") + (d.masked || "") + wrongKey(d.state);
         // Mirror the clear path, which resets this to the paste hint: the row has just gone
         // from unset to set, so an emptied field still inviting a paste tells the user
         // nothing was stored, one line under a badge saying it was. Surfaced by review of
@@ -3657,11 +3668,22 @@ function cmcpOpenCredentialsFrame(client) {
         clearBtn.style.display = "";
         btn.textContent = tr("panel.saved", "Saved ✓");
         setTimeout(() => { btn.textContent = tr("panel.save", "Save"); btn.disabled = false; }, 1400);
+        if (own && d.state === "refused") {
+          r.querySelector("[data-help]").textContent = tr("model_servers.key_refused", "{server} doesn't accept the key.", { server: nameOf(own) });
+          input.focus();
+          btn.disabled = false; // for the next try
+        } else if (own && server && serverKey(own) === serverKey(server)) close();
       } catch (e) {
         showErr(String((e && e.message) || e));
         btn.textContent = tr("panel.save", "Save"); btn.disabled = false;
       }
     };
+    if (own) {
+      input.setAttribute("aria-label", s.label);
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !isImeComposing(ev) && !btn.disabled) btn.click();
+      });
+    }
     // Revoke path (comfyui-mcp issue #203): POST {slot, clear:true} removes every
     // alias key of the slot server-side — previously a set key could only be
     // overwritten, never removed, short of hand-editing panel-secrets.json.
@@ -3691,7 +3713,14 @@ function cmcpOpenCredentialsFrame(client) {
       const { resp, body: d } = await cmcpSecretsRequest();
       if (!resp.ok || !d.ok) throw new Error(d.error || tr("panel.could_not_load", "could not load"));
       list.innerHTML = "";
-      for (const s of (d.slots || [])) list.appendChild(row(s));
+      for (const s of (d.slots || [])) {
+        const el = list.appendChild(row(s));
+        if (!server || !s.id.startsWith("ollama:") || serverKey(s.id.slice(7)) !== serverKey(server)) continue;
+        requestAnimationFrame(() => {
+          el.scrollIntoView({ block: "center" });
+          el.querySelector("[data-input]").focus({ preventScroll: true });
+        });
+      }
       if (!list.children.length) list.textContent = tr("panel.no_credential_slots", "No credential slots.");
     } catch (e) {
       list.textContent = "";
@@ -6868,6 +6897,7 @@ const SETTING_OLLAMA_NUM_CTX = "comfyui-mcp.ollama.numCtx";
 // OpenRouter API key button — stored 0600 in ~/.comfyui-mcp by the orchestrator
 // (agent-secret slice), never in ComfyUI settings. Enables the OpenRouter provider.
 const SETTING_TOKEN_OPENROUTER = "comfyui-mcp.setOpenrouterKey";
+const SETTING_KEYS_OLLAMA = "comfyui-mcp.ollama.keys";
 // Custom OpenAI-compatible endpoint (issue #162): base URL + optional API key.
 // URL/model persist server-side via set_config; the key rides the same masked
 // set_secret flow as OpenRouter (0600 store, never in ComfyUI settings).
@@ -8221,6 +8251,27 @@ function panelSettingsList() {
         confirmedAddresses.askAgain("ollama", v);
         panelHooks.applyAgentModelConfig?.();
       },
+    },
+    {
+      id: SETTING_KEYS_OLLAMA,
+      name: "Keys for Ollama servers",
+      get category() { return cat(BACKEND_SECTION.ollama, "Keys for Ollama servers"); },
+      sortOrder: 63,
+      tooltip:
+        "Opens API Keys, where every Ollama server that asks for a key has its own entry. " +
+        "The keys are stored by the agent, not in ComfyUI's settings.",
+      type: () => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "p-button p-component p-button-secondary p-button-sm";
+        btn.textContent = tr("panel.api_keys", "API Keys");
+        btn.addEventListener("click", () => {
+          if (panelHooks.openKeys) panelHooks.openKeys();
+          else alert(tr("panel.connect_the_panel_first_the_credentials_console", "Connect the panel first — the credentials console isn't available yet."));
+        });
+        return btn;
+      },
+      defaultValue: "",
     },
     // ---- OpenRouter (hosted: curated 1M · SOTA models; key stored 0600) ----
     modelSetting("openrouter", 62),
@@ -31774,7 +31825,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           ? generatedImageRemainderText(msg, generatedItems)
           : coerceMessageText(msg.text);
         if (sayText || !Array.isArray(generatedItems) || !generatedItems.length) {
-          onSay(sayText, { id: msg.id, streamed: !!msg.streamed });
+          onSay(sayText, { id: msg.id, streamed: !!msg.streamed, needsKey: msg.needs_key });
         }
       }
       // Live streaming deltas: incremental thinking / reply text before the final
@@ -31830,8 +31881,9 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
       if (msg && msg.type === "backends" && Array.isArray(msg.backends)) {
         onBackends?.(msg);
       }
-      // What a server for local models has, asked for by the model picker.
-      if (msg && msg.type === "model_server_scan") {
+      // What a server for local models has, asked for by the model picker, and that a key
+      // for one was saved or removed.
+      if (msg && (msg.type === "model_server_scan" || msg.type === "model_server_key")) {
         onModelServerScan?.(msg);
       }
       // Ack for a PANEL-initiated set_secret (Settings › "Set API key…" — the
@@ -32114,6 +32166,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
             // distinct from workflowTabId(), whose saved-workflow path can be
             // reused by another browser tab.
             tabSessionId,
+            locale: currentLocale(),
             // Shows comfyui-mcp that this browser is the one the user paired.
             bridgeProof: bridgeProofFor(target.url),
             resume,
@@ -35293,7 +35346,7 @@ function buildPanel() {
   apiKeysBtn.title = tr("panel.open_the_credentials_console", "Open the credentials console");
   apiKeysBtn.addEventListener("click", () => {
     showSettings(false);
-    cmcpOpenCredentialsFrame(client);
+    openKeys();
   });
 
   // Opens the orchestrator's "edit every prompt" console page in a new tab. The
@@ -36928,8 +36981,8 @@ function buildPanel() {
   let ollamaInUse = null;
   const ollamaScans = new Map(); // cid -> resolve
   /** What the server at this address has. The bridge asks: the browser often can't reach it.
-   *  A key the person entered for it goes along; the bridge keeps it, this page doesn't. */
-  function scanOllama(address, key) {
+   *  A key it knows for this server goes along. */
+  function scanOllama(address) {
     const cid = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
     return new Promise((resolve) => {
       const done = (result) => {
@@ -36939,7 +36992,7 @@ function buildPanel() {
       };
       const timer = setTimeout(() => done(null), 20000);
       ollamaScans.set(cid, done);
-      if (!client.sendFrame({ type: "scan_model_server", cid, address, ...(key ? { key } : {}) })) done(null);
+      if (!client.sendFrame({ type: "scan_model_server", cid, address })) done(null);
     });
   }
   const modelServers = createModelServers({
@@ -36952,20 +37005,23 @@ function buildPanel() {
       isOwnComputer("bridge", client.currentUrl())
         ? tr("model_servers.this_computer", "This computer")
         : tr("model_servers.agents_computer", "The agent's computer"),
-    keyGoesTo: () => {
-      const agent = client.currentUrl();
-      return isOwnComputer("bridge", agent)
-        ? ""
-        : tr("panel.secret_connection", "It goes to the agent at: {address}", { address: addressInSentence("bridge", agent) });
-    },
-    forget: (address) => {
+    forget: (address, inUse) => {
+      const recents = loadRecents();
+      const left = { server: address, api: ollamaInUse?.api, id: String(getSetting(SETTING_MODEL.ollama) ?? "") };
+      if (inUse) leaveForOllama({ server: "", api: "ollama", id: "" });
       client.sendFrame({ type: "forget_model_server", address });
-      saveRecents(loadRecents().filter((r) => !(r.provider === "ollama" && r.server && serverKey(r.server) === serverKey(address))));
+      saveRecents(recents.filter((r) => !(r.provider === "ollama" && r.server && serverKey(r.server) === serverKey(address))));
+      return () => {
+        client.sendFrame({ type: "restore_model_server", address });
+        saveRecents(recents);
+        if (inUse) leaveForOllama(left);
+      };
     },
-    say: (text) => appendSystem(text),
+    openKeys: (address) => openKeys(address),
+    open: () => !modelPop.hidden && modelView === "model",
+    focusSearch: () => modelSearchInput.focus({ preventScroll: true }),
     known: () => (connectedBackend === "ollama" ? modelCatalog : settingsBackendState.modelsByBackend.ollama) ?? [],
     pinned: () => String(getSetting(SETTING_PREFERRED_MODELS) ?? "").split(",").map((id) => id.trim()),
-    title: (name) => `Ollama · ${name}`,
     row: (m, idx) => buildModelRow(ollamaRow(m), idx),
     iconBtn,
     changed: () => {
@@ -37007,6 +37063,70 @@ function buildPanel() {
     setSetting(SETTING_OLLAMA_BASE_URL, address);
     paintConfirmations();
     return true;
+  }
+
+  /** Goes to another server without a pick from the list; an empty `id` is Auto. */
+  function leaveForOllama({ server, api, id }) {
+    if (!useOllamaServer({ server, api, id })) return;
+    setSetting(SETTING_MODEL.ollama, id);
+    if ((connectedBackend || selectedBackend) !== "ollama") return;
+    orchestratorCurrentModel = undefined; // it ran on the other server
+    panelHooks.applyModel?.(id);
+    refreshModelChip();
+    if (id) appendSystem(tr("model_servers.model_on", "Model → {model} on {server}.", { model: id, server: modelServers.nameIn(server) }));
+  }
+  /** API Keys. With a server: at the entry for its key. */
+  function openKeys(server) {
+    cmcpOpenCredentialsFrame(client, {
+      server,
+      nameOf: modelServers.nameOf,
+      onClose: () => {
+        if (!modelPop.hidden) modelSearchInput.focus({ preventScroll: true });
+      },
+    });
+  }
+  panelHooks.openKeys = openKeys;
+
+  // Messages in the chat about a key, with the button that goes to its entry. Once the
+  // server accepts a key, the button sends the message again.
+  let keyAsks = [];
+  function dropKeyAsks(which = () => true) {
+    for (const ask of keyAsks.filter(which)) ask.box.remove();
+    keyAsks = keyAsks.filter((ask) => ask.box.isConnected);
+  }
+  function appendKeyAsk(text, { address, refused, held }) {
+    // The same message again takes the place of the old one.
+    for (const old of keyAsks) {
+      if (serverKey(old.address) !== serverKey(address)) continue;
+      old.message.remove();
+      held ||= old.held;
+    }
+    dropKeyAsks();
+    // An answered message isn't sent again.
+    const said = thread?.msgs?.findLast?.((m) => m.role === "user" || m.role === "agent");
+    const last = said?.role === "user" ? said.text : "";
+    const ask = { address, accepted: false, held, again: held || !!last };
+    ask.box = sentenceWithButton("", keyButtonText(refused), () => {
+      if (!ask.accepted) return openKeys(address);
+      dropKeyAsks((other) => other === ask);
+      if (held) client.sendFrame({ type: "send_held" });
+      else if (last) submitForUser(last);
+    });
+    ask.box.firstChild.remove();
+    ask.message = appendAgent(text);
+    ask.message.after(ask.box);
+    keyAsks.push(ask);
+    scrollLog();
+  }
+  async function onServerKey(address) {
+    const result = await modelServers.keyChanged(address);
+    for (const ask of keyAsks.filter((a) => serverKey(a.address) === serverKey(address))) {
+      ask.accepted = result?.status === "found" || result?.status === "empty";
+      if (ask.accepted && !ask.again) {
+        ask.message.remove(); // nothing to send again, and what it says is no longer so
+        dropKeyAsks((other) => other === ask);
+      } else ask.box.lastChild.textContent = ask.accepted ? tr("model_servers.send_again", "Send again") : keyButtonText(!!result?.keySent);
+    }
   }
 
   modelSearchWrap.append(searchField(modelSearchInput), modelRecents, modelSearchCap, modelResults, modelEmpty, modelServers.groupsEl, modelServers.addEl);
@@ -37062,7 +37182,7 @@ function buildPanel() {
       if (r.provider !== "ollama") return [r];
       if (ollamaInUse) {
         const ok = r.server !== undefined && (!ollamaInUse.fixed || serverKey(r.server) === serverKey(ollamaInUse.address));
-        return ok ? [{ ...r, small: r.serverName || "" }] : [];
+        return ok ? [{ ...r, small: modelServers.nameOf(r.server) }] : [];
       }
       // An older bridge can't change servers from here.
       if (r.server !== undefined && serverKey(r.server) !== serverKey(sent)) return [];
@@ -37175,7 +37295,10 @@ function buildPanel() {
    *  silent cross-provider state swap. A same-provider pick mirrors the old handler. */
   function pickModelRow(m) {
     showModel(false, true);
-    if (m.server !== undefined && !useOllamaServer(m)) return;
+    if (m.server !== undefined) {
+      if (!useOllamaServer(m)) return;
+      input.focus({ preventScroll: true }); // the next thing to do is to write
+    }
     pushRecent(m); // an actual selection — record it for the "Recently used" section
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider && m.provider !== activeBk) {
@@ -37226,7 +37349,15 @@ function buildPanel() {
   function modelRowInner(el, m) {
     const lbl = document.createElement("span");
     lbl.className = "lbl";
-    lbl.textContent = m.label;
+    const [start, end] = splitName(m.label);
+    lbl.textContent = start;
+    if (end) {
+      // Both ends of a long name stay visible. For a screen reader it is one name.
+      const parts = [start, end].map((text) => Object.assign(document.createElement("span"), { textContent: text }));
+      lbl.classList.add("split");
+      lbl.replaceChildren(...parts);
+      el.setAttribute("aria-label", [m.label, m.small].filter(Boolean).join(", "));
+    }
     el.appendChild(lbl);
     if (m.small) {
       const sub = document.createElement("span");
@@ -37458,12 +37589,26 @@ function buildPanel() {
       ev.preventDefault();
       const m = modelNavRows[modelActiveIdx];
       if (m) pickModelRow(m);
+      else if (modelServers.offer(modelQuery)) clearModelSearch();
     }
   });
+  // Somebody with an address in the clipboard pastes it where the cursor is.
+  modelSearchInput.addEventListener("paste", (ev) => {
+    if (!modelServers.offer(ev.clipboardData?.getData("text") ?? "")) return;
+    ev.preventDefault();
+    clearModelSearch();
+  });
+  function clearModelSearch() {
+    modelQuery = modelSearchInput.value = "";
+    modelActiveIdx = 0;
+    renderModelResults();
+  }
 
   function buildModelPop() {
     const focused = document.activeElement;
     const refocus = modelPop.contains(focused);
+    const backToServer = modelServers.holdFocus();
+    const scrolled = modelPop.scrollTop;
     const views = new Map();
     const nav = document.createElement("div");
     nav.className = "cmcp-model-nav";
@@ -37637,6 +37782,8 @@ function buildPanel() {
     selectView(modelView, refocus);
     if (refocus && modelView !== "model") views.get(modelView).button.focus({ preventScroll: true });
     else if (refocus && modelPop.contains(focused)) focused.focus({ preventScroll: true }); // the address field
+    else if (refocus) backToServer?.();
+    if (scrolled) modelPop.scrollTop = scrolled;
   }
 
   /** Replace the catalog when the orchestrator reports the real model list. */
@@ -37726,6 +37873,8 @@ function buildPanel() {
     }
   }
 
+  // The servers are asked before the click, so that the list is there with the picker.
+  modelChip.addEventListener("pointerenter", () => modelServers.refresh());
   modelChip.addEventListener("click", (e) => {
     e.stopPropagation();
     if (modelPop.hidden) {
@@ -41041,6 +41190,7 @@ function buildPanel() {
     const element = paintAgent(text);
     const entry = record({ role: "agent", text });
     if (typeof transportId === "string" && transportId.startsWith("dsh-")) processPresentation.register(transportId, element, entry);
+    return element;
   }
 
   // ```a2ui fence fallback — for backends without panel tools (Ollama family).
@@ -43344,6 +43494,8 @@ function buildPanel() {
       // paint into nor be recorded under the conversation now on screen
       // (record() enforces the recording half at its choke point).
       if (turnOutputFenced()) return;
+      if (meta?.needsKey) return void appendKeyAsk(text, meta.needsKey);
+      dropKeyAsks(); // the agent answers
       // Message COMMIT time — the one place fenced ```a2ui blocks are detected
       // (backends without panel tools, e.g. Ollama family, can only emit cards
       // this way). Malformed JSON is left in `stripped` as a normal code block.
@@ -44085,7 +44237,8 @@ function buildPanel() {
       sdkCommands = Array.isArray(list) ? list : [];
     },
     onModelServerScan(msg) {
-      ollamaScans.get(msg.cid)?.(msg);
+      if (msg.type === "model_server_key") void onServerKey(String(msg.address));
+      else ollamaScans.get(msg.cid)?.(msg);
     },
     onBackends(data) {
       void notifyLauncherHandshake();
@@ -49618,8 +49771,10 @@ function buildPanel() {
   // own Escape (deselect / close dialogs) and we want ours to win while a panel
   // dropdown is open, without stealing the key when nothing is open.
   function onDocEscape(ev) {
-    if (!closePopover || ev.key !== "Escape" || isImeComposing(ev)) return;
-    if (modelServers.escape(ev.target)) {
+    if (!(closePopover || cmcpCloseCredentials) || ev.key !== "Escape" || isImeComposing(ev)) return;
+    const back = cmcpCloseCredentials ? (cmcpCloseCredentials(), true) : modelServers.escape(ev.target);
+    if (back || (ev.target === modelSearchInput && modelQuery)) {
+      if (!back) clearModelSearch();
       ev.preventDefault();
       ev.stopPropagation();
       return;
@@ -49632,6 +49787,7 @@ function buildPanel() {
 
   function onDocPointerDown(ev) {
     const t = ev.target;
+    if (t?.closest?.("[data-cmcp-credentials]")) return; // API Keys lies over an open picker
     if (!settingsBox.hidden && !settingsBox.contains(t) && !status.contains(t)) {
       showSettings(false);
     }
@@ -50117,6 +50273,7 @@ function buildPanel() {
       panelHooks.applyFlagTraining = null;
       panelHooks.applyFlagRunpod = null;
       panelHooks.requestSecret = null;
+      panelHooks.openKeys = null;
       client.destroy();
       if (liveBridgeClient === client) liveBridgeClient = null;
       root.remove();

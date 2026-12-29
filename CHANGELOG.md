@@ -7,12 +7,14 @@ All notable changes to this project are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
-- **Add an Ollama server** in the model picker: type an address such as `gpu-box` or `192.168.1.20`, and pick one of the models it finds. The models are listed by server, and servers can be scanned again or removed. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
-- If a server asks for a key, the picker asks you for it. The agent keeps the key on its own computer; it is never saved in ComfyUI's settings or in the browser.
+- **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
+- The models are listed by server, with a model that is already loaded first. A server can be renamed, scanned again, or removed, with **Undo**. One that is off stays in the list and comes back by itself.
+- If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. The key is never saved in ComfyUI's settings or in the browser.
 
 ### Changed
 - Recently used Ollama models come back with their server, and the line about a changed model names it.
 - Searching the model picker for "llama" finds models with that name instead of everything from Ollama.
+- Long model names in the picker show their end, such as `q4_K_M`, as well as their start.
 
 ### Fixed
 - The panel no longer shows a Claude model name while Ollama is in use and its server is down or not connected yet.

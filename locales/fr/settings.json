@@ -99,6 +99,10 @@
     "name": "URL de base de l'endpoint",
     "tooltip": "URL de base de l'endpoint ci-dessus. Laissez VIDE pour Ollama en local (http://127.0.0.1:11434). Pour les endpoints compatibles OpenAI, incluez le /v1 (par ex. https://openrouter.ai/api/v1). S'applique aux NOUVELLES sessions — Déconnecter puis Connecter après changement."
   },
+  "comfyui-mcp_ollama_keys": {
+    "name": "Clés des serveurs Ollama",
+    "tooltip": "Ouvre Clés API, où chaque serveur Ollama qui demande une clé a sa propre entrée. Les clés sont conservées par l'agent, pas dans les réglages de ComfyUI."
+  },
   "comfyui-mcp_custom_baseUrl": {
     "name": "URL de base de l'endpoint",
     "tooltip": "N'importe quel endpoint compatible OpenAI — vLLM, DeepSeek, Together, Azure OpenAI, un llama-server sur une autre machine… Incluez le /v1 (par ex. http://192.168.1.20:8000/v1). Conservée par l'orchestrateur et appliquée immédiatement ; si le serveur exige une clé, utilisez « Définir la clé API… » ci-dessous. Laissez vide pour désactiver ce fournisseur."
