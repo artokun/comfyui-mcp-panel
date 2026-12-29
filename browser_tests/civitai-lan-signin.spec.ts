@@ -73,7 +73,7 @@ async function openSignIn(page: Page, context: BrowserContext, panel: PanelPage,
   await page.keyboard.press('Escape')
   await bridge.command('open_civitai', { query: 'test', dock: true })
   await page.getByTitle('CivitAI account', { exact: true }).first().evaluate((n: HTMLElement) => n.click())
-  await expect(page.getByText(/Everyone who opens ComfyUI at this address with this comfyui-mcp shares it/)).toBeVisible()
+  await expect(page.getByText(/Everyone who uses this panel with this comfyui-mcp shares it/)).toBeVisible()
   const opened = page.waitForEvent('popup')
   await page.getByRole('button', { name: 'Continue to CivitAI' }).click()
   const popup = await opened

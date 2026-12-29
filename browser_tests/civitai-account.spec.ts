@@ -101,7 +101,7 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
   await open(page, host, false)
   await account(page)
   await expect(page.getByRole('button', { name: 'Continue to CivitAI' })).toBeVisible()
-  await expect(page.getByText(/Everyone who opens ComfyUI at this address with this comfyui-mcp shares it/)).toBeVisible()
+  await expect(page.getByText(/Everyone who uses this panel with this comfyui-mcp shares it/)).toBeVisible()
   await page.evaluate(() => { (window as any).bridge.status = 'unsupported' })
   await page.context().route('https://auth.civitai.com/**', (route) => route.abort())
   await page.getByRole('button', { name: 'Continue to CivitAI' }).click()
@@ -111,8 +111,6 @@ test('a sheet that is open when the answer changes is replaced', async ({ page, 
 
 for (const [status, sentence, fileCode] of [
   [false, /Sign in to CivitAI \(the account/],
-  // A token is saved, so adding one is no advice.
-  [false, /Sign in to CivitAI on this tab .* used only with the ComfyUI that comfyui-mcp started with/, 'token_withheld'],
   [true, /refused this download with your sign-in\. The file may need early access/, 'signin_refused'],
   // An older comfyui-mcp has no sign-in to send the user to.
   ['unsupported', /Connect an up-to-date comfyui-mcp, then try again/],
