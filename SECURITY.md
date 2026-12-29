@@ -64,17 +64,10 @@ All routes start with `/comfyui_mcp_panel`.
 | `GET /media/list` | page | Lists files in ComfyUI's output, input and temp folders. |
 | `POST /media/trash`, `POST /media/restore`, `POST /media/empty-trash` | owner setting | Move those files to a trash folder and back, and delete what is in it. |
 | `POST /models/download`, `GET /models/download/{id}`, `GET /models/downloads`, `POST /models/download/{id}/cancel` | owner setting | Download a model into ComfyUI's models folder. |
-| `GET /civitai/media` | page | CivitAI pictures, without the user's sign-in. |
-| `POST /civitai/api`, `GET /civitai/download` | private | A fixed list of CivitAI requests, and workflow files. The user's CivitAI sign-in is sent only where the CivitAI view needs it. |
-| `POST /civitai/oauth/start`, `POST /civitai/oauth/complete`, `POST /civitai/oauth/cancel`, `GET /civitai/oauth/status`, `POST /civitai/oauth/logout` | private | CivitAI sign-in. |
 | `POST /training/resolve-paths`, `GET /training/file`, `GET /training/list-outputs` | private | Pictures for LoRA training, from ComfyUI's folders and the training folder. |
 
 File paths are judged by their text first, then resolved and checked again. They can't leave
 their folder.
-
-During a CivitAI sign-in on ComfyUI's computer, the package also listens on a temporary port
-of 127.0.0.1 for a few minutes. It answers only CivitAI's return address, with the random value
-of that sign-in.
 
 ## Which hosts are contacted
 
@@ -83,30 +76,29 @@ By the Python code:
 | Host | Why |
 |---|---|
 | 127.0.0.1 | The agent's port, the user's launcher, and this ComfyUI. If ComfyUI listens on one certain address, that address is used for ComfyUI. |
-| `civitai.red`, `auth.civitai.com`, `image.civitai.com` | CivitAI search, sign-in and pictures. Redirects are followed only over https and only to public addresses. Workflow files come only from `civitai.com`, `civitai.red` and their subdomains, and from the storage providers CivitAI uses: any address under `backblazeb2.com` (Backblaze B2), and CivitAI's delivery service on Cloudflare R2 (`_redirect_host_ok` in `py/civitai_proxy.py`). |
-| Hugging Face (`huggingface.co`, `hf.co`, the mirror `hf-mirror.com`), CivitAI (`civitai.com`, `civitai.red`), `github.com`, ModelScope (`modelscope.cn`, `modelscope.ai`) | Model downloads. Redirects are followed only to these sites and their download servers (`_MODEL_HOSTS` and `_DOWNLOAD_SERVERS` in `py/model_download.py`), only over https and only to public addresses. The address is checked again while connecting. Only `.safetensors`, `.sft` and `.gguf` files, up to a size limit. |
+| Hugging Face (`huggingface.co`, `hf.co`, the mirror `hf-mirror.com`), CivitAI (`civitai.com`, `civitai.red`), `github.com`, ModelScope (`modelscope.cn`, `modelscope.ai`) | Model downloads. Redirects are followed only to these sites and their download servers (`_MODEL_HOSTS` and `_DOWNLOAD_SERVERS` in `py/model_download.py`, and the name of CivitAI's storage on Cloudflare R2 in `py/public_address.py`), only over https and only to public addresses. The address is checked again while connecting. Only `.safetensors`, `.sft` and `.gguf` files, up to a size limit. If the request brings an access key for the site, the key is sent to that site only, not along with a redirect to another host, and it is not stored. |
 
 By the browser, besides links that the user opens:
 
 | Host | Why |
 |---|---|
-| The agent's address | The chat. This computer by default, or what the user or the signed address names. |
+| The agent's address | The chat, and the CivitAI sign-in and everything in the CivitAI view that needs it. This computer by default, or what the user or the signed address names. |
 | The agent's own computer | API keys that the user types. They go only to a loopback address or to the host of the connected agent. |
+| CivitAI (`civitai.com`, `civitai.red` and their subdomains, and its storage on Cloudflare R2) | Public pictures and data for the CivitAI view, asked for by the browser itself and without the user's sign-in. |
 | `api.comfy.org` | The newest version of this package, for the update note. |
 | `cmcp-apps-registry.artokun.workers.dev` | The community app gallery: when the user opens it, runs or stars an app from it, or publishes one. Publishing sends the app, its workflow, its picture and a chosen name. |
 | Ports 8247 and 5173 on this or ComfyUI's computer, or an address the user types | The user's own Calliope program, when they use it. |
 
 Pictures and videos in an agent's reply or a CivitAI description load only from ComfyUI's own
-server (`ownMedia` in `web/js/lib/rich-text.js`). A result of ComfyUI is requested there by its
-file name, folder and type, and a CivitAI picture through `GET /civitai/media`, whatever host
-the text names. Everything else, and a result that this server doesn't have, appears as a link
+server, or from CivitAI's picture address (`ownMedia` in `web/js/lib/rich-text.js`). A result of
+ComfyUI is requested from its own server by its file name, folder and type, whatever host the
+text names. Everything else, and a result that this server doesn't have, appears as a link
 and loads when the user opens it.
 
 ## What is stored
 
 | Where | What |
 |---|---|
-| ComfyUI's user folder, `comfyui-mcp-panel/civitai-oauth.json` | The CivitAI sign-in. Readable by the user's account only, on systems with file permissions. |
 | ComfyUI's user folder, `comfyui-mcp-panel/apps` | Saved apps. |
 | ComfyUI's output, input and temp folders | The trash folder. |
 | ComfyUI's models folder | Downloaded models, and unfinished downloads. |
@@ -115,6 +107,14 @@ and loads when the user opens it.
 The package reads one file of the agent, `~/.comfyui-mcp/launcher.json`, for the launcher's
 port and token, and pictures in the agent's training folder. It reads no login files of other
 programs.
+
+The package stores no CivitAI sign-in and sends none. `comfyui-mcp` keeps it, on the computer
+where it runs, in `~/.comfyui-mcp/civitai-panel`. Only that user can read it. On Windows it is
+protected by Windows' own encryption for the user.
+
+Earlier versions of this package saved the sign-in in ComfyUI's user folder, as
+`comfyui-mcp-panel/civitai-oauth.json`. That file is no longer used. This version doesn't read,
+move or delete it. You can delete it by hand.
 
 ## What the registry's scan reports
 
@@ -125,7 +125,6 @@ words.
 |---|---|---|---|
 | Network | `__init__.py` | One HTTP request to the launcher, one socket to the agent's port. | Loopback only |
 | Network | `py/apps_routes.py` | Queues a saved app's workflow. | This ComfyUI only, no redirects |
-| Network | `py/civitai_proxy.py` | CivitAI requests. | The hosts above |
 | Network | `py/model_download.py` | Model downloads. | The owner setting, the hosts above |
 | Network | `web/js/comfyui-mcp-panel.js`, `web/js/lib/restart-tab-identity.js` | Messages over the WebSocket to the agent. | The connected agent |
 | Network | `web/js/comfyui-mcp-panel.js`, `web/js/lib/unpack-link-verify.js` | ComfyUI's own method for wiring two nodes. | No network |

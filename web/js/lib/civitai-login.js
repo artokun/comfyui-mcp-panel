@@ -1,24 +1,15 @@
-// The callback listener on the ComfyUI computer normally handles the code. The
-// panel receives an opaque attempt id so closing one browser can never cancel a
-// newer login. A browser on another computer cannot reach that listener, so there
-// comfyui-mcp beside the browser receives the return (catchReturn), or the user
-// pastes the address. ComfyUI redeems it. The code in it is useless without the
-// PKCE verifier, which never leaves ComfyUI.
-const ROOT = "/comfyui_mcp_panel/civitai/oauth";
-const LOGIN_MS = 240000;
-const REMOTE_LOGIN_MS = 600000;
-// A busy ComfyUI can take half a minute to answer. That is slow, not failed.
-const START_MS = 240000;
-export const READ_MS = 60000;
-const SLOW_MS = 3000;
-// ComfyUI keeps one attempt, and a new start ends the running one. So a start that
-// was given up on must have been answered before the next one is sent.
-let lastStart = Promise.resolve();
+// Signing in to CivitAI over the bridge. comfyui-mcp starts the sign-in, receives
+// CivitAI's return on a 127.0.0.1 port of its own computer and redeems it. A browser on
+// another computer cannot reach that port, so there the user pastes the address. The code
+// in it is useless without the PKCE verifier, which never leaves comfyui-mcp. The panel
+// holds an opaque attempt id, so closing one browser can never cancel a newer login.
+import { CivitaiBridgeError } from "./civitai-bridge.js";
 
-/** Whether CivitAI's return to 127.0.0.1 can reach ComfyUI from this page. */
-export function isLocalComfy(hostname = location.hostname) {
-  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(hostname);
-}
+const LOGIN_MS = 600000;
+const SLOW_MS = 3000;
+// comfyui-mcp keeps one attempt, and a new start ends the running one. So a start that
+// was given up on must have been answered before the next one is asked for.
+let lastStart = Promise.resolve();
 
 function waitForPoll(ms, signal) {
   return new Promise((resolve) => {
@@ -42,7 +33,12 @@ export function signInWindow(text) {
       // CivitAI's page must not be able to reach this one. From here on the browser
       // no longer lets this page bring that window to the front, either.
       win.opener = null;
-      win.location.replace(href);
+      // A link of the window's own, or CivitAI hears this page's address as the Referer.
+      const link = win.document.createElement("a");
+      link.rel = "noreferrer";
+      link.href = href;
+      win.document.body.append(link);
+      link.click();
     } catch { /* closed by the user: show() opens it again */ }
   };
   function open() {
@@ -86,103 +82,66 @@ export function signInWindow(text) {
     // browser calls a window closed that is still open.
     get closed() { return !href && !!win?.closed; },
     location: { replace(url) { href = url; load(); } },
-    // Once CivitAI is in it the browser refuses this. ComfyUI's return page closes it then.
+    // Once CivitAI is in it the browser refuses this. The return page closes it then.
     close() { try { win.close(); } catch { /* already gone */ } },
   };
 }
 
-export async function signInToCivitai(api, popup, {
-  staySignedIn = false, remote = false, catchReturn, onStarted, onSlow, signal, wait = waitForPoll, now = Date.now,
+/** `request(op, fields)` asks comfyui-mcp (civitai-bridge.js). */
+export async function signInToCivitai(request, popup, {
+  staySignedIn = false, onStarted, onSlow, signal, wait = waitForPoll, now = Date.now,
 }) {
   if (!popup) return { status: "blocked" };
   let attempt;
   let complete = false;
-  let retired = false;
-  let catcher = null;
-  let redeem;
   let watch;
-  function retire(id) {
-    // The listener has its own expiry even if this browser has disconnected.
-    try {
-      void api.fetchApi(ROOT + "/cancel?attempt=" + id, {
-        method: "POST", signal: AbortSignal.timeout(READ_MS),
-      }).catch(() => {});
-    } catch { /* best effort */ }
-  }
+  // The attempt has its own expiry even if this browser has disconnected.
+  const retire = (id) => { request("signin_cancel", { attempt: id }).catch(() => {}); };
   function cancel() {
-    if (!complete && attempt && !retired) {
-      retired = true;
-      retire(attempt);
-    }
+    if (!complete && attempt) retire(attempt);
+    attempt = null;
   }
-  // Says so while ComfyUI takes long over an answer. Resolves to null on cancel.
-  async function answered(request) {
+  // Says so while comfyui-mcp takes long over an answer. Resolves to null on cancel.
+  async function answered(answer) {
     let stop;
     const cancelled = new Promise((resolve) => { stop = () => resolve(null); });
     signal.addEventListener("abort", stop, { once: true });
     let slow = false;
     const timer = setTimeout(() => { slow = true; onSlow?.(true); }, SLOW_MS);
-    try { return await Promise.race([request, cancelled]); }
+    try { return await Promise.race([answer, cancelled]); }
     finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", stop);
       if (slow && !signal.aborted) onSlow?.(false);
     }
   }
-  async function requestStart() {
-    const res = await api.fetchApi(ROOT + "/start?stay_signed_in=" + (staySignedIn ? "1" : "0") +
-      (catcher ? "&callback_port=" + catcher.port : ""), {
-      method: "POST", signal: AbortSignal.timeout(START_MS),
-    });
-    return { code: res.status, start: res.ok ? await res.json() : null };
-  }
   try {
-    if (remote && catchReturn) {
-      try { catcher = await catchReturn((address) => { redeem?.(address).catch(() => {}); }); }
-      catch { /* the address can still be pasted */ }
-      if (signal.aborted) return { status: "cancelled" };
-    }
-    const started = lastStart.then(() => (signal.aborted ? null : requestStart()));
+    const started = lastStart.then(() => (signal.aborted ? null : request("signin_start", { stay_signed_in: staySignedIn })));
     lastStart = started.then(() => {}, () => {});
-    // Closing the window while it still waits for ComfyUI ends the sign-in.
+    // Closing the window while it still waits for comfyui-mcp ends the sign-in.
     const closed = new Promise((resolve) => {
       watch = setInterval(() => { if (popup.closed) resolve(null); }, 250);
     });
-    let answer;
-    try { answer = await answered(Promise.race([started, closed])); }
-    catch (error) {
-      return { status: "failed", reason: error?.name === "TimeoutError" ? "no_answer" : "unreachable" };
-    }
+    const start = await answered(Promise.race([started, closed]));
     clearInterval(watch);
     if (signal.aborted || popup.closed) {
-      // ComfyUI may still be about to open this attempt.
-      started.then((late) => { if (late?.start?.attempt) retire(encodeURIComponent(late.start.attempt)); }).catch(() => {});
+      // comfyui-mcp may still be about to open this attempt.
+      started.then((late) => { if (late?.attempt) retire(late.attempt); }).catch(() => {});
       return signal.aborted ? { status: "cancelled" } : { status: "failed", reason: "window_closed" };
     }
-    const { code, start } = answer;
-    if (code === 403) return { status: "rejected" };
-    if (!start) return { status: "failed", reason: "refused", code };
     if (typeof start.attempt !== "string" || !start.attempt) return { status: "failed" };
-    attempt = encodeURIComponent(start.attempt);
+    const mine = attempt = start.attempt;
     signal.addEventListener("abort", cancel, { once: true });
     const target = new URL(start.authorize_url);
     if (target.origin !== "https://auth.civitai.com" || target.pathname !== "/api/auth/oauth/authorize" ||
         target.username || target.password) return { status: "failed" };
-    // Resolves true once ComfyUI accepted the address, false to ask for it again.
-    // A refused exchange ends the attempt, which the poll below reports.
-    redeem = async (address) => {
-      const reply = await api.fetchApi(ROOT + "/complete", {
-        method: "POST", signal: AbortSignal.timeout(45000),
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ attempt: start.attempt, address }),
-      });
-      return reply.status !== 422;
-    };
-    onStarted?.(redeem, { automatic: !!catcher });
+    // Resolves once comfyui-mcp took the address, rejects why not. `wrong_address` asks
+    // for it again; any other refusal ends the attempt, which the poll below reports.
+    onStarted?.((address) => request("signin_complete", { attempt: mine, address }));
     // For a plain window. signInWindow() is a wrapper: its load() cuts the real link.
     popup.opener = null;
     popup.location.replace(target.href);
-    const deadline = now() + (remote ? REMOTE_LOGIN_MS : LOGIN_MS);
+    const deadline = now() + LOGIN_MS;
 
     // Wait for each status read before starting another. A failed read must
     // not hang the flow or falsely label it signed out.
@@ -190,9 +149,7 @@ export async function signInToCivitai(api, popup, {
       await wait(Math.min(2000, deadline - now()), signal);
       if (signal.aborted) break;
       try {
-        const state = await answered(api.fetchApi(ROOT + "/status?attempt=" + attempt, {
-          signal: AbortSignal.timeout(READ_MS), cache: "no-store",
-        }).then((reply) => (reply.ok ? reply.json() : {})));
+        const state = await answered(request("status", { attempt: mine }));
         if (signal.aborted) break;
         if (state.signed_in === true) {
           complete = true;
@@ -202,13 +159,12 @@ export async function signInToCivitai(api, popup, {
       } catch { /* A transient disconnect still has the same deadline. */ }
     }
     return { status: signal.aborted ? "cancelled" : "timeout" };
-  } catch {
-    return { status: "failed" };
+  } catch (error) {
+    return error instanceof CivitaiBridgeError ? { status: "failed", error } : { status: "failed" };
   } finally {
     clearInterval(watch);
     signal.removeEventListener("abort", cancel);
     cancel();
-    catcher?.stop();
     try { popup.close(); } catch { /* provider may have isolated the window */ }
   }
 }

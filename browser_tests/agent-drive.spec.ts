@@ -22,6 +22,8 @@
  * are written to run under `npm run test:e2e` and are GATED ON THE LIVE PASS —
  * they do not run under `npm run test:unit` (node --test) which has no DOM.
  */
+import type { MockBridge } from './fixtures/MockBridge'
+import { answerCivitai, said, stubPublicCivitai } from './fixtures/civitai'
 import { test, expect } from './fixtures/panelTest'
 
 // A canned search page. Distinct ids so highlight-by-id is meaningful. `page`
@@ -45,7 +47,7 @@ function imagesPage(ids: number[]) {
         json: {
           items: ids.map((id) => ({
             id,
-            url: `https://cdn/${id}.jpeg`,
+            url: `picture-${id}`,
             type: 'image',
             width: 512,
             height: 512,
@@ -66,15 +68,12 @@ function imagesPage(ids: number[]) {
  *  which makes a `[data-id=N]` locator ambiguous. */
 const EXHAUSTED = { result: { data: { json: { items: [] as unknown[], nextCursor: null } } } }
 
-async function stubCivitai(page: import('@playwright/test').Page, pages: Record<string, unknown>[]) {
+async function stubCivitai(page: import('@playwright/test').Page, mockBridge: MockBridge, pages: Record<string, unknown>[]) {
   let call = 0
-  // All CivitAI REST/tRPC calls funnel through the same-origin POST proxy.
-  await page.route('**/comfyui_mcp_panel/civitai/api', (route) => {
-    const body = call < pages.length ? pages[call] : EXHAUSTED
-    call += 1
-    route.fulfill({ json: body })
-  })
-  // Media proxy. This must be a DECODABLE image, not just the PNG signature.
+  // Keyword search goes through comfyui-mcp. Signed out, so the favorites tab and the
+  // account button stay inert.
+  answerCivitai(mockBridge, () => false, () => said(call < pages.length ? pages[call++] : EXHAUSTED))
+  // The pictures. They must be DECODABLE, not just the PNG signature.
   //
   // #847 — it used to be `Buffer.from([0x89, 0x50, 0x4e, 0x47])`, four bytes that
   // look like a PNG header and are not a PNG. Chrome fails to decode it and fires
@@ -90,17 +89,7 @@ async function stubCivitai(page: import('@playwright/test').Page, pages: Record<
   // with the right class the whole time; it was `display: none`.
   //
   // A real 1x1 PNG decodes, so no card hides and nothing is racing.
-  const ONE_PIXEL_PNG = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    'base64'
-  )
-  await page.route('**/comfyui_mcp_panel/civitai/media*', (route) =>
-    route.fulfill({ body: ONE_PIXEL_PNG, contentType: 'image/png' })
-  )
-  // Signed-out OAuth status so the favorites tab / account button stay inert.
-  await page.route('**/comfyui_mcp_panel/civitai/oauth/status', (route) =>
-    route.fulfill({ json: { signedIn: false } })
-  )
+  await stubPublicCivitai(page)
 }
 
 async function openPanel(panel: any, mockBridge: any) {
@@ -116,7 +105,7 @@ test.describe('agent-driven CivitAI modal', () => {
     panel,
     mockBridge
   }) => {
-    await stubCivitai(page, [imagesPage([11, 12, 13])])
+    await stubCivitai(page, mockBridge, [imagesPage([11, 12, 13])])
     await openPanel(panel, mockBridge)
 
     // Agent opens docked and IMMEDIATELY highlights — before results exist.
@@ -130,7 +119,7 @@ test.describe('agent-driven CivitAI modal', () => {
   })
 
   test('a reload (switch_tab / search) clears the glow', async ({ page, panel, mockBridge }) => {
-    await stubCivitai(page, [imagesPage([21, 22])])
+    await stubCivitai(page, mockBridge, [imagesPage([21, 22])])
     await openPanel(panel, mockBridge)
     await mockBridge.command('open_civitai', { query: 'a', dock: true })
     await mockBridge.command('civitai_highlight', { ids: [21] })
@@ -147,7 +136,7 @@ test.describe('agent-driven CivitAI modal', () => {
     mockBridge
   }) => {
     // First page lacks id 99; the second page (next cursor) carries it.
-    await stubCivitai(page, [
+    await stubCivitai(page, mockBridge, [
       imagesPage([31, 32]),
       imagesPage([99])
     ])
@@ -168,7 +157,7 @@ test.describe('agent-driven CivitAI modal', () => {
     panel,
     mockBridge
   }) => {
-    await stubCivitai(page, [imagesPage([41, 42, 43, 44])])
+    await stubCivitai(page, mockBridge, [imagesPage([41, 42, 43, 44])])
     await openPanel(panel, mockBridge)
     await mockBridge.command('open_civitai', { query: 'y', dock: true })
     const res = await mockBridge.command('civitai_results', { limit: 2 })
@@ -178,7 +167,9 @@ test.describe('agent-driven CivitAI modal', () => {
     expect(typeof res.result.renderRev).toBe('number')
     for (const it of res.result.items) {
       expect(typeof it.id).not.toBe('undefined')
-      for (const u of it.urls) expect(typeof u).toBe('string')
+      expect(it.urls.length).toBeGreaterThan(0)
+      // An address the agent's side can open by itself.
+      for (const u of it.urls) expect(u).toMatch(/^https:\/\/image\.civitai\.com\/xG1nkqKTMzGDvpLrqFT7WA\/picture-\d+\/[\w=,-]+\/x\.jpeg$/)
     }
   })
 
@@ -187,7 +178,7 @@ test.describe('agent-driven CivitAI modal', () => {
     panel,
     mockBridge
   }) => {
-    await stubCivitai(page, [imagesPage([51])])
+    await stubCivitai(page, mockBridge, [imagesPage([51])])
     await openPanel(panel, mockBridge)
     await mockBridge.command('open_civitai', { query: 'z', dock: true })
     await expect(page.locator('.cmcp-civitai-modal')).toBeVisible()
@@ -205,7 +196,7 @@ test.describe('agent-driven CivitAI modal', () => {
     panel,
     mockBridge
   }) => {
-    await stubCivitai(page, [imagesPage([61])])
+    await stubCivitai(page, mockBridge, [imagesPage([61])])
     await openPanel(panel, mockBridge)
     await mockBridge.command('open_civitai', { query: 'q', dock: true })
     const overlay = page.locator('.cmcp-cv-overlay.cmcp-docked')

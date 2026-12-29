@@ -61,9 +61,9 @@ from collections import OrderedDict
 from urllib.parse import urlsplit
 
 try:
-    from . import civitai_proxy as _ssrf
+    from . import public_address as _ssrf
 except ImportError:  # loaded as a top-level module (the unit tests do this)
-    import civitai_proxy as _ssrf
+    import public_address as _ssrf
 
 _log = logging.getLogger("comfyui_mcp_panel.model_download")
 
@@ -72,7 +72,7 @@ _log = logging.getLogger("comfyui_mcp_panel.model_download")
 API_VERSION = 1
 
 # Marker on every error body THIS module authors, so a client can tell our
-# refusals from an upstream host's words (same convention as civitai_proxy).
+# refusals from an upstream host's words.
 _SOURCE = "comfyui-mcp-panel"
 
 # Non-pickle weight formats only. .ckpt/.pt/.pth/.bin are pickles: loading one
@@ -130,7 +130,7 @@ _MODEL_HOSTS = (
 )
 _MODEL_SITES = "Hugging Face, CivitAI, GitHub releases and ModelScope"
 # Where those sites send a download on to. A leading dot stands for every subdomain.
-# CivitAI's storage is checked by civitai_proxy, which has its exact name.
+# CivitAI's storage on Cloudflare R2 is checked by the name in public_address.
 _DOWNLOAD_SERVERS = (
     ".hf.co",
     ".huggingface.co",

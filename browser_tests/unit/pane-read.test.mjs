@@ -78,7 +78,7 @@ function gridOf(cards, { connected = true } = {}) {
 test("#1961 readCivitaiGridCards reports painted cards, not an API payload", () => {
   const a = card({
     id: "2731187", kind: "model", foot: "Moody Krea 2 Mix\nSDXL · ⬇ 12",
-    rating: "X", badge: "Checkpoint", src: "/comfyui_mcp_panel/civitai/media?id=2731187",
+    rating: "X", badge: "Checkpoint", src: "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/2731187/width=450/x.jpeg",
   });
   const b = card({
     id: "9", kind: "media", foot: "@alice  ♥ 4", rating: "XXX", gated: true,
@@ -88,7 +88,7 @@ test("#1961 readCivitaiGridCards reports painted cards, not an API payload", () 
   assert.equal(rows[0].id, "2731187");
   assert.equal(rows[0].kind, "model");
   assert.equal(rows[0].gated, false);
-  assert.equal(rows[0].src, "/comfyui_mcp_panel/civitai/media?id=2731187");
+  assert.equal(rows[0].src, "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/2731187/width=450/x.jpeg");
   assert.match(rows[0].foot, /Moody Krea 2 Mix/);
   assert.equal(rows[1].gated, true);
   assert.equal(rows[1].src, null, "gated cards withhold the sample URL the grid itself withholds");

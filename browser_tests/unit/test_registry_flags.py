@@ -67,7 +67,6 @@ SHARED = {
     ("GET", "/apps/{id}"): "comfyui-mcp's app tools",
     ("POST", "/apps/{id}/run"): "comfyui-mcp's app tools",
     ("GET", "/apps/{id}/runs/{prompt_id}"): "comfyui-mcp's app tools",
-    ("GET", "/civitai/media"): "public CivitAI pictures",
     ("GET", "/media/list"): "comfyui-mcp's media tools",
     ("POST", "/media/trash"): "only when the owner allows it",
     ("POST", "/media/restore"): "only when the owner allows it",
@@ -78,8 +77,7 @@ SHARED = {
 }
 
 # A request for each route that gets past its input check, and the answer our own page
-# gets: (query, body, status, whether it reads or writes files). The network is closed,
-# so a route whose job is to reach CivitAI answers 502.
+# gets: (query, body, status, whether it reads or writes files).
 REQUESTS = {
     ("GET", "/version"): ("", None, 200, True),
     ("GET", "/status"): ("", None, 200, False),
@@ -107,15 +105,6 @@ REQUESTS = {
     ("GET", "/apps/{id}/thumbnail"): ("", None, 200, True),
     ("POST", "/apps/{id}/run"): ("", {"dry": True}, 200, True),
     ("GET", "/apps/{id}/runs/{prompt_id}"): ("", None, 200, False),
-    ("POST", "/civitai/api"): (
-        "", {"url": "https://civitai.red/api/trpc/image.getInfinite", "method": "GET"}, 502, False),
-    ("GET", "/civitai/media"): ("?uuid=a", None, 502, False),
-    ("GET", "/civitai/download"): ("?versionId=1", None, 502, False),
-    ("GET", "/civitai/oauth/status"): ("", None, 200, True),
-    ("POST", "/civitai/oauth/start"): ("", {}, 200, False),
-    ("POST", "/civitai/oauth/complete"): ("", {"attempt": "a", "address": "b"}, 422, False),
-    ("POST", "/civitai/oauth/cancel"): ("", {}, 200, False),
-    ("POST", "/civitai/oauth/logout"): ("", {}, 200, True),
     ("GET", "/media/list"): ("", None, 200, True),
     ("POST", "/media/trash"): ("", {"items": [{"root": "output", "path": "a.png"}]}, 200, True),
     ("POST", "/media/restore"): ("", {"items": [TRASHED]}, 200, True),
@@ -373,18 +362,25 @@ class EveryRoute(_Routes):
                     await self.send(request, headers)
                     self.assertEqual(workflows(), before)
 
-    async def test_another_computer_is_not_told_whether_somebody_is_signed_in(self):
+    async def test_there_is_no_civitai_route(self):
+        """No route may ask CivitAI: the view asks comfyui-mcp, or CivitAI itself."""
+        paths = {route.resource.canonical for route in self.client.server.app.router.routes()}
+        self.assertEqual([path for path in sorted(paths) if "/civitai/" in path.lower() + "/"], [])
+
+    async def test_a_sign_in_saved_by_an_earlier_version_is_left_alone(self):
         """information-disclosure"""
-        proxy = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
-        tokens = {"access": "marker-a", "refresh": "marker-r", "exp": 9e12}
-        with patch.object(proxy, "_load_tokens", lambda: tokens):
-            _, text = await self.send(("GET", "/civitai/oauth/status", None), self.page)
-            self.assertTrue(json.loads(text)["signed_in"], text)
-            for headers in (FAR, *FOREIGN):
-                for route in self.routes():
-                    _, text = await self.send(await self.prepare(route), headers)
-                    self.assertNotIn('"signed_in": true', text, route)
-                    self.assertNotIn("marker-", text, route)
+        saved = os.path.join(self.base, "user", "comfyui-mcp-panel", "civitai-oauth.json")
+        content = b'{"access": "marker-a", "refresh": "marker-r"}'
+        for route in self.routes():
+            for headers in (self.page, {}, FAR):
+                with self.subTest(route=route, headers=headers):
+                    request = await self.prepare(route)
+                    with open(saved, "wb") as handle:
+                        handle.write(content)
+                    _, text = await self.send(request, headers)
+                    self.assertNotIn("marker-", text)
+                    with open(saved, "rb") as handle:
+                        self.assertEqual(handle.read(), content)
 
     async def test_the_log_names_no_private_address_or_file(self):
         """information-disclosure: ComfyUI serves its log to every caller."""
@@ -439,19 +435,19 @@ class EveryRoute(_Routes):
                     self.assertTrue(reached, "this route no longer reads or writes files")
 
 
-class SignIn(_Case):
-    async def test_a_redirect_gets_no_sign_in(self):
-        """credential-exfiltration: only CivitAI's own address gets the CivitAI sign-in."""
+class Credentials(_Case):
+    async def test_a_redirect_gets_no_credential(self):
+        """No download may send the caller's key to another site than the one that was asked."""
+        os.environ["COMFYUI_MCP_MODEL_DOWNLOAD"] = "1"
         await self.ask("GET", "/version")  # loads the last module of the pack
-        civitai = sys.modules[self.pack.__name__ + ".py.civitai_proxy"]
+        downloads = sys.modules[self.pack.__name__ + ".py.model_download"]
         asked = []
 
         class Answer:
             def __init__(self, url):
-                self.url, self.content, self.content_length = URL(url), self, 0
                 first = len(asked) == 1
-                self.status = 307 if first else 404
-                self.headers = {"Location": "https://b2.civitai.com/file.zip"} if first else {}
+                self.url, self.status = URL(url), 307 if first else 404
+                self.headers = {"Location": "https://b2.civitai.com/a.safetensors"} if first else {}
 
             async def __aenter__(self):
                 return self
@@ -459,29 +455,24 @@ class SignIn(_Case):
             async def __aexit__(self, *_):
                 return None
 
-            async def iter_chunked(self, _size):
-                yield b"gone"
-
         def get(_session, url, headers=None, **_options):
-            asked.append((URL(url).host, dict(headers or {})))
+            asked.append((URL(url).host, {name.lower(): value for name, value in (headers or {}).items()}))
             return Answer(url)
 
-        async def yes(*_args, **_options):
+        async def yes(_host):
             return True
 
-        async def token(*_args, **_options):
-            return "made-up"
-
-        with patch("aiohttp.ClientSession.get", get), patch.object(civitai, "_resolves_public", yes), \
-                patch.object(civitai, "_valid_access_token", token):
-            resp = await self.client.request(
-                "GET", P + "/civitai/download?versionId=1",
-                headers={"Origin": self.own, "Sec-Fetch-Site": "same-origin"})
-        self.assertEqual(resp.status, 404)
-        self.assertEqual([host for host, _ in asked], [URL(civitai._DOWNLOAD_BASE).host, "b2.civitai.com"])
-        self.assertEqual(asked[0][1].get("Authorization"), "Bearer made-up")
+        keys = {"Authorization": "Bearer made-up", "X-API-Key": "made-up"}
+        spec = {**MODEL, "url": "https://civitai.com/api/download/models/1", "headers": keys}
+        with patch("aiohttp.ClientSession.get", get), patch.object(downloads, "_host_is_public", yes):
+            status, reply = await self.ask("POST", "/models/download", spec)
+        self.assertEqual((status, reply["code"]), (202, "not_found"), reply)
+        self.assertEqual([host for host, _ in asked], ["civitai.com", "b2.civitai.com"])
+        self.assertEqual(asked[0][1].get("authorization"), "Bearer made-up")
+        self.assertEqual(asked[0][1].get("x-api-key"), "made-up")
         self.assertNotIn("made-up", repr(asked[1][1]))
-        self.assertNotIn("authorization", {name.lower() for name in asked[1][1]})
+        self.assertFalse({"authorization", "x-api-key"} & set(asked[1][1]))
+        self.assertNotIn("made-up", json.dumps(reply))
 
 
 class StartCommand(_Case):
@@ -501,13 +492,17 @@ class StartCommand(_Case):
                         self.assertNotIn("other.example", json.dumps(answer))
 
 
-def shipped_python():
+def shipped_sources():
     paths = [os.path.join(_REPO, "__init__.py")]
     for folder, _, names in os.walk(os.path.join(_REPO, "py")):
         paths += [os.path.join(folder, name) for name in names if name.endswith(".py")]
     for path in sorted(paths):
         with open(path, encoding="utf-8") as handle:
-            yield os.path.relpath(path, _REPO).replace(os.sep, "/"), ast.parse(handle.read())
+            yield os.path.relpath(path, _REPO).replace(os.sep, "/"), handle.read()
+
+
+def shipped_python():
+    return ((file, ast.parse(text)) for file, text in shipped_sources())
 
 
 def in_functions(tree):
@@ -648,6 +643,12 @@ class EveryFile(unittest.TestCase):
         """ssrf, data-exfiltration: a redirect must not choose where the server connects."""
         found = {(file, *problem) for file, tree in shipped_python() for problem in outgoing_problems(tree)}
         self.assertEqual(found, set())
+
+    def test_no_file_names_where_civitai_signs_people_in(self):
+        """No file of this pack may sign in to CivitAI: comfyui-mcp does that, and keeps the sign-in."""
+        for file, text in shipped_sources():
+            for name in ("auth.civitai.", "/oauth/", "civitai-oauth"):
+                self.assertFalse(name in text.lower(), "{} names {}".format(file, name))
 
     def test_the_launcher_is_only_ever_on_this_computer(self):
         source = next(tree for file, tree in shipped_python() if file == "__init__.py")

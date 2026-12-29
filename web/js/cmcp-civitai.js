@@ -1,21 +1,24 @@
 // CivitAI data client for the panel's CivitAI modal — a JS port of the mobile
-// app's civitai_service.dart + civitai_models.dart. Every network call goes
-// through the same-origin Python proxy (/comfyui_mcp_panel/civitai/*, see
-// py/civitai_proxy.py) because a browser can't set the bot-gate headers or beat
-// CORS. Media (thumbs/full/video) resolve to same-origin /media URLs usable as
-// <img>/<video> src and fetchable as Blobs for share-with-agent.
+// app's civitai_service.dart + civitai_models.dart. Public reads, pictures, videos and
+// workflow files go straight to CivitAI, through a frame that does not name this page
+// (lib/civitai-direct.js). Search in pictures, favorites, likes and generation data go
+// through comfyui-mcp, which keeps the sign-in (lib/civitai-bridge.js).
 //
 // NOTE (parity, no NSFW gate): all browsing levels are freely selectable; there
-// is no sign-in clamp. The proxy attaches OAuth only to requests that opt in.
+// is no sign-in clamp.
 
 import { coerceMessageText } from "./lib/chat-serialize.js";
 import { tr } from "./lib/i18n.js";
+import { CivitaiBridgeError } from "./lib/civitai-bridge.js";
+import { civitaiDirect, civitaiPicture } from "./lib/civitai-direct.js";
+import { fetchMedia } from "./lib/civitai-media.js";
 
-/** #417 — client-side abort budget for a single proxied CivitAI request. The
- *  Python proxy already bounds each upstream ATTEMPT at 30s but retries 3× on
- *  429/503, so a stalled search can outlast the agent's bridge read; this caps
- *  the whole browser-side call so _loadMore's catch/finally always runs. */
+/** #417 — budget for one public CivitAI read with all its tries, so _loadMore's
+ *  catch/finally always runs. */
 export const CIVITAI_REQUEST_TIMEOUT_MS = 15000;
+const DOWNLOAD_MS = 120000;
+const CIVITAI_READ_TRIES = 3;
+const CIVITAI_RETRY_MS = 350;
 
 // ── constants (mirror civitai_models.dart) ─────────────────────────────────
 export const LEVELS = [
@@ -253,7 +256,6 @@ export function bitmask(levels) {
 // hard-coded MeiliSearch bearer key straight from the browser; that key had
 // been revoked upstream (every keyword search 401'd) and, as a literal, it got
 // the pack flagged by the Comfy Registry scanner.
-const API = "https://civitai.red/api";
 
 const _UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -296,7 +298,7 @@ export function normalizeTrpcResponse(data) {
 // A bare "CivitAI API 503: Service Unavailable" is a MISLEADING error, not just
 // a terse one: it reads as QUERY-SPECIFIC ("my search for 'min' is broken") and
 // sent the reporter of #705 hunting through our code, while the actual cause was
-// sitting in the response body the Python proxy already forwards verbatim —
+// sitting in the body of CivitAI's own answer —
 //   {"error":"Model search is temporarily overloaded — please retry."}
 // The user has to be able to tell an outage on CivitAI's side of the wire from a
 // bug on ours, and the body is the only place that distinction exists.
@@ -322,9 +324,9 @@ export function normalizeTrpcResponse(data) {
 export const CIVITAI_DETAIL_MAX = 240;
 
 // Credential-shaped runs, redacted before any upstream text is displayed or
-// logged. The proxy injects the CivitAI OAuth bearer
-// into the REQUEST, server-side; an upstream that echoes a request header back
-// inside its error body must not turn our own error card into a token leak.
+// logged. comfyui-mcp puts the CivitAI sign-in into its requests; an upstream that
+// echoes a request header back inside its error body must not turn our own error
+// card into a token leak.
 // Two rules: a LABELLED secret (Authorization: Bearer …, api_key=…), and a bare
 // JWT, which is the shape of CivitAI's OAuth access tokens. The 20-char floor on
 // the value keeps ordinary prose intact ("Invalid API key provided" survives).
@@ -384,8 +386,8 @@ const _firstString = (...vals) => {
 };
 
 /** Pull the human sentence out of a parsed error body. The shapes are the ones
- *  CivitAI and this proxy actually produce: REST {"error":"…"}, the panel proxy's
- *  own {"error":"…"} guards, tRPC {"error":{"json":{"message":…}}}, and Zod's
+ *  CivitAI actually produces: REST {"error":"…"}, tRPC
+ *  {"error":{"json":{"message":…}}}, and Zod's
  *  {"error":{"issues":[{"message":…}]}} (which is what a #459-class 400 looks
  *  like). A deliberately SHALLOW, ordered lookup — a generic deep search would
  *  happily surface some unrelated nested string as "the reason". */
@@ -406,45 +408,24 @@ function _messageFromJson(j) {
   );
 }
 
-/** Marker py/civitai_proxy.py stamps on error bodies IT authored. Its absence
- *  means the body came from CivitAI. Quoting our own guard rails back at the
- *  user as "CivitAI said: …" would be the same misattribution #705 is about,
- *  only pointed the other way — the whole bar here is that the user can tell an
- *  outage on CivitAI's side of the wire from a problem on ours. */
-const PANEL_PROXY_SOURCE = "comfyui-mcp-panel";
-
-/** Turn a raw upstream body into `{ text, shape, fromProxy }`. `text` is the
- *  quotable sentence — already flattened, redacted and bounded — or "" when
- *  there isn't one; `shape` says what actually came back so the caller can be
- *  honest instead of silent; `fromProxy` says who to attribute it to. */
+/** Turn the body of CivitAI's answer into `{ text, shape }`. `text` is the quotable
+ *  sentence — already flattened, redacted and bounded — or "" when there isn't one;
+ *  `shape` says what actually came back so the caller can be honest instead of silent.
+ *  The body is always CivitAI's: the panel's and comfyui-mcp's own failures are errors
+ *  with a code, never a body. */
 export function extractUpstreamDetail(bodyText) {
   const raw = typeof bodyText === "string" ? bodyText.trim() : "";
-  if (!raw) return { text: "", shape: "empty", fromProxy: false, proxyRetryable: null };
+  if (!raw) return { text: "", shape: "empty" };
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    // The proxy stamps content_type:"application/json" on WHATEVER CivitAI
-    // returned, so the header is not evidence — only the body is. A leading "<"
-    // is an HTML/XML error page (a CDN or edge 5xx): reporting its shape is
-    // honest; pasting its markup into a sentence would be misleading noise.
-    if (raw.startsWith("<")) return { text: "", shape: "html", fromProxy: false, proxyRetryable: null };
-    // Everything else is plain text. The panel's own proxy always answers in
-    // JSON on the routes this client reads, so unmarked text is CivitAI's.
-    return { text: _cleanUpstreamText(raw), shape: "text", fromProxy: false, proxyRetryable: null };
+    // A leading "<" is an HTML/XML error page (a CDN or edge 5xx): reporting its shape
+    // is honest; pasting its markup into a sentence would be misleading noise.
+    return raw.startsWith("<") ? { text: "", shape: "html" } : { text: _cleanUpstreamText(raw), shape: "text" };
   }
-  const fromProxy = parsed?.source === PANEL_PROXY_SOURCE;
-  // When the panel's own proxy authored the body, IT decides whether retrying
-  // helps: the status on such a reply is ours, and says nothing useful. Its 502
-  // covers both "could not reach CivitAI" (worth retrying) and the redirect
-  // allow-list refusal (deterministic — it will fail identically forever), and
-  // inferring "transient" from the number would advise a retry that cannot work.
-  const proxyRetryable =
-    fromProxy && typeof parsed?.retryable === "boolean" ? parsed.retryable : null;
-  const msg = _cleanUpstreamText(_messageFromJson(parsed));
-  return msg
-    ? { text: msg, shape: "json", fromProxy, proxyRetryable }
-    : { text: "", shape: "json-nomessage", fromProxy, proxyRetryable };
+  const text = _cleanUpstreamText(_messageFromJson(parsed));
+  return { text, shape: text ? "json" : "json-nomessage" };
 }
 
 /** How an upstream HTTP status should steer the user:
@@ -471,12 +452,6 @@ const _SHAPE_NOTE = {
     "CivitAI returned an HTML error page instead of JSON (typically a CDN or edge " +
     "failure in front of the API), so it gave no machine-readable reason.",
   "json-nomessage": "CivitAI's response body was JSON with no error message in it.",
-  // Same shape, ours: the note must not name CivitAI when the marker says the
-  // panel's own proxy wrote the body. (`empty` and `html` need no such variant —
-  // a body with no readable JSON carries no marker to read, so it is CivitAI's
-  // by construction.)
-  "json-nomessage-proxy":
-    "The panel's CivitAI proxy returned JSON with no error message in it.",
 };
 
 const _ADVICE = {
@@ -487,17 +462,9 @@ const _ADVICE = {
   auth:
     "CivitAI wants a signed-in account for this — use the account button in the " +
     "CivitAI browser to sign in (or sign out and back in if you already are).",
-  // The panel's own proxy stopped the request. Neither sentence may claim
-  // anything about what CivitAI did — the request may never have reached it.
-  "transient-proxy":
-    "The panel's CivitAI proxy could not complete the request, so retrying " +
-    "shortly may succeed.",
-  "terminal-proxy": "The panel's CivitAI proxy refused this outright, so repeating it will not help.",
-  // Ours, but we don't know whether retrying helps — so claim neither.
-  "unknown-proxy": "This failure came from the panel's CivitAI proxy rather than from a CivitAI response.",
 };
 
-/** Build the user-facing description of a non-2xx proxy reply.
+/** Build the user-facing description of CivitAI's non-2xx answer.
  *  Returns `{ message, detail, retryable }`: `message` is the whole sentence for
  *  the error card, `detail` is the bounded upstream text ALONE (so the UI and the
  *  agent-facing error state can use it without re-parsing prose), and `retryable`
@@ -517,261 +484,143 @@ const _ADVICE = {
 // upstream detail are untouched, and the user seeing their own language on the
 // card is what #705 was about. Do not, however, ever compare this string.
 export function describeUpstreamFailure({ status, statusText, bodyText, label = tr("civitai.civitai_api", "CivitAI API") }) {
-  const { text, shape, fromProxy, proxyRetryable } = extractUpstreamDetail(bodyText);
-  // A proxy-authored reply carries OUR status, so upstreamFailureClass would be
-  // reading a number that says nothing about CivitAI. Honour what the proxy
-  // declared instead — except for 401/403, where "sign in" is the action either
-  // way. (Codex gate: a 502 from the redirect allow-list guard was being sold to
-  // the user as a transient CivitAI outage worth retrying. It never succeeds.)
-  const statusCls = upstreamFailureClass(status);
-  let cls;
-  if (statusCls === "auth") {
-    cls = "auth"; // whoever spoke, signing in is the action
-  } else if (!fromProxy) {
-    cls = statusCls;
-  } else if (proxyRetryable === true) {
-    cls = "transient-proxy";
-  } else if (proxyRetryable === false) {
-    cls = "terminal-proxy";
-  } else {
-    // Proxy-authored but silent about retryability (an older proxy than this
-    // panel JS). Falling back to the status would read the number as CivitAI's
-    // and tell the user "CivitAI failed this on its own side" directly after
-    // saying the PANEL's proxy spoke — two contradictory claims in one message.
-    cls = "unknown-proxy";
-  }
+  const { text, shape } = extractUpstreamDetail(bodyText);
+  const cls = upstreamFailureClass(status);
   const head = `${label} ${status}: ${statusText || "request failed"}`;
   // Quote and attribute, always: the reader must be able to tell borrowed words
-  // from ours, and WHOSE they are. A trailing stop is added when the quote
-  // doesn't carry one, so the advice that follows doesn't run into it.
-  const who = fromProxy ? "The panel's CivitAI proxy said" : "CivitAI said";
-  const noteKey = fromProxy && _SHAPE_NOTE[`${shape}-proxy`] ? `${shape}-proxy` : shape;
+  // from ours. A trailing stop is added when the quote doesn't carry one, so the
+  // advice that follows doesn't run into it.
   const said = text
-    ? `${who}: “${text}”${/[.!?…]$/.test(text) ? "" : "."}`
-    : _SHAPE_NOTE[noteKey] || _SHAPE_NOTE.empty;
+    ? `CivitAI said: “${text}”${/[.!?…]$/.test(text) ? "" : "."}`
+    : _SHAPE_NOTE[shape];
   return {
     message: [head, "—", said, _ADVICE[cls]].filter(Boolean).join(" "),
     detail: text,
-    retryable:
-      cls === "transient" || cls === "transient-proxy"
-        ? true
-        : cls === "unknown" || cls === "unknown-proxy"
-          ? null
-          : false,
+    retryable: cls === "transient" ? true : cls === "unknown" ? null : false,
   };
 }
 
-/** Best-effort read of a FAILED response's body. A body we cannot read is our
- *  problem, not CivitAI's: it degrades to the status description and must never
- *  mask, replace or narrate over the failure it was meant to explain. Only ever
- *  called on the !res.ok path, so it can never consume a success body. */
-async function _readErrorBody(res) {
-  try {
-    return typeof res?.text === "function" ? await res.text() : "";
-  } catch {
-    return ""; // e.g. an already-consumed stream — say nothing rather than lie
-  }
+const answered = (res) => res.status >= 200 && res.status < 300;
+const textOf = (bytes) => new TextDecoder().decode(bytes);
+const pause = (ms, signal) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, ms);
+  signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+
+/** CivitAI's refusal as an Error that carries its status (#190), its own words and
+ *  whether repeating the request can help (#705). */
+function refusal(res, bodyText, label) {
+  const { message, detail, retryable } = describeUpstreamFailure({
+    status: res.status, statusText: res.statusText, bodyText, label,
+  });
+  return Object.assign(new Error(message), { status: res.status, detail, retryable });
 }
 
 export class CivitaiClient {
-  /** @param {object} api ComfyUI api ({fetchApi, apiURL}) injected by the monolith. */
-  constructor(api) {
-    this.api = api;
+  /** @param {object} [seams]
+   *  `request(op, fields)` asks comfyui-mcp and rejects a CivitaiBridgeError;
+   *  `direct(kind, values, { signal })` asks CivitAI through the private frame. */
+  constructor({ request, direct = civitaiDirect } = {}) {
+    this.request = request ?? (async () => { throw new CivitaiBridgeError("not_connected"); });
+    this.direct = direct;
   }
 
-  // ── proxy plumbing ───────────────────────────────────────────────────────
-  async _get(url, { auth = false, headers } = {}) {
-    return this._request({ url, method: "GET", auth, headers });
-  }
-
-  async _request({ url, method = "GET", body, auth = false, headers, idempotent: idem }) {
-    // #417: bound EVERY proxied CivitAI call with a client-side abort. Without it,
-    // a proxy/upstream request that never settles leaves this fetch pending
-    // forever, so _loadMore never reaches its catch/finally — the docked browser
-    // and panel_civitai_results stay {loading:true, total:0, error:null} with no
-    // way to recover. On timeout we THROW a plain Error (no AbortError leaking to
-    // callers) so the existing catch sets state.error and clears loading.
+  // ── requests ─────────────────────────────────────────────────────────────
+  /** One read of CivitAI's public API. `kind` and `values` as in civitaiAddress(). */
+  async _public(kind, values) {
+    // #417: every read is bounded, or a request that never settles leaves the docked
+    // browser at {loading:true, total:0, error:null} with no way to recover. All tries
+    // and the pauses between them share the one budget.
     const controller = new AbortController();
+    const { signal } = controller;
     const timeout = setTimeout(() => controller.abort(), CIVITAI_REQUEST_TIMEOUT_MS);
-    // #599: a bare transport rejection (TypeError "Failed to fetch", NO HTTP
-    // status) establishes exactly ONE thing — the browser obtained no HTTP
-    // response. It does NOT identify which leg failed, and it does NOT rule
-    // CivitAI out: a request that reached ComfyUI, whose own upstream CivitAI
-    // call then failed or whose response connection dropped on the way back,
-    // rejects identically. So `kind:"transport"` means "no HTTP response was
-    // received; the failing hop is UNDETERMINED" — never "the browser→ComfyUI
-    // hop is the cause". Naming one candidate as the cause is the very defect
-    // #599 exists to remove (the opaque bucket narrated as a diagnosis): it
-    // sends the user to rule out a component that may be perfectly healthy.
-    // The marker is still worth carrying, because it distinguishes "no HTTP
-    // response at all" from an upstream CivitAI error (which ALWAYS carries an
-    // HTTP status) and from a true empty result (error is null) — those three
-    // really are different, and only the hop is unknown.
-    //
-    // The proxy call is always a POST, which Chrome will NOT self-retry when a
-    // pooled keep-alive connection turns out to be stale, so do ONE bounded
-    // retry here — but only for an idempotent spec: a mutation
-    // (reaction.toggle, collection writes) must never be double-fired. The
-    // retry shares the #417 abort budget above, so the worst case is unchanged.
-    //
-    // Idempotency is a property of the OPERATION, not the HTTP method: CivitAI
-    // reads are GETs; a read-only POST (none today) would pass
-    // `idempotent: true` to opt in. Anything else POST
-    // (reaction.toggle, collection writes) is a mutation and is never retried.
-    const idempotent = idem ?? ((method || "GET").toUpperCase() === "GET");
-    // The FIRST attempt's rejection, retained so the retry can never destroy
-    // it: attempt 1 can fail with the actionable error and attempt 2 with an
-    // unrelated one, and showing only the second loses the diagnosis. Every
-    // throw below reports the whole trail and attaches the original as `cause`.
-    let firstTransportError = null;
-    const errText = (e) => coerceMessageText(e?.message ?? e);
-    const attemptTrail = (last) =>
-      firstTransportError
-        ? `attempt 1 failed with: ${errText(firstTransportError)}; the retry then failed with: ${errText(last)}`
-        : `browser transport error: ${errText(last)}`;
-    // Append attempt 1's rejection to a failure raised AFTER a retry actually
-    // got a response (an upstream status, or a body that won't parse). Those
-    // throws are outside the retry catch, so without this the first attempt's
-    // evidence is dropped exactly as it was before this fix.
-    const withFirstAttempt = (msg) =>
-      firstTransportError
-        ? `${msg} (a first attempt had already failed at transport with: ${errText(firstTransportError)})`
-        : msg;
+    // #599: the first failure is kept, so a later try can never destroy it. Every throw
+    // below reports it and attaches it as `cause`.
+    let first = null;
+    let refused = null; // the last 429 or 503
+    const withFirst = (error) => {
+      if (!first || first === error) return error;
+      error.message += ` (a first attempt had already failed with: ${first.detail || first.message})`;
+      if (error.cause === undefined) error.cause = first; // an existing one is evidence itself
+      return error;
+    };
     let res;
-    let errorBody = "";
     try {
-      for (let attempt = 0; ; attempt++) {
+      for (let tries = 1; ; tries++) {
+        const again = tries < CIVITAI_READ_TRIES;
         try {
-          res = await this.api.fetchApi("/comfyui_mcp_panel/civitai/api", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ url, method, body, auth, headers }),
-            signal: controller.signal,
-          });
-          break;
-        } catch (e) {
-          if (e?.name === "AbortError") {
-            throw Object.assign(
-              new Error(
-                `CivitAI request timed out after ${Math.round(CIVITAI_REQUEST_TIMEOUT_MS / 1000)} seconds` +
-                (firstTransportError
-                  ? ` (a first attempt had already failed with: ${errText(firstTransportError)})`
-                  : ""),
-              ),
-              firstTransportError ? { cause: firstTransportError } : {},
-            );
+          res = await this.direct(kind, values, { signal });
+        } catch (error) {
+          // One status: CivitAI's last refusal says more than a later try without an answer.
+          if (signal.aborted && refused) { res = refused; break; }
+          if (signal.aborted) {
+            throw withFirst(new Error(
+              `CivitAI request timed out after ${Math.round(CIVITAI_REQUEST_TIMEOUT_MS / 1000)} seconds`));
           }
-          if (typeof e?.status !== "number") {
-            if (idempotent && attempt < 1) {
-              firstTransportError = e;
-              continue;
-            }
-            throw Object.assign(
-              new Error(
-                `The CivitAI request produced no HTTP response, so the failing hop could NOT be ` +
-                `determined (${attemptTrail(e)}). A rejected fetch carrying no HTTP status does not ` +
-                `say which leg failed and does not rule CivitAI out — every one of these produces ` +
-                `the identical error: ComfyUI is not running, is restarting or is unreachable; the ` +
-                `connection to ComfyUI dropped; a browser extension, proxy or policy blocked the ` +
-                `request; or ComfyUI did reach CivitAI, CivitAI failed, and no response made it ` +
-                `back. What IS certain is that no HTTP status was received, so this is not a ` +
-                `confirmed empty result — no result arrived at all. Start by checking that ComfyUI ` +
-                `is running and reachable, then retry.`,
-              ),
-              {
-                status: null,
-                kind: "transport",
-                ...(firstTransportError ? { cause: firstTransportError } : {}),
-              },
-            );
-          }
-          throw e;
+          if (error?.code !== "no_answer") throw withFirst(error);
+          if (!again && refused) { res = refused; break; }
+          if (!again) throw this._noAnswer(first ?? error, error);
+          first ??= error;
+          await pause(CIVITAI_RETRY_MS * 2 ** (tries - 1), signal);
+          continue;
         }
+        if (!(res.status === 429 || res.status === 503) || !again || signal.aborted) break;
+        refused = res;
+        await pause(CIVITAI_RETRY_MS * 2 ** (tries - 1), signal);
       }
-      // #705 + #417: read a FAILED response's body while the abort budget above
-      // is still ARMED. Headers can arrive and the body then never finish, and a
-      // body read placed after clearTimeout would turn a perfectly known 503
-      // into the exact hang #417 exists to prevent — _loadMore never reaching
-      // its catch/finally, the grid stuck on {loading:true, total:0}. Inside the
-      // budget, an unfinished body aborts, _readErrorBody swallows it, and the
-      // status is still reported. Only ever entered on the !ok path, so it can
-      // never consume a success body.
-      if (!res.ok) errorBody = await _readErrorBody(res);
     } finally {
       clearTimeout(timeout);
     }
-    if (!res.ok) {
-      // Carry the upstream status as a property so callers (the UI's fetch
-      // catch) can surface a distinct error state instead of an empty grid
-      // (#190). The proxy forwards CivitAI's status, so res.status is the real
-      // upstream code (e.g. 503 when model search is overloaded).
-      //
-      // If attempt 1 died at transport and the RETRY is what produced this
-      // status, that first rejection is still evidence and must survive here
-      // too — otherwise the failure that only shows up on the first attempt
-      // (an extension blocking the request, a dropped connection) is silently
-      // replaced by an unrelated upstream status. Same rule as the transport
-      // and timeout throws above: report the whole trail, never just the last.
-      //
-      // #705: read the forwarded BODY too. The proxy hands CivitAI's own bytes
-      // back with the upstream status, and that is where the actionable text
-      // lives ("Model search is temporarily overloaded — please retry."); a
-      // message built from status/statusText alone throws all of it away and
-      // reads as though the user's own query were at fault.
-      const upstream = describeUpstreamFailure({
-        status: res.status,
-        statusText: res.statusText,
-        bodyText: errorBody,
-      });
-      throw Object.assign(new Error(withFirstAttempt(upstream.message)), {
-        status: res.status,
-        detail: upstream.detail,
-        retryable: upstream.retryable,
-        ...(firstTransportError ? { cause: firstTransportError } : {}),
-      });
-    }
+    if (!answered(res)) throw withFirst(refusal(res, textOf(res.bytes)));
     try {
-      return normalizeTrpcResponse(await res.json());
-    } catch (e) {
-      // A body that will not parse is a real failure, and if attempt 1 had
-      // already failed at transport that first error is part of the diagnosis.
-      // Do NOT stamp an HTTP status here: res was ok, so there is no upstream
-      // error status to report, and inventing one would read to
-      // civitaiErrorState as "CivitAI returned an error" — a different claim.
-      //
-      // AUGMENT the parse error in place; never rebuild it. Wrapping it in a
-      // fresh Error would drop its class (SyntaxError) and its stack — losing
-      // the retry's evidence in the very act of preserving attempt 1's, which
-      // is the same defect this whole change exists to remove.
-      if (!firstTransportError) throw e;
-      if (e instanceof Error) {
-        e.message = withFirstAttempt(e.message);
-        // Only fill an EMPTY cause — an existing one is itself evidence and
-        // must not be overwritten. The trail is in the message either way.
-        if (e.cause === undefined) e.cause = firstTransportError;
-        throw e;
-      }
-      throw Object.assign(new Error(withFirstAttempt(errText(e))), {
-        cause: firstTransportError,
-      });
+      return JSON.parse(textOf(res.bytes));
+    } catch (error) {
+      // Augmented in place, so it keeps its class and stack. No status: CivitAI sent none
+      // that says "error".
+      throw withFirst(error);
     }
   }
 
-  /** Same-origin CDN media URL (usable as <img>/<video> src AND fetchable as a Blob). */
-  mediaUrl(uuid, transform, ext) {
-    const q = new URLSearchParams({ uuid, transform, ext });
-    return this.api.apiURL(`/comfyui_mcp_panel/civitai/media?${q.toString()}`);
+  /** #599: a fetch without an answer proves only that the browser got none. It does not say
+   *  which part failed, so the text must not name one. `kind` tells it from CivitAI's own
+   *  error, which always has a status, and from a true empty result, which is no error. */
+  _noAnswer(first, last) {
+    const said = (error) => coerceMessageText(error.detail || error.message);
+    const trail = first === last
+      ? `browser transport error: ${said(last)}`
+      : `attempt 1 failed with: ${said(first)}; the last attempt then failed with: ${said(last)}`;
+    return Object.assign(new Error(
+      `The CivitAI request produced no HTTP response, so the failing part could NOT be determined ` +
+      `(${trail}). A fetch without a status does not rule CivitAI out. Each of these looks the same: ` +
+      `this computer is offline or cannot reach civitai.red; a browser extension, proxy or policy ` +
+      `blocked the request; or CivitAI failed without an answer that the browser may read. This is ` +
+      `not a confirmed empty result, because no result arrived at all. Check that civitai.red ` +
+      `opens in this browser, then retry.`,
+    ), { status: null, kind: "transport", cause: first });
+  }
+
+  /** One of CivitAI's internal calls, through comfyui-mcp. It repeats reads by itself and
+   *  never a change, so this never repeats anything. */
+  async _private(call, input) {
+    const res = await this.request("api", { call, input });
+    if (!answered(res)) throw refusal(res, res.body);
+    return normalizeTrpcResponse(JSON.parse(res.body));
   }
 
   _thumb(uuid, isVideo) {
     return isVideo
-      ? this.mediaUrl(uuid, "anim=false,transcode=true,width=450,original=false,optimized=true", "jpeg")
-      : this.mediaUrl(uuid, "width=450", "jpeg");
+      ? civitaiPicture(uuid, "anim=false,transcode=true,width=450,original=false,optimized=true", "jpeg")
+      : civitaiPicture(uuid, "width=450", "jpeg");
   }
   _full(uuid, isVideo) {
     return isVideo
-      ? this.mediaUrl(uuid, "transcode=true,width=450,optimized=true", "mp4")
-      : this.mediaUrl(uuid, "original=true", "jpeg");
+      ? civitaiPicture(uuid, "transcode=true,width=450,optimized=true", "mp4")
+      : civitaiPicture(uuid, "original=true", "jpeg");
+  }
+
+  /** The bytes behind a thumbnailUrl or fullUrl, as a Blob. */
+  mediaBlob(address, { signal } = {}) {
+    return fetchMedia(address, { signal, direct: this.direct });
   }
 
   // Strip a full CDN url down to its uuid; search results already give a bare
@@ -914,7 +763,7 @@ export class CivitaiClient {
     });
     if (username) q.set("username", username); // narrow to one creator's posts
     if (cursor) q.set("cursor", cursor);
-    const data = await this._get(`${API}/v1/images?${q.toString()}`);
+    const data = await this._public("images", { query: [...q] });
     return {
       items: (data.items || []).map((x) => this._fromRest(x)),
       nextCursor: data.metadata?.nextCursor || null,
@@ -927,16 +776,14 @@ export class CivitaiClient {
       browsingLevel: String(bitmask(levels)), sort: normalizeImageSort(sort), // #459: clamp to enum
       nsfw: bitmask(levels) > 2 ? "X" : "None",
     });
-    const data = await this._get(`${API}/v1/images?${q.toString()}`);
+    const data = await this._public("images", { query: [...q] });
     return (data.items || []).map((x) => this._fromRest(x));
   }
 
   /** Keyword media search via CivitAI's keyless tRPC semanticImageSearch.search
-   *  (the endpoint civitai.com's own gallery search uses). Sent with auth:true so
-   *  a signed-in user's browsing level applies; the proxy attaches the OAuth
-   *  bearer server-side only when a session exists, and signed out CivitAI
-   *  clamps the results to its SFW default. If the token lacks search scope, the
-   *  proxy falls back to that public search once. The cursor is opaque: pass back the
+   *  (the endpoint civitai.com's own gallery search uses). comfyui-mcp
+   *  attaches the sign-in if there is one, so a signed-in user's browsing level applies;
+   *  signed out CivitAI clamps the results to its SFW default. The cursor is opaque: pass back the
    *  `nextCursor` of the previous page; null means the results are exhausted. */
   async searchMedia(query, { type = "image", levels = [1], limit = 100, cursor, username } = {}) {
     const input = {
@@ -947,8 +794,7 @@ export class CivitaiClient {
         ...(cursor != null ? { cursor } : {}),
       },
     };
-    const enc = encodeURIComponent(JSON.stringify(input));
-    const data = await this._get(`${API}/trpc/semanticImageSearch.search?input=${enc}`, { auth: true });
+    const data = await this._private("semanticImageSearch.search", input);
     const j = data.result?.data?.json || {};
     return {
       items: (j.items || []).map((x) => this._fromMeili(x)),
@@ -958,21 +804,15 @@ export class CivitaiClient {
 
   /** Toggle the signed-in user's "Like" on an image (tRPC reaction.toggle —
    *  the same mutation the CivitAI site fires; calling it again un-likes).
-   *  Requires OAuth (auth: true). Returns the raw tRPC result. */
+   *  Needs a sign-in. Returns the raw tRPC result. */
   async toggleReaction(imageId, reaction = "Like") {
-    return this._request({
-      url: `${API}/trpc/reaction.toggle`,
-      method: "POST",
-      body: { json: { entityType: "image", entityId: imageId, reaction } },
-      auth: true,
-    });
+    return this._private("reaction.toggle", { json: { entityType: "image", entityId: imageId, reaction } });
   }
 
   // ── collections (the "likes folder") ────────────────────────────────────
   /** The signed-in user's image collections they can add to. */
   async getUserCollections() {
-    const enc = encodeURIComponent(JSON.stringify({ json: { permissions: ["ADD"], type: "Image" } }));
-    const data = await this._get(`${API}/trpc/collection.getAllUser?input=${enc}`, { auth: true });
+    const data = await this._private("collection.getAllUser", { json: { permissions: ["ADD"], type: "Image" } });
     const j = data.result?.data?.json;
     const list = Array.isArray(j) ? j : j?.collections || [];
     return list.map((c) => ({ id: c.id, name: c.name, type: c.type }));
@@ -980,27 +820,18 @@ export class CivitaiClient {
 
   /** Create a new (private) image collection and return {id, name}. */
   async createCollection(name) {
-    const data = await this._request({
-      url: `${API}/trpc/collection.upsert`,
-      method: "POST",
-      body: { json: { name, type: "Image", read: "Private", write: "Private" } },
-      auth: true,
-    });
+    const data = await this._private("collection.upsert",
+      { json: { name, type: "Image", read: "Private", write: "Private" } });
     const j = data.result?.data?.json || {};
     return { id: j.id, name: j.name || name };
   }
 
   /** Add (or remove) an image in a collection — the like's "folder" side. */
   async setImageInCollection(imageId, collectionId, on = true) {
-    return this._request({
-      url: `${API}/trpc/collection.saveItem`,
-      method: "POST",
-      body: {
-        json: on
-          ? { imageId, collections: [{ collectionId }], type: "Image" }
-          : { imageId, collections: [], removeFromCollectionIds: [collectionId], type: "Image" },
-      },
-      auth: true,
+    return this._private("collection.saveItem", {
+      json: on
+        ? { imageId, collections: [{ collectionId }], type: "Image" }
+        : { imageId, collections: [], removeFromCollectionIds: [collectionId], type: "Image" },
     });
   }
 
@@ -1025,8 +856,7 @@ export class CivitaiClient {
       },
     };
     if (cursor == null) input.meta = { values: { cursor: ["undefined"] } };
-    const enc = encodeURIComponent(JSON.stringify(input));
-    const data = await this._get(`${API}/trpc/image.getInfinite?input=${enc}`, { auth: true });
+    const data = await this._private("image.getInfinite", input);
     const j = data.result?.data?.json || {};
     const raw = j.items || [];
     const items = raw.map((x) => this._fromMeili(x));
@@ -1069,7 +899,7 @@ export class CivitaiClient {
     for (let hop = 0; ; hop++) {
       const q = new URLSearchParams(base);
       if (next) q.set("cursor", next);
-      const data = await this._get(`${API}/v1/models?${q.toString()}`);
+      const data = await this._public("models", { query: [...q] });
       const raw = data.items || [];
       models = raw.map((x) => this._modelFromJson(x, levels)).filter(Boolean);
       // #712 — how many CivitAI returned that the BROWSING LEVEL removed.
@@ -1089,7 +919,7 @@ export class CivitaiClient {
   }
 
   async fetchModelDetail(modelId, { levels = [1] } = {}) {
-    const j = await this._get(`${API}/v1/models/${modelId}`);
+    const j = await this._public("model", { id: modelId });
     return {
       id: j.id, name: j.name, type: j.type,
       versions: (j.modelVersions || []).map((v) => this._versionFromJson(v, levels)),
@@ -1103,12 +933,10 @@ export class CivitaiClient {
   /** The site's creator leaderboard (civitai.com/leaderboard, "Creators"
    *  board) via tRPC — the public v1 API exposes NO leaderboard ordering
    *  (/v1/creators is join-date ordered), so this mirrors the website's own
-   *  request. The endpoint intermittently 401s bare user agents; the proxy's
-   *  browser-shaped headers usually pass, but callers must degrade gracefully
+   *  request. The endpoint intermittently answers 401, so callers must degrade gracefully
    *  (the picker shows "Top creators unavailable right now"). */
   async fetchTopCreators({ limit = 25 } = {}) {
-    const enc = encodeURIComponent(JSON.stringify({ json: { id: "overall" } }));
-    const data = await this._get(`${API}/trpc/leaderboard.getLeaderboard?input=${enc}`);
+    const data = await this._private("leaderboard.getLeaderboard", { json: { id: "overall" } });
     const entries = data.result?.data?.json;
     if (!Array.isArray(entries)) return [];
     const out = [];
@@ -1132,15 +960,14 @@ export class CivitaiClient {
     const trimmed = String(query || "").trim();
     if (!trimmed) return [];
     const q = new URLSearchParams({ query: trimmed, limit: String(limit) });
-    const data = await this._get(`${API}/v1/creators?${q.toString()}`);
+    const data = await this._public("creators", { query: [...q] });
     return (data.items || [])
       .filter((j) => j && j.username)
       .map((j) => ({ username: j.username, modelCount: j.modelCount ?? 0 }));
   }
 
   async getGenerationData(imageId) {
-    const enc = encodeURIComponent(JSON.stringify({ json: { id: imageId } }));
-    const data = await this._get(`${API}/trpc/image.getGenerationData?input=${enc}`, { auth: true });
+    const data = await this._private("image.getGenerationData", { json: { id: imageId } });
     const j = data.result?.data?.json || {};
     return {
       meta: j.meta || {},
@@ -1214,7 +1041,7 @@ export class CivitaiClient {
       const isJson = name.endsWith(".json");
       const isZip = name.endsWith(".zip");
       if (!isJson && !(isZip && modelType === "Workflows")) continue;
-      if (f.sizeKB != null && f.sizeKB > 100 * 1024) continue; // proxy cap is 100MB
+      if (f.sizeKB != null && f.sizeKB > 100 * 1024) continue; // civitai-direct.js refuses more
       const key = `${f.type || ""}|${f.format || ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1223,34 +1050,13 @@ export class CivitaiClient {
     return out;
   }
 
-  /** Download a model-version file's raw bytes via the same-origin proxy
-   *  (which follows civitai's 307 to the signed CDN URL server-side and
-   *  attaches the OAuth token when signed in). Throws Error with `.status`
-   *  on HTTP failure — 401/403 means the file needs a signed-in account. */
+  /** Download a model-version file's raw bytes. Throws a CivitaiDirectError, whose code
+   *  `redirected` means that this browser may not read the file, or an Error with
+   *  CivitAI's `.status`: 401 and 403 mean that the file needs an account. */
   async downloadVersionFile(versionId, { type, format } = {}) {
-    const q = new URLSearchParams({ versionId: String(versionId) });
-    if (type) q.set("type", type);
-    if (format) q.set("format", format);
-    const res = await this.api.fetchApi(`/comfyui_mcp_panel/civitai/download?${q.toString()}`);
-    if (!res.ok) {
-      // #705, second call site with the same swallow: `civitai download 502` told
-      // the user nothing, while the proxy's reply says exactly what happened —
-      // {"error":"sign-in required to download this file"} for a gated file, and
-      // text/plain reasons from its own guards ("redirect target not allowed",
-      // "file too large"). Same bounded, attributed treatment as _request.
-      const upstream = describeUpstreamFailure({
-        status: res.status,
-        statusText: res.statusText,
-        bodyText: await _readErrorBody(res),
-        label: tr("civitai.civitai_download", "CivitAI download"),
-      });
-      throw Object.assign(new Error(upstream.message), {
-        status: res.status,
-        detail: upstream.detail,
-        retryable: upstream.retryable,
-      });
-    }
-    return new Uint8Array(await res.arrayBuffer());
+    const res = await this.direct("download", { id: versionId, type, format }, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
+    if (!answered(res)) throw refusal(res, textOf(res.bytes), tr("civitai.civitai_download", "CivitAI download"));
+    return res.bytes;
   }
 
   // ── minimal zip reader (for workflow archives) ──────────────────────────

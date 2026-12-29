@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { CivitaiClient } from "../../web/js/cmcp-civitai.js";
+import { civitaiAddress } from "../../web/js/lib/civitai-direct.js";
 import { graphDirtyForConfirm } from "../../web/js/cmcp-civitai-ui.js";
 
 // ── fixtures ────────────────────────────────────────────────────────────────
@@ -150,13 +151,13 @@ test("workflowFiles dedupes by (type, format) — the download API can't address
   assert.equal(CivitaiClient.workflowFiles(version, "Workflows").length, 1);
 });
 
-test("workflowFiles skips files beyond the proxy's 100MB cap", () => {
+test("workflowFiles skips files beyond the panel's 100MB cap", () => {
   const version = { files: [{ id: 1, name: "huge.zip", type: "Archive", format: "Other", sizeKB: 200 * 1024 }] };
   assert.deepEqual(CivitaiClient.workflowFiles(version, "Workflows"), []);
 });
 
 test("_versionFromJson carries the files list (id/name/size/type/format)", () => {
-  const client = new CivitaiClient({ apiURL: (p) => p });
+  const client = new CivitaiClient();
   const v = client._versionFromJson({
     id: 9, files: [{ id: 5, name: "wf.zip", sizeKB: 4.9, type: "Archive", metadata: { format: "Other" } }],
   }, [1]);
@@ -169,7 +170,7 @@ test("_versionFromJson carries the files list (id/name/size/type/format)", () =>
 test("#1964: _versionFromJson keeps Early Access + file verification from the pane fetch", () => {
   // The lightbox read serializes these off the already-fetched version object.
   // Dropping them here would force a public-API re-fetch, which cannot see RED.
-  const client = new CivitaiClient({ apiURL: (p) => p });
+  const client = new CivitaiClient();
   const v = client._versionFromJson({
     id: 11, name: "V4.0 INT8 CONVROT",
     availability: "EarlyAccess",
@@ -328,29 +329,19 @@ test("workflowsFromZip extracts graphs, skips junk, sorts UI first", async () =>
 });
 
 // ── download plumbing ───────────────────────────────────────────────────────
-test("downloadVersionFile hits the proxy download route with type/format", async () => {
+test("downloadVersionFile asks CivitAI for the version's file by type and format", async () => {
   const calls = [];
-  const client = new CivitaiClient({
-    fetchApi: async (path) => {
-      calls.push(path);
-      return { ok: true, arrayBuffer: async () => new Uint8Array([80, 75]).buffer };
-    },
-    apiURL: (p) => p,
-  });
+  const client = new CivitaiClient({ direct: async (kind, values) => {
+    calls.push(civitaiAddress(kind, values).url);
+    return { status: 200, bytes: new Uint8Array([80, 75]) };
+  } });
   const bytes = await client.downloadVersionFile(2947948, { type: "Archive", format: "Other" });
   assert.deepEqual([...bytes], [80, 75]);
-  const u = new URL(calls[0], "http://x");
-  assert.equal(u.pathname, "/comfyui_mcp_panel/civitai/download");
-  assert.equal(u.searchParams.get("versionId"), "2947948");
-  assert.equal(u.searchParams.get("type"), "Archive");
-  assert.equal(u.searchParams.get("format"), "Other");
+  assert.deepEqual(calls, ["https://civitai.red/api/download/models/2947948?type=Archive&format=Other"]);
 });
 
-test("downloadVersionFile surfaces the HTTP status for the sign-in hint", async () => {
-  const client = new CivitaiClient({
-    fetchApi: async () => ({ ok: false, status: 401 }),
-    apiURL: (p) => p,
-  });
+test("downloadVersionFile surfaces the HTTP status for the second attempt", async () => {
+  const client = new CivitaiClient({ direct: async () => ({ status: 401, statusText: "", bytes: new Uint8Array() }) });
   await assert.rejects(
     () => client.downloadVersionFile(1),
     (e) => e.status === 401 && /401/.test(e.message),

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CivitaiClient } from "../../web/js/cmcp-civitai.js";
+import { stubClient } from "./_civitai-stub.mjs";
 
 /**
  * #712 — every CivitAI model search returned zero results with `error: null`,
@@ -16,14 +16,7 @@ import { CivitaiClient } from "../../web/js/cmcp-civitai.js";
  * an empty favorites feed already is (#190/#375).
  */
 
-function clientWith(pages) {
-  // Same injection shape the other civitai suites use: the monolith hands the
-  // client ComfyUI's api ({fetchApi, apiURL}).
-  const c = new CivitaiClient({ fetchApi: async () => ({ status: 200 }), apiURL: (p) => p });
-  let i = 0;
-  c._get = async () => pages[Math.min(i++, pages.length - 1)];
-  return c;
-}
+const clientWith = (pages) => stubClient(pages).client;
 
 const model = (id, nsfwLevel) => ({
   id,

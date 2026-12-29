@@ -1,15 +1,16 @@
-// #2044. The local listener is covered by test_civitai_oauth.py. Exercise
-// the browser half here without opening a window or waiting four minutes.
+// #2044. The return and its redemption are comfyui-mcp's part. Exercise the browser half
+// here without opening a window or waiting ten minutes.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { isLocalComfy, signInToCivitai } from "../../web/js/lib/civitai-login.js";
+import { CivitaiBridgeError } from "../../web/js/lib/civitai-bridge.js";
+import { signInToCivitai } from "../../web/js/lib/civitai-login.js";
 
 const ui = readFileSync(new URL("../../web/js/cmcp-civitai-ui.js", import.meta.url), "utf8");
 const en = JSON.parse(readFileSync(new URL("../../locales/en/main.json", import.meta.url), "utf8"));
 const authorize = "https://auth.civitai.com/api/auth/oauth/authorize?state=fixture";
 
-function fixture({ start, status } = {}) {
+function fixture({ start, status, complete } = {}) {
   let time = 0;
   const calls = [];
   const controller = new AbortController();
@@ -18,53 +19,46 @@ function fixture({ start, status } = {}) {
     location: { replace(url) { popup.url = url; } },
     close() { this.closed = true; },
   };
-  const api = {
-    async fetchApi(path, opts) {
-      calls.push({ path, ...opts });
-      if (path.includes("/start")) {
-        return start ? start() : Response.json({ attempt: "attempt-id", authorize_url: authorize });
-      }
-      if (path.includes("/status")) return status ? status() : Response.json({ pending: true });
-      return Response.json({ ok: true });
-    },
+  const request = async (op, fields) => {
+    calls.push([op, fields]);
+    if (op === "signin_start") return start ? start() : { attempt: "attempt-id", authorize_url: authorize };
+    if (op === "status") return status ? status() : { signed_in: false, pending: true };
+    if (op === "signin_complete" && complete) return complete();
+    return {};
   };
-  const run = (overrides = {}) => signInToCivitai(api, popup, {
+  const run = (overrides = {}) => signInToCivitai(request, popup, {
     signal: controller.signal, now: () => time, wait: async (ms) => { time += ms; }, ...overrides,
   });
-  return { api, popup, calls, controller, run };
+  return { request, popup, calls, controller, run };
 }
+const cancelled = (attempt) => ["signin_cancel", { attempt }];
 
-test("the signed-in response completes the matching attempt without passing tokens to the window", async () => {
-  const { popup, calls, run } = fixture({ status: () => Response.json({ signed_in: true, refreshable: true }) });
+test("the signed-in answer completes the matching attempt without passing tokens to the window", async () => {
+  const { popup, calls, run } = fixture({ status: () => ({ signed_in: true, refreshable: true }) });
   assert.deepEqual(await run({ staySignedIn: true }), { status: "signed_in", refreshable: true });
   assert.equal(popup.opener, null);
   assert.equal(popup.url, authorize);
   assert.equal(popup.closed, true);
-  assert.equal(calls[0].method, "POST");
-  assert.match(calls[0].path, /start\?stay_signed_in=1$/);
-  assert.match(calls[1].path, /status\?attempt=attempt-id$/);
-  assert.equal(calls[1].cache, "no-store");
-  assert.equal(calls.length, 2);
+  assert.deepEqual(calls, [["signin_start", { stay_signed_in: true }], ["status", { attempt: "attempt-id" }]]);
 });
 
 test("session-only is the default, and a pending request can survive a failed poll", async () => {
   let reads = 0;
   const { calls, run } = fixture({ status: async () => {
-    if (++reads === 1) throw new Error("offline");
-    return Response.json({ signed_in: true, refreshable: false });
+    if (++reads === 1) throw new CivitaiBridgeError("not_connected");
+    return { signed_in: true, refreshable: false };
   } });
   assert.deepEqual(await run(), { status: "signed_in", refreshable: false });
-  assert.match(calls[0].path, /stay_signed_in=0$/);
+  assert.deepEqual(calls[0][1], { stay_signed_in: false });
   assert.equal(reads, 2);
 });
 
-test("the four-minute deadline is reachable even when every HTTP read rejects", async () => {
-  for (const status of [undefined, () => { throw new Error("unreachable"); }]) {
+test("the ten-minute deadline is reachable even when every status read rejects", async () => {
+  for (const status of [undefined, () => { throw new CivitaiBridgeError("timeout"); }]) {
     const { calls, popup, run } = fixture({ status });
     assert.equal((await run()).status, "timeout");
-    assert.equal(calls.filter((c) => c.path.includes("/status")).length, 120);
-    assert.match(calls.at(-1).path, /cancel\?attempt=attempt-id$/);
-    assert.equal(calls.at(-1).method, "POST");
+    assert.equal(calls.filter(([op]) => op === "status").length, 300);
+    assert.deepEqual(calls.at(-1), cancelled("attempt-id"));
     assert.equal(popup.closed, true);
   }
 });
@@ -72,131 +66,81 @@ test("the four-minute deadline is reachable even when every HTTP read rejects", 
 test("closing the view during a status read suppresses a late success", async () => {
   const { controller, calls, run } = fixture({ status: () => {
     controller.abort();
-    return Response.json({ signed_in: true });
+    return { signed_in: true };
   } });
   assert.equal((await run()).status, "cancelled");
-  assert.match(calls.at(-1).path, /cancel\?attempt=attempt-id$/);
+  assert.deepEqual(calls.at(-1), cancelled("attempt-id"));
 });
 
 test("an ended attempt stops immediately, without reporting unobserved causes", async () => {
-  const { run, calls } = fixture({ status: () => Response.json({ signed_in: false, pending: false }) });
-  assert.equal((await run()).status, "failed");
+  const { run, calls } = fixture({ status: () => ({ signed_in: false, pending: false }) });
+  assert.deepEqual(await run(), { status: "failed", reason: "ended" });
   assert.equal(calls.length, 3);
 });
 
 test("the popup must open before an attempt is created, and cannot visit an arbitrary host", async () => {
-  const { api, controller, calls } = fixture();
-  assert.deepEqual(await signInToCivitai(api, null, { signal: controller.signal }), { status: "blocked" });
+  const { request, controller, calls } = fixture();
+  assert.deepEqual(await signInToCivitai(request, null, { signal: controller.signal }), { status: "blocked" });
   assert.equal(calls.length, 0);
-  for (const url of ["http://auth.civitai.com/api/auth/oauth/authorize", "https://example.com", "javascript:void(0)"]) {
-    const { run, popup } = fixture({ start: () => Response.json({ attempt: "test", authorize_url: url }) });
+  for (const url of ["http://auth.civitai.com/api/auth/oauth/authorize", "https://example.com", "javascript:void(0)",
+    "https://auth.civitai.com/other", "https://me@auth.civitai.com/api/auth/oauth/authorize", undefined]) {
+    const { run, popup, calls: made } = fixture({ start: () => ({ attempt: "test", authorize_url: url }) });
     assert.equal((await run()).status, "failed");
     assert.equal(popup.url, undefined);
     assert.equal(popup.closed, true);
+    assert.deepEqual(made.at(-1), cancelled("test"));
   }
-  const local = fixture({ start: () => new Response(null, { status: 403 }) });
-  assert.equal((await local.run()).status, "rejected");
 });
 
-test("only loopback names count as the ComfyUI computer", () => {
-  for (const host of ["localhost", "127.0.0.1", "[::1]"]) assert.equal(isLocalComfy(host), true);
-  for (const host of ["192.168.1.50", "comfy.lan", "127.0.0.1.example.com"]) assert.equal(isLocalComfy(host), false);
+test("a start that comfyui-mcp refuses keeps its reason", async () => {
+  for (const code of ["unsupported", "not_connected", "timeout", "no_callback", "storage", "disabled"]) {
+    const { run, popup } = fixture({ start: () => { throw new CivitaiBridgeError(code); } });
+    const result = await run();
+    assert.equal(result.status, "failed");
+    assert.equal(result.error.code, code);
+    assert.equal(popup.url, undefined);
+    assert.equal(popup.closed, true);
+  }
 });
 
-test("a remote browser hands the return address to its own attempt and has ten minutes", async () => {
+test("a pasted address goes to its own attempt, and a wrong one says so", async () => {
   let complete;
   const { calls, run } = fixture();
-  assert.equal((await run({ remote: true, onStarted: (fn) => { complete = fn; } })).status, "timeout");
-  assert.equal(calls.filter((c) => c.path.includes("/status")).length, 300);
-  assert.equal(await complete("http://127.0.0.1:5000/x?code=a"), true);
-  const sent = calls.at(-1);
-  assert.match(sent.path, /oauth\/complete$/);
-  assert.equal(sent.method, "POST");
-  assert.deepEqual(JSON.parse(sent.body), { attempt: "attempt-id", address: "http://127.0.0.1:5000/x?code=a" });
+  await run({ onStarted: (fn) => { complete = fn; } });
+  await complete("127.0.0.1:5000/x?code=a");
+  assert.deepEqual(calls.at(-1), ["signin_complete", { attempt: "attempt-id", address: "127.0.0.1:5000/x?code=a" }]);
+
+  const other = fixture({ complete: () => { throw new CivitaiBridgeError("wrong_address", true); } });
+  await other.run({ onStarted: (fn) => { complete = fn; } });
+  await assert.rejects(complete("wrong"), (e) => e.code === "wrong_address" && /not from this sign-in/.test(e.message));
 });
 
-test("an address from another attempt is asked for again", async () => {
-  let complete;
-  const { api, run } = fixture({ status: () => Response.json({ signed_in: true }) });
-  await run({ remote: true, onStarted: (fn) => { complete = fn; } });
-  api.fetchApi = async () => new Response(null, { status: 422 });
-  assert.equal(await complete("wrong"), false);
-});
-
-test("a return caught on this computer finishes the sign-in and releases its port", async () => {
-  let deliver;
-  let stopped = 0;
-  let automatic;
-  let signedIn = false;
-  const { calls, popup, run } = fixture({ status: () => {
-    if (!signedIn) { signedIn = true; deliver("http://127.0.0.1:45678/x?code=a"); return Response.json({ pending: true }); }
-    return Response.json({ signed_in: true });
-  } });
-  const result = await run({
-    remote: true,
-    catchReturn: async (onAddress) => {
-      assert.equal(popup.url, undefined, "the port is open before CivitAI is");
-      deliver = onAddress;
-      return { port: 45678, stop() { stopped += 1; } };
-    },
-    onStarted: (_fn, info) => { automatic = info.automatic; },
-  });
-  assert.equal(result.status, "signed_in");
-  assert.equal(automatic, true);
-  assert.equal(stopped, 1);
-  assert.match(calls[0].path, /&callback_port=45678$/);
-  const sent = calls.find((c) => c.path.endsWith("/complete"));
-  assert.deepEqual(JSON.parse(sent.body), { attempt: "attempt-id", address: "http://127.0.0.1:45678/x?code=a" });
-});
-
-test("without a local receiver the address is pasted, and a local browser never asks for one", async () => {
-  for (const catchReturn of [async () => null, async () => { throw new Error("socket gone"); }]) {
-    let automatic;
-    const { calls, run } = fixture({ status: () => Response.json({ signed_in: true }) });
-    await run({ remote: true, catchReturn, onStarted: (_fn, info) => { automatic = info.automatic; } });
-    assert.equal(automatic, false);
-    assert.doesNotMatch(calls[0].path, /callback_port/);
-  }
-  const { run } = fixture({ status: () => Response.json({ signed_in: true }) });
-  await run({ catchReturn: () => assert.fail("asked on the ComfyUI computer") });
-});
-
-test("#2044 the timeout message points to local sign-in and keeps the translated download card distinction", () => {
-  const message = en.comfyuiMcpPanel.civitai_ui.sign_in_timed_out;
+test("#2044 the timeout message points to the comfyui-mcp computer and keeps the translated download card distinction", () => {
+  const message = en.comfyuiMcpPanel.civitai_ui.sign_in_not_completed;
   assert.match(message, /127\.0\.0\.1/);
   assert.match(message, /\{card\} cannot sign the browser in/);
   assert.doesNotMatch(message, /enable-cors-header|403|API Keys|Set CivitAI token/);
   assert.ok(ui.includes(message));
-  const start = ui.indexOf("civitai_ui.sign_in_timed_out");
+  const start = ui.indexOf("civitai_ui.sign_in_not_completed");
   assert.ok(start > 0);
   assert.match(ui.slice(start, start + 650), /card: tr\("panel.api_keys"/);
 });
 
-// A busy ComfyUI: with real timers, because the limits under test are real ones.
+// A busy comfyui-mcp: with real timers, because the limits under test are real ones.
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("a start answered after half a minute, and every status after 15 s, still signs in", async (t) => {
+test("a start and a status answered after 15 s still sign in, and say that it is slow", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const timeouts = [];
-  t.mock.method(AbortSignal, "timeout", (ms) => {
-    timeouts.push(ms);
-    const c = new AbortController();
-    setTimeout(() => c.abort(new DOMException("slow", "TimeoutError")), ms);
-    return c.signal;
-  });
-  const after = (ms, value, signal) => new Promise((resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    setTimeout(() => resolve(Response.json(value)), ms);
-  });
+  const after = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
   const said = [];
-  const popup = { opener: {}, location: { replace(url) { popup.url = url; } }, close() {} };
-  const api = { fetchApi: (path, { signal }) => path.includes("/start")
-    ? after(30000, { attempt: "a", authorize_url: authorize }, signal)
-    : after(15000, { signed_in: true, refreshable: true }, signal) };
-  const done = signInToCivitai(api, popup, {
+  const { popup } = fixture();
+  const request = (op) => (op === "signin_start"
+    ? after(15000, { attempt: "a", authorize_url: authorize })
+    : after(15000, { signed_in: true, refreshable: true }));
+  const done = signInToCivitai(request, popup, {
     signal: new AbortController().signal, now: () => 0, onSlow: (slow) => said.push(slow),
   });
-  for (let s = 0; s < 60; s++) { t.mock.timers.tick(1000); await settle(); }
+  for (let s = 0; s < 40; s++) { t.mock.timers.tick(1000); await settle(); }
   assert.deepEqual(await done, { status: "signed_in", refreshable: true });
   assert.deepEqual(said, [true, false, true, false]);
 });
@@ -211,23 +155,14 @@ test("cancelling a start that is still unanswered returns at once, and retires i
   assert.equal(popup.closed, true);
   assert.equal(calls.length, 1);
 
-  // Sent now, the late first start would end this one on ComfyUI.
-  const next = fixture({ status: () => Response.json({ signed_in: true }) });
+  // Sent now, the late first start would end this one in comfyui-mcp.
+  const next = fixture({ status: () => ({ signed_in: true }) });
   const second = next.run();
   await settle();
   assert.equal(next.calls.length, 0);
-  answer(Response.json({ attempt: "late", authorize_url: authorize }));
+  answer({ attempt: "late", authorize_url: authorize });
   assert.equal((await second).status, "signed_in");
-  assert.match(calls.at(-1).path, /cancel\?attempt=late$/);
-});
-
-test("a failure names its reason", async () => {
-  for (const [start, reason] of [
-    [() => { throw new TypeError("offline"); }, "unreachable"],
-    [() => { throw new DOMException("slow", "TimeoutError"); }, "no_answer"],
-    [() => new Response(null, { status: 503 }), "refused"],
-  ]) assert.equal((await fixture({ start }).run()).reason, reason);
-  assert.equal((await fixture({ status: () => Response.json({ pending: false }) }).run()).reason, "ended");
+  assert.deepEqual(calls.at(-1), cancelled("late"));
 });
 
 test("every window loses its link to this page before CivitAI loads in it", async (t) => {
@@ -240,7 +175,10 @@ test("every window loses its link to this page before CivitAI loads in it", asyn
       closed: false, focus() {},
       get opener() { return opener; },
       set opener(value) { if (!cut) throw new Error("refused"); opener = value; },
-      location: { replace(url) { loads.push([url, opener]); } },
+      document: {
+        createElement: () => ({ click() { loads.push([this.href, opener, this.rel]); } }),
+        body: { append() {} },
+      },
     };
   };
   globalThis.window = { open };
@@ -250,7 +188,7 @@ test("every window loses its link to this page before CivitAI loads in it", asyn
   assert.deepEqual(loads, []);
   popup.location.replace(authorize);
   popup.show(); // the same sign-in in a new window
-  assert.deepEqual(loads, [[authorize, null], [authorize, null]]);
+  assert.deepEqual(loads, [[authorize, null, "noreferrer"], [authorize, null, "noreferrer"]]);
   cut = false; // a link that cannot be cut means no CivitAI
   popup.show();
   assert.equal(loads.length, 2);

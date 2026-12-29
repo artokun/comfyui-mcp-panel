@@ -16,7 +16,7 @@ standing allow-list entry for these files.
 
 | file | `.connect(` | `.send(` | `.recv(` | `.bind(` |
 |---|---|---|---|---|
-| `web/js/comfyui-mcp-panel.js` | 6 | 14 | 0 | 0 |
+| `web/js/comfyui-mcp-panel.js` | 6 | 13 | 0 | 0 |
 | `web/js/lib/unpack-link-verify.js` | 1 | 0 | 0 | 0 |
 | `web/js/lib/restart-tab-identity.js` | 0 | 1 | 0 | 0 |
 | `web/changelog.json` | 0 | 0 | 1 | 1 |
@@ -25,15 +25,12 @@ standing allow-list entry for these files.
 |---|---|---|
 | `__init__.py` | 1 | 1 |
 | `py/apps_routes.py` | 1 | 0 |
-| `py/civitai_proxy.py` | 2 | 0 |
 | `py/model_download.py` | 1 | 0 |
 
 - `__init__.py` asks the launcher on this computer to start the agent. It also opens one
   socket to the agent's port to see whether an agent answers there. The panel shows
   whether the agent is running from that answer.
 - `py/apps_routes.py` queues a saved app's workflow in this ComfyUI.
-- `py/civitai_proxy.py` reaches CivitAI for the browser. One session is for CivitAI's own
-  fixed addresses, the other follows redirects to public addresses only.
 - `py/model_download.py` downloads a model that the user asks for.
 - Every `.connect(` is litegraph's own public method for wiring two slots, e.g.
   `subgraphInput.connect(sourceSlot, sourceNode)`. No network is involved, and we
@@ -83,7 +80,7 @@ version of this document said that we did not do that, which was wrong. From 1.3
 - Functions that were called in an indirect form because a rule matched the usual one
   are called directly.
 - In Python, `environ`, the socket constructor and aiohttp's session class came in by name,
-  which the scan doesn't match. They are plain imports now, so four more Python files are
+  which the scan doesn't match. They are plain imports now, so more Python files are
   in these tables.
 - The release notes no longer carry an invisible character inside six words.
 

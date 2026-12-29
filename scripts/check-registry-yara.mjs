@@ -69,7 +69,7 @@ export const EXCEPTIONS = [
   {
     file: "web/js/comfyui-mcp-panel.js",
     rule: "python_network_operations",
-    calls: { ".connect(": 6, ".send(": 14 },
+    calls: { ".connect(": 6, ".send(": 13 },
     reason: "WebSocket.send() to the agent the person connected, and LiteGraph's connect(), which joins two nodes.",
   },
   {
@@ -131,12 +131,6 @@ export const EXCEPTIONS = [
     rule: "python_network_operations",
     calls: { "aiohttp.ClientSession": 1 },
     reason: "Queues a saved app's workflow in this ComfyUI.",
-  },
-  {
-    file: "py/civitai_proxy.py",
-    rule: "python_network_operations",
-    calls: { "aiohttp.ClientSession": 2 },
-    reason: "Reaches CivitAI for the browser: one session for its fixed addresses, one for redirects to public addresses only.",
   },
   {
     file: "py/model_download.py",

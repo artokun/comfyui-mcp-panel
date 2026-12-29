@@ -1,6 +1,6 @@
 """ComfyUI-origin helpers for the panel's LoRA-training wizard.
 
-Two routes, same register() pattern as py/civitai_proxy.py:
+Two routes, same register() pattern as py/apps_routes.py:
 
 - POST /comfyui_mcp_panel/training/resolve-paths
     The wizard picks images by ComfyUI reference ({filename, subfolder, type})

@@ -6,14 +6,24 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-28
+
 ### Added
-- **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. If the server answers at another port, or without https, the list says where before you pick a model. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
+- **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. If the server answers at another port, or without https, the list says where before you pick a model. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before. Needs ComfyUI-MCP 1.3.2. (#2485)
 - The models are listed by server, with a model that is already loaded first. A server can be renamed, scanned again, or removed, with **Undo**. One that is off stays in the list and comes back by itself.
 - **Auto** is the first row of every server in the model picker and names the model it uses there. Before, Auto could only be chosen in ComfyUI's settings.
 - If a server has only models above 20 GB, or without a visible size, Auto loads none by itself. The chat then names the model and its size, and one click uses it and sends your message.
 - If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. It works with an agent on another computer as well. The key is never saved in ComfyUI's settings or in the browser. An address with a user name and password in it isn't accepted.
 
 ### Changed
+- The CivitAI tab's sign-in and private calls now go through ComfyUI-MCP and need version 1.3.2 or newer, connected. That covers search in pictures, favorites, likes, collections and generation data. Browsing images, videos, models and creators works without it.
+- Sign in to CivitAI once more after the update. The earlier sign-in file `comfyui-mcp-panel/civitai-oauth.json` in ComfyUI's user folder is no longer used, and you can delete it.
+- You sign in once, at whatever address you open ComfyUI: `localhost`, a network address, a tunnel or a pod. Signing out signs you out on all of them, and also asks CivitAI to end the sign-in.
+- The CivitAI tab loads its lists, pictures and videos from CivitAI directly, and no longer through ComfyUI. If ComfyUI runs with `--disable-api-nodes`, the tab can't load, because ComfyUI then forbids its page every other site.
+- Videos load whole before they play, and videos over 32 MB don't play.
+- Workflow files load through ComfyUI-MCP when CivitAI doesn't let the browser read them, up to 32 MB. Without ComfyUI-MCP 1.3.2 or newer, connected, most of them can't be loaded.
+- When ComfyUI-MCP can't save a workflow because it may be connected to another ComfyUI, the chat says to export the workflow first and then reload the page.
+- The README says that the git copy is newer than an installed 1.3.0. (#2480)
 - Recently used Ollama models come back with their server, and the line about a changed model names it.
 - Searching the model picker for "llama" finds models with that name instead of everything from Ollama. Searching for models of other providers works as before.
 - Long model names in the picker show their end, such as `q4_K_M`, as well as their start.
