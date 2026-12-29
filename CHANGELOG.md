@@ -9,6 +9,8 @@ All notable changes to this project are documented here. This project adheres to
 ### Added
 - **Add an Ollama server** in the model picker: paste an address such as `gpu-box` or `192.168.1.20` in any usual form, and pick one of the models it finds. An address pasted into the search box works too. If the server answers at another port, or without https, the list says where before you pick a model. This needs a ComfyUI-MCP version that can scan servers; with an older one, set the address in ComfyUI's settings as before.
 - The models are listed by server, with a model that is already loaded first. A server can be renamed, scanned again, or removed, with **Undo**. One that is off stays in the list and comes back by itself.
+- **Auto** is the first row of every server in the model picker and names the model it uses there. Before, Auto could only be chosen in ComfyUI's settings.
+- If a server has only models above 20 GB, or without a visible size, Auto loads none by itself. The chat then names the model and its size, and one click uses it and sends your message.
 - If a server asks for a key, **Add key** opens its own entry under **API Keys**, and the models appear once the server accepts it. The same button is in the chat when a message fails because of the key, and ComfyUI's Ollama settings have one too. It works with an agent on another computer as well. The key is never saved in ComfyUI's settings or in the browser. An address with a user name and password in it isn't accepted.
 
 ### Changed

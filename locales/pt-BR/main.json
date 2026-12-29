@@ -358,9 +358,11 @@
       "address_example": "gpu-box ou 192.168.1.20",
       "agents_computer": "O computador do agente",
       "any_address": "Esse endereço só funciona no próprio servidor. Digite o nome ou o endereço IP do servidor.",
+      "auto_limit": "Só carrega modelos de até 20 GB",
       "bad_address": "Isso não é um endereço. Digite um como gpu-box ou 192.168.1.20:11434.",
       "certificate": "O agente não confia no certificado de {server}. Use o endereço http:// dele.",
       "change_key": "Trocar chave",
+      "choose_model": "Escolher um modelo",
       "cloud": "Roda nos servidores do Ollama",
       "connect_first": "Conecte o agente para adicionar um servidor Ollama.",
       "empty": "{server} ainda não tem modelos de chat. Adicione um lá com ollama pull e busque de novo.",
@@ -394,6 +396,7 @@
       "stopped": "Nada responde em {server}. Inicie o Ollama lá e os modelos aparecem aqui.",
       "this_computer": "Este computador",
       "unreachable_here": "O Ollama não está em execução. Inicie-o e busque de novo.",
+      "use_model": "Usar {model}",
       "wrong_key": "chave incorreta"
     },
     "panel": {

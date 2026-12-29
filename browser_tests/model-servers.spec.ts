@@ -8,6 +8,8 @@ import type { PanelPage } from './fixtures/PanelPage'
 import { routeWorktreeSource } from './fixtures/worktreeSource'
 
 const BOX = 'http://gpu-box:11434'
+const LOADED = 'qwen2.5-coder:32b-instruct-q4_K_M'
+const BIG = 'http://big-box:11434'
 const LOCKED = 'https://locked.test/v1'
 const KEY = 'made-up-key'
 const HERE = 'http://127.0.0.1:11434'
@@ -20,15 +22,16 @@ let agent: Agent
 const model = (id: string, more = {}) => ({ id, size: 2e9, params: '3.2B', tools: true, ...more })
 function scan(frame: Frame) {
   const typed = String(frame.address)
-  if (typed === '' || typed === HERE) return { status: 'found', address: HERE, api: 'ollama', models: [model('small:1b')] }
+  if (typed === '' || typed === HERE) return { status: 'found', address: HERE, api: 'ollama', auto: 'small:1b', models: [model('small:1b')] }
   if (typed.includes('gpu-box')) {
     if (agent.down.has(BOX)) return { status: 'unreachable', reason: 'refused', address: BOX, api: 'ollama', models: [] }
-    return { status: 'found', address: BOX, api: 'ollama', models: [model('llama3.2:3b'), model('qwen3:8b'), model('qwen2.5-coder:32b-instruct-q4_K_M', { loaded: true })] }
+    return { status: 'found', address: BOX, api: 'ollama', auto: LOADED, models: [model('llama3.2:3b'), model('qwen3:8b'), model(LOADED, { loaded: true })] }
   }
   if (typed.includes('locked.test')) {
-    if (agent.key === KEY) return { status: 'found', address: LOCKED, api: 'openai', keySent: true, models: [{ id: 'team-model' }] }
+    if (agent.key === KEY) return { status: 'found', address: LOCKED, api: 'openai', keySent: true, auto: null, models: [{ id: 'team-model' }] }
     return { status: 'needs_key', address: LOCKED, api: 'openai', keySent: !!agent.key, models: [] }
   }
+  if (typed.includes('big-box')) return { status: 'found', address: BIG, api: 'ollama', auto: null, models: [model('giant:120b', { size: 90e9 })] }
   // Without https, and at Ollama's port.
   if (typed.includes('plain-box')) return { status: 'found', address: 'http://plain-box:11434', api: 'ollama', models: [model('qwen3:8b')] }
   return { status: 'bad_address', address: typed, api: 'ollama', models: [] }
@@ -106,7 +109,8 @@ async function open(page: Page, panel: PanelPage) {
 const openPicker = (page: Page) => page.locator('.cmcp-composer .cmcp-chip').first().click()
 const add = (page: Page) => page.getByRole('button', { name: 'Add an Ollama server' })
 const address = (page: Page) => page.getByLabel('Address of the Ollama server')
-const row = (page: Page, server: string, name: string) => page.locator(`[data-server="${server}"] .cmcp-modelrow`, { hasText: name })
+const row = (page: Page, server: string, name: string) => page.locator(`[data-server="${server}"] .cmcp-modelrow:not([data-model=""])`, { hasText: name })
+const auto = (page: Page, server: string) => page.locator(`[data-server="${server}"] [data-model=""]`)
 const sent = (type: string) => agent.frames.filter((frame) => frame.type === type)
 const chosen = () => sent('set_config').filter((frame) => frame.ollama?.base_url).at(-1)?.ollama
 /** gpu-box was added on an earlier visit. */
@@ -154,14 +158,13 @@ test('typing an address and one click use a model on another computer', async ({
   expect(chosen()).toMatchObject({ base_url: BOX })
 })
 
-test('an address pasted into the search box is scanned, and Enter uses the loaded model', async ({ page, panel }) => {
+test('an address pasted into the search box is scanned, and Enter uses Auto there', async ({ page, panel }) => {
   await open(page, panel)
   await expect(search(page)).toBeFocused()
   await paste(page, 'OLLAMA_HOST="http://gpu-box:11434/"')
-  await expect(page.locator('.cmcp-modelrow.active')).toContainText('Loaded')
-  await expect(page.locator('.cmcp-modelrow.active')).toHaveAccessibleName(/qwen2\.5-coder:32b-instruct-q4_K_M/)
+  await expect(page.locator('.cmcp-modelrow.active')).toHaveAccessibleName(`Auto, ${LOADED}`)
   await page.keyboard.press('Enter')
-  await expect.poll(chosen).toMatchObject({ base_url: BOX })
+  await expect.poll(chosen).toMatchObject({ base_url: BOX, model: '' })
   await expect(page.locator('.cmcp-composer-input')).toBeFocused()
   await expect(page.locator('.cmcp-confirmation')).toHaveCount(0)
 })
@@ -475,4 +478,67 @@ test('the pencil to rename a server is there without a pointer to find it', asyn
   await cdp.send('Emulation.setDeviceMetricsOverride', { ...page.viewportSize()!, deviceScaleFactor: 1, mobile: true })
   expect(await page.evaluate(() => matchMedia('(hover: none), (pointer: coarse)').matches)).toBe(true)
   await expect(pencil).toHaveCSS('opacity', '1')
+})
+
+test('Auto is the first row of each server, and names the model it uses there', async ({ page, panel }) => {
+  await remember(page)
+  await open(page, panel)
+  await expect(group(page, BOX).locator('.cmcp-modelrow').first()).toHaveText(`Auto · ${LOADED}Ollama`)
+  await expect(auto(page, '')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.cmcp-modelrow[aria-selected=true]')).toHaveCount(1)
+  await row(page, '', 'small:1b').click()
+  await openPicker(page)
+  await expect(auto(page, '')).toHaveAttribute('aria-selected', 'false')
+  await auto(page, BOX).click()
+  await expect(panel.root).toContainText(/Model → Auto on .?gpu-box.?\./)
+  await expect.poll(chosen).toMatchObject({ base_url: BOX, model: '', address_confirmed: true })
+  await expect.poll(() => sent('set_options').at(-1)).toMatchObject({ model: null, auto: true })
+  await openPicker(page)
+  await expect(auto(page, BOX)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('.cmcp-option-row .cmcp-modelrow')).toHaveCount(1) // Auto is no recent model
+})
+
+test('where Auto loads nothing, its row says why, and Enter takes the first model', async ({ page, panel }) => {
+  await open(page, panel)
+  await scanFor(page, 'big-box')
+  await expect(auto(page, BIG)).toBeDisabled()
+  await expect(auto(page, BIG)).toContainText('Loads only models up to 20 GB')
+  await expect(page.locator('.cmcp-modelrow.active')).toContainText('giant:120b')
+  await page.keyboard.press('Enter')
+  await expect.poll(chosen).toMatchObject({ base_url: BIG, model: 'giant:120b' })
+})
+
+const needsModel = (more = {}) => ({ type: 'say', text: '⚠️ big-box has only one model for the agent, giant:120b (90.0 GB).', needs_model: { address: BIG, model: 'giant:120b', size: 90e9, only: true, held: false, ...more } })
+
+test('one click uses the large model that Auto does not load, and sends the message', async ({ page, panel }) => {
+  agent.at = BIG
+  await open(page, panel)
+  await page.keyboard.press('Escape')
+  await page.locator('.cmcp-composer-input').fill('Hello there')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => sent('user_message').length).toBe(1)
+  agent.push(needsModel({ held: true }))
+  await panel.root.getByRole('button', { name: 'Use giant:120b' }).click()
+  await expect.poll(() => sent('send_held').length).toBe(1)
+  const after = agent.frames.map((frame) => (frame.type === 'set_options' ? frame.model : frame.type))
+  expect(after.lastIndexOf('giant:120b')).toBeGreaterThan(-1)
+  expect(after.lastIndexOf('giant:120b')).toBeLessThan(after.indexOf('send_held'))
+  await expect(panel.root.getByRole('button', { name: /Use giant|Send again/ })).toHaveCount(0)
+})
+
+test('a model from the menu does the same as the button in the chat', async ({ page, panel }) => {
+  agent.at = BIG
+  await open(page, panel)
+  await page.keyboard.press('Escape')
+  agent.push(needsModel({ model: undefined, size: undefined, only: false }))
+  await panel.root.getByRole('button', { name: 'Choose a model' }).click()
+  await row(page, BIG, 'giant:120b').click()
+  await expect(panel.root.getByText('has only one model')).toHaveCount(0) // nothing waits
+  await openPicker(page)
+  await auto(page, '').click()
+  agent.push(needsModel({ address: HERE, held: true }))
+  await openPicker(page)
+  await row(page, '', 'small:1b').click()
+  await panel.root.getByRole('button', { name: 'Send again' }).click()
+  await expect.poll(() => sent('send_held').length).toBe(1)
 })

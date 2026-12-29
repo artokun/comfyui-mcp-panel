@@ -340,9 +340,11 @@
       "address_example": "gpu-box 或 192.168.1.20",
       "agents_computer": "代理所在的電腦",
       "any_address": "該位址只能在伺服器本機上使用。請輸入伺服器的名稱或 IP 位址。",
+      "auto_limit": "只載入不超過 20 GB 的模型",
       "bad_address": "這不是位址。請輸入類似 gpu-box 或 192.168.1.20:11434 的位址。",
       "certificate": "代理不信任 {server} 的憑證。請使用它的 http:// 位址。",
       "change_key": "變更金鑰",
+      "choose_model": "選擇模型",
       "cloud": "在 Ollama 的伺服器上執行",
       "connect_first": "連線代理後即可新增 Ollama 伺服器。",
       "empty": "{server} 上還沒有聊天模型。請在那裡用 ollama pull 新增一個，然後重新掃描。",
@@ -376,6 +378,7 @@
       "stopped": "{server} 上沒有回應。在那裡啟動 Ollama 後，模型會顯示在這裡。",
       "this_computer": "這台電腦",
       "unreachable_here": "Ollama 沒有執行。請啟動它，然後重新掃描。",
+      "use_model": "使用 {model}",
       "wrong_key": "金鑰錯誤"
     },
     "panel": {

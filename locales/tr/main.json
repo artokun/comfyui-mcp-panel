@@ -349,9 +349,11 @@
       "address_example": "gpu-box veya 192.168.1.20",
       "agents_computer": "Ajanın bilgisayarı",
       "any_address": "Bu adres yalnızca sunucunun kendisinde çalışır. Sunucunun adını veya IP adresini yazın.",
+      "auto_limit": "Yalnızca 20 GB'ye kadar olan modelleri yükler",
       "bad_address": "Bu bir adres değil. gpu-box veya 192.168.1.20:11434 gibi bir adres yazın.",
       "certificate": "Ajan, {server} sertifikasına güvenmiyor. http:// adresini kullanın.",
       "change_key": "Anahtarı değiştir",
+      "choose_model": "Model seç",
       "cloud": "Ollama'nın sunucularında çalışır",
       "connect_first": "Ollama sunucusu eklemek için ajanı bağlayın.",
       "empty": "{server} üzerinde henüz sohbet modeli yok. Orada ollama pull ile bir tane ekleyin, sonra yeniden tarayın.",
@@ -385,6 +387,7 @@
       "stopped": "{server} üzerinde yanıt veren yok. Orada Ollama'yı başlatın, modelleri burada görünür.",
       "this_computer": "Bu bilgisayar",
       "unreachable_here": "Ollama çalışmıyor. Başlatın, sonra yeniden tarayın.",
+      "use_model": "{model} kullan",
       "wrong_key": "yanlış anahtar"
     },
     "panel": {

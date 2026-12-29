@@ -340,9 +340,11 @@
       "address_example": "gpu-box、192.168.1.20",
       "agents_computer": "エージェントのコンピューター",
       "any_address": "そのアドレスはサーバー自身でしか使えません。サーバーの名前か IP アドレスを入力してください。",
+      "auto_limit": "20 GB までのモデルだけを読み込みます",
       "bad_address": "アドレスではありません。gpu-box や 192.168.1.20:11434 のように入力してください。",
       "certificate": "エージェントは {server} の証明書を信頼していません。http:// のアドレスを使ってください。",
       "change_key": "キーを変更",
+      "choose_model": "モデルを選ぶ",
       "cloud": "Ollama のサーバーで動作します",
       "connect_first": "Ollama サーバーを追加するには、エージェントに接続してください。",
       "empty": "{server} にはまだチャット用モデルがありません。そこで ollama pull を使って追加し、もう一度スキャンしてください。",
@@ -376,6 +378,7 @@
       "stopped": "{server} から応答がありません。そこで Ollama を起動すると、モデルがここに表示されます。",
       "this_computer": "このコンピューター",
       "unreachable_here": "Ollama が起動していません。起動してから、もう一度スキャンしてください。",
+      "use_model": "{model} を使う",
       "wrong_key": "キーが違います"
     },
     "panel": {

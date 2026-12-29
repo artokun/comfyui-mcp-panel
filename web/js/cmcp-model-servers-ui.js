@@ -8,7 +8,7 @@
 
 import { isImeComposing } from "./lib/ime.js";
 import { tr } from "./lib/i18n.js";
-import { createModelServerStore, foundElsewhere, hasLogin, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText } from "./lib/model-servers.js";
+import { createModelServerStore, foundElsewhere, hasLogin, looksLikeAddress, orderModels, paramsText, serverKey, serverName, sizeText, splitName } from "./lib/model-servers.js";
 
 const FRESH_MS = 15000; // opening the picker again within this time asks nobody
 const RETRY_MS = 5000; // a server that is down, while the picker is open
@@ -38,6 +38,7 @@ const ADD_CSS = `
 .cmcp-log > .cmcp-server-ask { padding-inline: 0; }
 .cmcp-server-do {
   flex: none; height: var(--cmcp-hit); padding: 0 0.625rem; border: 1px solid var(--cmcp-line); border-radius: var(--cmcp-radius); cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: none; color: var(--cmcp-accent); font: inherit; font-size: var(--cmcp-label); font-weight: 500;
 }
 .cmcp-server-do:hover { background: var(--cmcp-hover); }
@@ -54,6 +55,12 @@ const ADD_CSS = `
 .cmcp-server-scan:disabled { background: var(--cmcp-hover); color: var(--cmcp-muted); cursor: default; }
 .cmcp-server .cmcp-modelrow:not(:has(.sub)) { height: 2rem; }
 .cmcp-server .cmcp-modelrow:not(:has(.sub)) .lbl { grid-row: 1 / 3; }
+.cmcp-server .cmcp-modelrow:disabled { background: none; color: var(--cmcp-muted); cursor: default; }
+.cmcp-server .lbl.auto { display: flex; white-space: pre; }
+.cmcp-server .lbl.auto > * { flex: none; }
+.cmcp-server .lbl.auto > :last-child { display: flex; flex: 0 1 auto; min-width: 0; direction: ltr; color: var(--cmcp-muted); font-weight: 400; }
+.cmcp-server .lbl.auto > :last-child span { min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
+.cmcp-server .lbl.auto > :last-child span:last-child { flex: none; }
 .cmcp-server-add .cmcp-server-note { padding: 0 0.25rem 0.5rem; color: var(--cmcp-ink); }
 .cmcp-server-field input { text-overflow: ellipsis; }
 .cmcp-server-add .cmcp-server-note.quiet { padding: 0.375rem 0.25rem; color: var(--cmcp-muted); }
@@ -115,13 +122,14 @@ export const keyButtonText = (refused) => (refused ? tr("model_servers.change_ke
  *   the agent uses; null when the bridge can't scan
  * @param {() => boolean} deps.connected
  * @param {() => boolean} deps.open is the picker open?
+ * @param {() => string|null} deps.autoNow the model in use, when the agent is on Auto
  * @param {() => object[]} deps.known the models of the active server, from before a scan
  * @param {() => string[]} deps.pinned
  * @param {(m: object, index: number) => HTMLElement} deps.row
  * @param {(icon: string, title: string) => HTMLButtonElement} deps.iconBtn
  * @param {() => void} deps.changed draw again
  * @param {(m: object) => void} deps.found a server has answered that the person waits for;
- *   `m` is its first model
+ *   `m` is the row for Enter: Auto when it has a model there, else the first one
  * @param {() => void} deps.focusSearch
  */
 export function createModelServers(deps) {
@@ -220,6 +228,39 @@ export function createModelServers(deps) {
     }));
   }
 
+  /** "Auto", the first row of a server with models. `model` is what it uses there now, null
+   *  when there is none it loads by itself, undefined when that isn't known. */
+  function autoOf(server) {
+    const [first] = rowsOf(server);
+    if (!first) return null;
+    const model = (isActive(server.address) && deps.autoNow()) || scans.get(serverKey(server.address))?.result?.auto;
+    const none = model === null;
+    return { ...first, id: "", label: tr("panel.auto", "Auto"), small: none ? tr("model_servers.auto_limit", "Loads only models up to 20 GB") : "", auto: true, model, none };
+  }
+
+  /** The rows that can be picked, as `draw` shows them. */
+  function shownOf(server) {
+    const auto = autoOf(server);
+    return [...(auto && !auto.none ? [auto] : []), ...rowsOf(server).slice(0, MAX_ROWS)];
+  }
+
+  function drawAuto(auto, index) {
+    const el = deps.row(auto, index);
+    if (auto.none) {
+      el.disabled = true;
+      el.removeAttribute("aria-posinset");
+    } else if (auto.model) {
+      const name = make("span", "");
+      name.append(...splitName(auto.model).filter(Boolean).map((part) => make("span", "", part)));
+      const label = el.querySelector(".lbl");
+      label.classList.add("auto");
+      label.replaceChildren(make("span", "", auto.label), make("span", "", " · "), name);
+      el.title = `${auto.label} · ${auto.model}`;
+      el.setAttribute("aria-label", `${auto.label}, ${auto.model}`);
+    }
+    return el;
+  }
+
   /** What to say about a server without models: what is wrong, and the one thing to do. */
   function problem(address, result, listed) {
     if (!result) return tr("model_servers.no_answer", "The agent didn't answer. Scan again.");
@@ -285,12 +326,13 @@ export function createModelServers(deps) {
     retry = setTimeout(retryDown, RETRY_MS);
   }
 
-  /** Shows a server that the person waits for, with its first model ready for Enter. */
+  /** Shows a server that the person waits for, with a row ready for Enter. */
   function show(address) {
     const group = groupsEl.querySelector(`[data-server="${CSS.escape(serverKey(address))}"]`);
     group?.scrollIntoView({ block: "start" });
     const server = servers().find((s) => serverKey(s.address) === serverKey(address));
-    const first = server && rowsOf(server)[0];
+    const auto = server && autoOf(server);
+    const first = auto?.model ? auto : server && rowsOf(server)[0];
     if (first) deps.found(first);
     else group?.querySelector(".cmcp-server-do")?.focus({ preventScroll: true });
   }
@@ -552,8 +594,9 @@ export function createModelServers(deps) {
           group.append(make("p", "cmcp-server-note", elsewhere ? tr("model_servers.found_at", "Found at {address} instead.", { address: at }) : at));
         }
       }
-      for (const m of rows.slice(0, MAX_ROWS)) {
-        const row = deps.row(m, index++);
+      const auto = autoOf(server);
+      for (const m of auto?.none ? [auto, ...shownOf(server)] : shownOf(server)) {
+        const row = m.auto ? drawAuto(m, m.none ? -1 : index++) : deps.row(m, index++);
         row.dataset.model = m.id;
         group.append(row);
       }
@@ -614,8 +657,8 @@ export function createModelServers(deps) {
     holdFocus,
     /** Every model that can be picked now, as rows of the picker. */
     rows: () => servers().flatMap(rowsOf),
-    /** The same, only as many as `draw` shows. */
-    shownRows: () => servers().flatMap((server) => rowsOf(server).slice(0, MAX_ROWS)),
+    /** The same with "Auto", only as many as `draw` shows. */
+    shownRows: () => servers().flatMap(shownOf),
     closeField: () => {
       field?.cancel?.();
       field = null;

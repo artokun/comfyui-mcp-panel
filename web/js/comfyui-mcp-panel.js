@@ -31844,7 +31844,7 @@ function createBridgeClient({ onStatus, onSay, onStream, onLog, onCommand, onCom
           ? generatedImageRemainderText(msg, generatedItems)
           : coerceMessageText(msg.text);
         if (sayText || !Array.isArray(generatedItems) || !generatedItems.length) {
-          onSay(sayText, { id: msg.id, streamed: !!msg.streamed, needsKey: msg.needs_key });
+          onSay(sayText, { id: msg.id, streamed: !!msg.streamed, needs: msg.needs_key ?? (msg.needs_model && { ...msg.needs_model, pick: true }) });
         }
       }
       // Live streaming deltas: incremental thinking / reply text before the final
@@ -37051,6 +37051,7 @@ function buildPanel() {
     },
     open: () => !modelPop.hidden && modelView === "model",
     focusSearch: () => modelSearchInput.focus({ preventScroll: true }),
+    autoNow: () => (prefs.modelAuto && connectedBackend === "ollama" ? orchestratorCurrentModel : null),
     known: () => (connectedBackend === "ollama" ? modelCatalog : settingsBackendState.modelsByBackend.ollama) ?? [],
     pinned: () => String(getSetting(SETTING_PREFERRED_MODELS) ?? "").split(",").map((id) => id.trim()),
     row: (m, idx) => buildModelRow(ollamaRow(m), idx),
@@ -37068,7 +37069,7 @@ function buildPanel() {
       renderModelWindow();
     },
     found: (m) => {
-      // Enter in the search field picks the first model of the new server.
+      // Enter in the search field picks on the new server.
       modelActiveIdx = Math.max(0, modelNavRows.findIndex((row) => row.server === m.server && row.id === m.id));
       renderModelWindow();
       modelSearchInput.focus({ preventScroll: true });
@@ -37137,14 +37138,15 @@ function buildPanel() {
   panelHooks.openKeys = openKeys;
 
   // Messages in the chat about a key, with the button that goes to its entry. Once the
-  // server accepts a key, the button sends the message again.
+  // server accepts a key, the button sends the message again. The same for a model that Auto
+  // doesn't load by itself (`pick`): the button uses it and sends the message.
   let keyAsks = [];
   function dropKeyAsks(which = () => true) {
     for (const ask of keyAsks.filter(which)) ask.box.remove();
     keyAsks = keyAsks.filter((ask) => ask.box.isConnected);
   }
   const lastSaid = (msgs = []) => msgs.findLast((m) => m.role === "user" || m.role === "agent");
-  function appendKeyAsk(text, { address, refused, held }) {
+  function appendKeyAsk(text, { address, refused, held, pick, model }) {
     // The same message again takes the place of the old one.
     for (const old of keyAsks) {
       if (serverKey(old.address) !== serverKey(address)) continue;
@@ -37157,16 +37159,23 @@ function buildPanel() {
     const said = lastSaid(thread?.msgs);
     const files = said?.role === "user" ? filesToKeep(sentFiles.get(said.mid)) : undefined;
     const element = paintAgent(text);
-    drawKeyAsk(element, record({ role: "agent", text, needsKey: { address, refused, held, ...(files ? { files } : {}) } }), said);
+    drawKeyAsk(element, record({ role: "agent", text, needs: { address, refused, held, pick, model, ...(files ? { files } : {}) } }), said);
   }
   /** The button under a message about a key. `said` is what was said before that message. */
-  function drawKeyAsk(message, { id, needsKey: { address, refused, held, files } }, said) {
+  function drawKeyAsk(message, { id, needs: { address, refused, held, pick, model, files } }, said) {
     if (!message) return;
     const last = said?.role === "user" ? said.text : "";
     const resend = () => submitForUser(last, sentFiles.get(said.mid) ?? files);
-    const ask = { id, address, accepted: false, held, again: held || !!last, message };
-    ask.box = sentenceWithButton("", keyButtonText(refused), async () => {
-      if (!ask.accepted) return openKeys(address, { refused });
+    const ask = { id, address, pick, accepted: false, held, again: held || !!last, message };
+    const todo = !pick ? keyButtonText(refused)
+      : model ? tr("model_servers.use_model", "Use {model}", { model }) : tr("model_servers.choose_model", "Choose a model");
+    ask.box = sentenceWithButton("", todo, async () => {
+      if (!ask.accepted && !pick) return openKeys(address, { refused });
+      if (!ask.accepted) {
+        if (!model || serverKey(address) !== serverKey(ollamaInUse?.address)) return modelChip.click();
+        pickModelRow(ollamaRow({ id: model, label: model, small: "", server: serverKey(address) ? address : "", serverName: modelServers.nameOf(address), api: ollamaInUse.api }));
+        if (!ask.accepted) return;
+      }
       if (client.isConnected()) dropKeyAsks((other) => other === ask);
       if (!held) return last && resend();
       // An agent that was started again since then no longer has the message.
@@ -37185,19 +37194,27 @@ function buildPanel() {
     for (const ask of keyAsks) {
       if (!ask.unchecked) continue;
       ask.unchecked = false;
-      void onServerKey(ask.address);
+      if (!ask.pick) void onServerKey(ask.address);
+      else if (!prefs.modelAuto) onModelPicked();
     }
+  }
+  function settleKeyAsk(ask, accepted, todo) {
+    ask.accepted = accepted;
+    if (accepted && !ask.again) {
+      ask.message.remove(); // nothing to send again, and what it says is no longer so
+      removeRecord((m) => m.id === ask.id);
+      dropKeyAsks((other) => other === ask);
+    } else ask.box.lastChild.textContent = accepted ? tr("model_servers.send_again", "Send again") : todo;
+  }
+  /** Whatever was picked, the messages about Auto have done their job. */
+  function onModelPicked() {
+    for (const ask of keyAsks.filter((a) => a.pick)) settleKeyAsk(ask, true);
   }
   async function onServerKey(address) {
     const result = await modelServers.keyChanged(address);
     if (!result) return;
-    for (const ask of keyAsks.filter((a) => serverKey(a.address) === serverKey(address))) {
-      ask.accepted = result?.status === "found" || result?.status === "empty";
-      if (ask.accepted && !ask.again) {
-        ask.message.remove(); // nothing to send again, and what it says is no longer so
-        removeRecord((m) => m.id === ask.id);
-        dropKeyAsks((other) => other === ask);
-      } else ask.box.lastChild.textContent = ask.accepted ? tr("model_servers.send_again", "Send again") : keyButtonText(!!result?.keySent);
+    for (const ask of keyAsks.filter((a) => !a.pick && serverKey(a.address) === serverKey(address))) {
+      settleKeyAsk(ask, result.status === "found" || result.status === "empty", keyButtonText(!!result.keySent));
     }
   }
 
@@ -37360,6 +37377,7 @@ function buildPanel() {
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider !== activeBk) return false;
     if (m.server !== undefined && serverKey(m.server) !== serverKey(ollamaInUse?.address)) return false;
+    if (m.auto || (prefs.modelAuto && m.server !== undefined)) return prefs.modelAuto && !!m.auto;
     if (!prefs.modelAuto) return m.id === prefs.model;
     return !!orchestratorCurrentModel && m.id === orchestratorCurrentModel;
   }
@@ -37371,10 +37389,13 @@ function buildPanel() {
   function pickModelRow(m) {
     showModel(false, true);
     if (m.server !== undefined) {
+      const moves = serverKey(m.server) !== serverKey(ollamaInUse?.address);
       if (!useOllamaServer(m)) return;
       input.focus({ preventScroll: true }); // the next thing to do is to write
+      if (m.auto && moves) orchestratorCurrentModel = undefined; // it ran on the other server
     }
-    pushRecent(m); // an actual selection — record it for the "Recently used" section
+    onModelPicked();
+    if (!m.auto) pushRecent(m); // an actual selection — record it for the "Recently used" section
     const activeBk = connectedBackend || selectedBackend;
     if (m.provider && m.provider !== activeBk) {
       // Seed the target provider's group so seedPrefsForBackendSwitch adopts this
@@ -37389,8 +37410,8 @@ function buildPanel() {
       void connectBackend(m.provider);
       return;
     }
-    prefs.model = m.id;
-    prefs.modelAuto = false; // an explicit pick clears the Auto state
+    if (!m.auto) prefs.model = m.id;
+    prefs.modelAuto = !!m.auto; // an explicit pick clears the Auto state
     prefs.userSet = true;
     const before = prefs.effort;
     const avail = effortsForModel(m.id);
@@ -37402,7 +37423,7 @@ function buildPanel() {
     setSetting(SETTING_MODEL[bk], m.id);
     setSetting(SETTING_EFFORT[bk], prefs.effort ?? "");
     refreshModelChip();
-    client?.sendFrame?.({ type: "set_options", model: m.id, effort: prefs.effort ?? null });
+    client?.sendFrame?.({ type: "set_options", ...(m.auto ? { model: null, auto: true } : { model: m.id }), effort: prefs.effort ?? null });
     if (prefs.effort && prefs.effort !== before) {
       appendSystem(
         tr(
@@ -41987,7 +42008,7 @@ function buildPanel() {
         else if (m.role === "agent") {
           const element = paintAgent(m.text);
           if (m.executionProcess === true) wrapExecutionProcess(element);
-          if (m.needsKey && m === lastSaid(t.msgs)) {
+          if (m.needs && m === lastSaid(t.msgs)) {
             const ask = drawKeyAsk(element, m, lastSaid(t.msgs.slice(0, t.msgs.indexOf(m))));
             if (ask) ask.unchecked = true;
           }
@@ -43578,7 +43599,7 @@ function buildPanel() {
       // paint into nor be recorded under the conversation now on screen
       // (record() enforces the recording half at its choke point).
       if (turnOutputFenced()) return;
-      if (meta?.needsKey) return void appendKeyAsk(text, meta.needsKey);
+      if (meta?.needs) return void appendKeyAsk(text, meta.needs);
       dropKeyAsks(); // the agent answers
       // Message COMMIT time — the one place fenced ```a2ui blocks are detected
       // (backends without panel tools, e.g. Ollama family, can only emit cards
@@ -50121,6 +50142,7 @@ function buildPanel() {
       return;
     }
     if (next === prefs.model && !prefs.modelAuto) return;
+    onModelPicked();
     prefs.model = next;
     prefs.modelAuto = false;
     prefs.userSet = true;

@@ -340,9 +340,11 @@
       "address_example": "gpu-box 或 192.168.1.20",
       "agents_computer": "代理所在的计算机",
       "any_address": "该地址只能在服务器本机上使用。请输入服务器的名称或 IP 地址。",
+      "auto_limit": "只加载不超过 20 GB 的模型",
       "bad_address": "这不是地址。请输入类似 gpu-box 或 192.168.1.20:11434 的地址。",
       "certificate": "代理不信任 {server} 的证书。请使用它的 http:// 地址。",
       "change_key": "更改密钥",
+      "choose_model": "选择模型",
       "cloud": "在 Ollama 的服务器上运行",
       "connect_first": "连接代理后即可添加 Ollama 服务器。",
       "empty": "{server} 上还没有聊天模型。请在那里用 ollama pull 添加一个，然后重新扫描。",
@@ -376,6 +378,7 @@
       "stopped": "{server} 上没有响应。在那里启动 Ollama 后，模型会显示在这里。",
       "this_computer": "此计算机",
       "unreachable_here": "Ollama 没有运行。请启动它，然后重新扫描。",
+      "use_model": "使用 {model}",
       "wrong_key": "密钥错误"
     },
     "panel": {

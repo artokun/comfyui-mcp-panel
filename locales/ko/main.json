@@ -340,9 +340,11 @@
       "address_example": "gpu-box 또는 192.168.1.20",
       "agents_computer": "에이전트의 컴퓨터",
       "any_address": "이 주소는 서버 자체에서만 작동합니다. 서버의 이름이나 IP 주소를 입력하세요.",
+      "auto_limit": "20GB 이하 모델만 불러옵니다",
       "bad_address": "주소가 아닙니다. gpu-box 또는 192.168.1.20:11434처럼 입력하세요.",
       "certificate": "에이전트가 {server}의 인증서를 신뢰하지 않습니다. http:// 주소를 사용하세요.",
       "change_key": "키 변경",
+      "choose_model": "모델 선택",
       "cloud": "Ollama 서버에서 실행됩니다",
       "connect_first": "Ollama 서버를 추가하려면 에이전트에 연결하세요.",
       "empty": "{server}에 아직 채팅 모델이 없습니다. 그곳에서 ollama pull로 추가한 뒤 다시 검색하세요.",
@@ -376,6 +378,7 @@
       "stopped": "{server}에서 응답하는 것이 없습니다. 그곳에서 Ollama를 시작하면 모델이 여기에 나타납니다.",
       "this_computer": "이 컴퓨터",
       "unreachable_here": "Ollama가 실행 중이 아닙니다. 시작한 뒤 다시 검색하세요.",
+      "use_model": "{model} 사용",
       "wrong_key": "잘못된 키"
     },
     "panel": {
