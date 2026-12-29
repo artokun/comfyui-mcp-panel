@@ -6,6 +6,20 @@ All notable changes to this project are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-28
+
+### Changed
+- The CivitAI tab's sign-in and private calls now go through ComfyUI-MCP and need version 1.3.2 or newer, connected. That covers search in pictures, favorites, likes, collections and generation data. Browsing images, videos, models and creators works without it.
+- Sign in to CivitAI once more after the update. The earlier sign-in file `comfyui-mcp-panel/civitai-oauth.json` in ComfyUI's user folder is no longer used, and you can delete it.
+- Each address you open ComfyUI at has its own CivitAI sign-in. A second ComfyUI, a tunnel or a network address each need one. `localhost` and `127.0.0.1` count as one.
+- Signing out also asks CivitAI to end the sign-in.
+- The CivitAI tab loads its lists, pictures and videos from CivitAI directly, and no longer through ComfyUI. If ComfyUI runs with `--disable-api-nodes`, the tab can't load, because ComfyUI then forbids its page every other site.
+- Videos load whole before they play, and videos over 32 MB don't play.
+- Workflow files load through ComfyUI-MCP when CivitAI doesn't let the browser read them, up to 32 MB. Without ComfyUI-MCP 1.3.2 or newer, connected, most of them can't be loaded.
+- The token from the **API Keys** card is used for workflow files only on the page of the ComfyUI that ComfyUI-MCP was started with. On another one, sign in on that page.
+- When ComfyUI-MCP can't save a workflow because it may be connected to another ComfyUI, the chat says to export the workflow first and then reload the page.
+- The README says that the git copy is newer than an installed 1.3.0. (#2480)
+
 ## [1.3.1] - 2026-12-27
 
 ### Changed
