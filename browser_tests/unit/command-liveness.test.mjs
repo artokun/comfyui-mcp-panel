@@ -14,13 +14,14 @@
 //   * self-heal re-registration is BOUNDED, and it can only ever re-advertise THIS tab's
 //     own current identity — retargeting to a different workflow's tab is corruption
 //     class and strictly worse than staying wedged.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // #1095 needs a REAL parser: the invariant is that no path exits between marking a
 // command in flight and replying, which is a reachability property a token count cannot
 // express — as review proved by running the counting version against the leaking code.
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -43,6 +44,15 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PANEL_JS = join(HERE, "../../web/js/comfyui-mcp-panel.js");
+const parser = new API();
+after(() => parser.close());
+
+// Only the local syntax tree is needed. Release the compiler's copy immediately.
+function parseJavaScript(file, text) {
+  const parsed = parser.createSourceFile(file, text);
+  parsed.dispose();
+  return parsed.sourceFile;
+}
 
 /**
  * #1095 — the line numbers of every statement that can EXIT `root` between `from` and `to`
@@ -79,10 +89,10 @@ function escapingExits(sf, root, from, to) {
   (function scan(node, caught) {
     if (ts.isFunctionLike(node) && node !== root) return; // nested callbacks have their own exits
     if (ts.isTryStatement(node)) {
-      ts.forEachChild(node.tryBlock, (child) => scan(child, caught || !!node.catchClause));
+      node.tryBlock.forEachChild((child) => scan(child, caught || !!node.catchClause));
       // A throw raised IN the handlers is not caught by this try — carry the outer state.
-      if (node.catchClause) ts.forEachChild(node.catchClause, (child) => scan(child, caught));
-      if (node.finallyBlock) ts.forEachChild(node.finallyBlock, (child) => scan(child, caught));
+      if (node.catchClause) node.catchClause.forEachChild((child) => scan(child, caught));
+      if (node.finallyBlock) node.finallyBlock.forEachChild((child) => scan(child, caught));
       return;
     }
     const at = node.getStart(sf);
@@ -90,7 +100,7 @@ function escapingExits(sf, root, from, to) {
       const escapesHere = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !caught);
       if (escapesHere) escapes.push(sf.getLineAndCharacterOfPosition(at).line + 1);
     }
-    ts.forEachChild(node, (child) => scan(child, caught));
+    node.forEachChild((child) => scan(child, caught));
   })(root, false);
   return escapes;
 }
@@ -764,7 +774,7 @@ test("#1095: the in-flight mark is paired across the command branch", () => {
   // The real invariant: between the mark and the reply there is no exit. Returns and
   // throws inside a try are excluded — the executor's throws are caught below and turned
   // into a reply, which is the whole point of that catch.
-  const sf = ts.createSourceFile(PANEL_JS, src, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const sf = parseJavaScript(PANEL_JS, src);
   let branch = null;
   (function findBranch(n) {
     if (
@@ -772,7 +782,7 @@ test("#1095: the in-flight mark is paired across the command branch", () => {
       n.expression.getText(sf) === "isCommandFrame" &&
       n.getEnd() - n.getStart(sf) > 5000 // the executing branch, not the refusal stub
     ) branch = n;
-    ts.forEachChild(n, findBranch);
+    n.forEachChild(findBranch);
   })(sf);
   assert.ok(branch, "could not locate the executing command branch");
 
@@ -785,7 +795,7 @@ test("#1095: the in-flight mark is paired across the command branch", () => {
     if (ts.isCallExpression(n) && n.expression.getText(sf) === "deliverReply") {
       replyPos = n.getStart(sf);
     }
-    ts.forEachChild(n, locate);
+    n.forEachChild(locate);
   })(branch);
   assert.ok(incPos !== -1 && replyPos !== -1, "the branch must mark in flight and deliver a reply");
   assert.ok(incPos < replyPos, "the mark must precede the reply that releases it");
@@ -833,12 +843,12 @@ test("#1095 codex P1: the duplicate-replay wait is marked, and released in a fin
   // workflow switch during the await lets a re-hello withdraw the replacement's route before
   // the reply is written — the OUTCOME UNKNOWN this whole change exists to prevent.
   const src = readFileSync(PANEL_JS, "utf8");
-  const sf = ts.createSourceFile(PANEL_JS, src, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const sf = parseJavaScript(PANEL_JS, src);
 
   let block = null;
   (function walk(n) {
     if (ts.isIfStatement(n) && n.expression.getText(sf) === "priorRidReply !== undefined") block = n;
-    ts.forEachChild(n, walk);
+    n.forEachChild(walk);
   })(sf);
   assert.ok(block, "could not locate the duplicate-replay branch");
   const body = block.getText(sf);
@@ -851,7 +861,7 @@ test("#1095 codex P1: the duplicate-replay wait is marked, and released in a fin
   let tryStmt = null;
   (function findTry(n) {
     if (ts.isTryStatement(n) && !tryStmt && n.getText(sf).includes("rehelloGate.ended(replayMark)")) tryStmt = n;
-    ts.forEachChild(n, findTry);
+    n.forEachChild(findTry);
   })(block);
   assert.ok(tryStmt, "the replay mark must be released from a try");
   assert.ok(tryStmt.finallyBlock, "…specifically a finally, so no exit can skip it");
@@ -903,7 +913,7 @@ test("#1095 codex P1: BOTH outbound send paths consult the advertised route firs
   // Structural because the claim is a CLOSURE one: every path that writes an agent-directed
   // frame must pass the check. The check's own behaviour is driven in rehello-gate.test.mjs.
   const src = readFileSync(PANEL_JS, "utf8");
-  const sf = ts.createSourceFile(PANEL_JS, src, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const sf = parseJavaScript(PANEL_JS, src);
 
   const holdSites = [];
   const staleReads = [];
@@ -917,7 +927,7 @@ test("#1095 codex P1: BOTH outbound send paths consult the advertised route firs
     if (ts.isCallExpression(n) && n.expression.getText(sf) === "advertisedRouteIsStale") {
       staleReads.push(n.getStart(sf));
     }
-    ts.forEachChild(n, walk);
+    n.forEachChild(walk);
   })(sf);
   // ONE hold site, not two. A queued frame's outcome is not yet known, so it may only be
   // queued where nobody reads the answer — which is `sendFrame`'s session-ordered control
@@ -1093,7 +1103,7 @@ test("#1095 codex P2: the reachability scan SEES a return inside the marked try"
   // not fail on the defect it exists to catch.
   const build = (body) => {
     const source = `async function h(){ if (isCommandFrame) { ${body} } }`;
-    const sf = ts.createSourceFile("fixture.js", source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+    const sf = parseJavaScript("fixture.js", source);
     let branch = null;
     let from = -1;
     let to = -1;
@@ -1101,7 +1111,7 @@ test("#1095 codex P2: the reachability scan SEES a return inside the marked try"
       if (ts.isIfStatement(n) && n.expression.getText(sf) === "isCommandFrame") branch = n;
       if (ts.isCallExpression(n) && n.expression.getText(sf) === "rehelloGate.began") from = n.getStart(sf);
       if (ts.isCallExpression(n) && n.expression.getText(sf) === "deliverReply") to = n.getStart(sf);
-      ts.forEachChild(n, walk);
+      n.forEachChild(walk);
     })(sf);
     assert.ok(branch && from !== -1 && to !== -1, "fixture must mark and reply");
     return escapingExits(sf, branch, from, to);
@@ -1186,7 +1196,7 @@ test("#1095: EVERY re-advertise goes through the gate — no caller can bypass i
   // added is ungated again. So the property asserted is a CLOSURE one: the only code that
   // may reach the raw send is the gate itself and the gated entry point.
   const src = readFileSync(PANEL_JS, "utf8");
-  const sf = ts.createSourceFile(PANEL_JS, src, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const sf = parseJavaScript(PANEL_JS, src);
 
   let gateCall = null;
   let sendHelloFn = null;
@@ -1197,7 +1207,7 @@ test("#1095: EVERY re-advertise goes through the gate — no caller can bypass i
     if (ts.isFunctionDeclaration(n) && n.name?.getText(sf) === "sendHello") sendHelloFn = n;
     if (ts.isFunctionDeclaration(n) && n.name?.getText(sf) === "advertiseHello") advertiseFn = n;
     if (ts.isCallExpression(n) && n.expression.getText(sf) === "advertiseHello") rawCalls.push(n);
-    ts.forEachChild(n, walk);
+    n.forEachChild(walk);
   })(sf);
 
   assert.ok(gateCall, "the client must construct the re-advertise gate");

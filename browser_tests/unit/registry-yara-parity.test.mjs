@@ -17,6 +17,8 @@
  * the production workflow wiring, not a copy of either.
  */
 import test from "node:test";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -302,8 +304,9 @@ test("a call is found inside a template string and after any regular expression"
   assert.equal(flags([{ file: "a.py", text: '"""it\'s "quoted" """\nsock.send(a)\n' }]).findings.length, 1);
 });
 
-test("the count agrees with a real JavaScript parser on every file that ships", async () => {
-  const ts = (await import("typescript")).default;
+test("the count agrees with a real JavaScript parser on every file that ships", (t) => {
+  const parser = new API();
+  t.after(() => parser.close());
   for (const { file, text } of loadShippedArchive(ROOT).filter((f) => /\.m?js$/.test(f.file))) {
     const parsed = {};
     const visit = (node) => {
@@ -311,9 +314,14 @@ test("the count agrees with a real JavaScript parser on every file that ships", 
         const call = `.${node.expression.name.text}(`;
         if (/^\.(?:connect|bind|send(?:all|to)?|recv(?:from|_into)?)\($/.test(call)) parsed[call] = (parsed[call] || 0) + 1;
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     };
-    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+    const parsedFile = parser.createSourceFile(file, text);
+    try {
+      visit(parsedFile.sourceFile);
+    } finally {
+      parsedFile.dispose();
+    }
     const found = Object.assign({}, ...scanArchive([{ file, text }]).findings.map((f) => f.calls));
     assert.deepEqual(found, parsed, file);
   }
