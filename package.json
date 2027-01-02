@@ -20,7 +20,7 @@
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
-    "typescript": "^5.7.2",
+    "typescript": "^7.1.2",
     "ws": "^8.23.4"
   },
   "dependencies": {
